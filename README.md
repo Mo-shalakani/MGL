@@ -11,7 +11,8 @@ Quick Start (no Alembic)
   - TCP: `postgresql://user:pass@127.0.0.1:5432/mdx`
 - Install dependencies: `pip install -r requirements.txt`
 - Initialize and seed DB: `python scripts/init_db.py`
-  - Creates schema/tables/views and seeds admin + demo data
+  - WARNING: This resets the `mdx` schema (DROP SCHEMA ... CASCADE) on every run.
+  - Recreates schema/tables/views and seeds admin + demo data
 
 Run the app
 - Set env (example):

@@ -12,14 +12,15 @@
       <table class="table">
         <thead>
           <tr>
-            <th>Sample ID</th>
-            <th>Molecular ID</th>
-            <th>NGS Sample</th>
-            <th>Status</th>
+            <th><a href="/pools/{{ pool.id }}?sort=sample_id&dir={{ 'asc' if sort_key!='sample_id' or sort_dir=='desc' else 'desc' }}">Sample ID</a></th>
+            <th><a href="/pools/{{ pool.id }}?sort=molecular_sample_id&dir={{ 'asc' if sort_key!='molecular_sample_id' or sort_dir=='desc' else 'desc' }}">Molecular ID</a></th>
+            <th><a href="/pools/{{ pool.id }}?sort=ngs_sample_name&dir={{ 'asc' if sort_key!='ngs_sample_name' or sort_dir=='desc' else 'desc' }}">NGS Sample</a></th>
+            <th><a href="/pools/{{ pool.id }}?sort=status&dir={{ 'asc' if sort_key!='status' or sort_dir=='desc' else 'desc' }}">Status</a></th>
             <th>Tumour</th>
-            <th>% Content</th>
-            <th>Coverage</th>
-            <th>Updated</th>
+            <th><a href="/pools/{{ pool.id }}?sort=tumour_content&dir={{ 'asc' if sort_key!='tumour_content' or sort_dir=='desc' else 'desc' }}">% Content</a></th>
+            <th><a href="/pools/{{ pool.id }}?sort=coverage&dir={{ 'asc' if sort_key!='coverage' or sort_dir=='desc' else 'desc' }}">Coverage</a></th>
+            <th><a href="/pools/{{ pool.id }}?sort=updated_at&dir={{ 'asc' if sort_key!='updated_at' or sort_dir=='desc' else 'desc' }}">Updated</a></th>
+            <th><a href="/pools/{{ pool.id }}?sort=qc_outcome&dir={{ 'asc' if sort_key!='qc_outcome' or sort_dir=='desc' else 'desc' }}">QC</a></th>
           </tr>
         </thead>
         <tbody>
@@ -39,6 +40,16 @@
             <td>{{ s.tumour_content or '-' }}</td>
             <td>{{ s.coverage or '-' }}</td>
             <td class="muted">{{ s.updated_at }}</td>
+            <td>
+              {% if s.qc_outcome %}
+                {% set qc = s.qc_outcome %}
+                {% set qc_label = 'QUERY' if qc=='inconclusive' else qc|upper %}
+                {% set qc_class = 'badge--complete' if qc=='pass' else ('badge--failed' if qc=='fail' else 'badge--query') %}
+                <span class="badge {{ qc_class }}">{{ qc_label }}</span>
+              {% else %}
+                <span class="muted">—</span>
+              {% endif %}
+            </td>
           </tr>
           {% endfor %}
         </tbody>

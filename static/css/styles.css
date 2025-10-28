@@ -102,6 +102,6 @@ body {
 .badge--processing { background: rgba(245,158,11,0.2); color: var(--warn); }
 .badge--complete { background: rgba(34,197,94,0.2); color: var(--success); }
 .badge--failed { background: rgba(239,68,68,0.2); color: var(--danger); }
+.badge--query { background: rgba(245,158,11,0.2); color: var(--warn); }
 
 .muted { color: var(--muted); }
-

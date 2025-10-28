@@ -320,6 +320,9 @@ def main() -> None:
 
     print("Connecting to:", db_url)
     with engine.begin() as conn:
+        # Hard reset: drop and recreate the mdx schema to avoid duplicates
+        # Teaching note: This is destructive for the mdx schema; keep data elsewhere if needed.
+        conn.exec_driver_sql("DROP SCHEMA IF EXISTS mdx CASCADE;")
         # Create schema and core objects
         conn.exec_driver_sql(SCHEMA_SQL)
 
@@ -406,6 +409,107 @@ def main() -> None:
                 """
             ),
             {"run_id": run_id, "pool_id": pool_id},
+        )
+
+        # Additional demo pool/run and expanded sample set
+        pool2_id = conn.execute(
+            text(
+                """
+                INSERT INTO mdx.pools (pool_code, name)
+                VALUES ('POOL002', 'Secondary Pool')
+                ON CONFLICT (pool_code) DO NOTHING
+                RETURNING id
+                """
+            )
+        ).scalar()
+        if pool2_id is None:
+            pool2_id = conn.execute(text("SELECT id FROM mdx.pools WHERE pool_code = 'POOL002'"))
+            pool2_id = pool2_id.scalar_one()
+
+        run2_id = conn.execute(
+            text(
+                """
+                INSERT INTO mdx.runs (run_name, set_up_date, pool_id, pipeline, panel_id, analysed)
+                VALUES ('RUN002', NOW(), :pool_id, 'demo', :panel_id, TRUE)
+                ON CONFLICT (run_name) DO NOTHING
+                RETURNING id
+                """
+            ),
+            {"pool_id": pool2_id, "panel_id": panel_id},
+        ).scalar()
+        if run2_id is None:
+            run2_id = conn.execute(text("SELECT id FROM mdx.runs WHERE run_name = 'RUN002'"))
+            run2_id = run2_id.scalar_one()
+
+        # Generate multiple samples with varied coverage (below/above 290)
+        def make_sample_vals(idx: int, run: int, pool: int):
+            cov = 260 + (idx * 15) % 100  # cycles through 260..359 to include <290 and >290
+            tcnt = 20 + (idx * 7) % 60
+            return {
+                "run_id": run,
+                "pool_id": pool,
+                "msid": f"MS-{1000+idx}",
+                "ngs": f"NGS-{1000+idx}",
+                "name_t": f"SAMPLE-T-{idx}",
+                "ttype": "Demo",
+                "tcontent": float(tcnt),
+                "coverage": float(cov),
+                "status": "processing" if idx % 3 else "complete",
+            }
+
+        for i in range(1, 16):
+            vals = make_sample_vals(i, run_id, pool_id)
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO mdx.samples (
+                      run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
+                      tumour_type, tumour_content, coverage, status, analysed, metadata
+                    ) VALUES (
+                      :run_id, :pool_id, :msid, :ngs, :name_t, :ttype, :tcontent, :coverage, :status, TRUE, '{}'::jsonb
+                    )
+                    ON CONFLICT DO NOTHING
+                    """
+                ),
+                vals,
+            )
+
+        for i in range(16, 31):
+            vals = make_sample_vals(i, run2_id, pool2_id)
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO mdx.samples (
+                      run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
+                      tumour_type, tumour_content, coverage, status, analysed, metadata
+                    ) VALUES (
+                      :run_id, :pool_id, :msid, :ngs, :name_t, :ttype, :tcontent, :coverage, :status, TRUE, '{}'::jsonb
+                    )
+                    ON CONFLICT DO NOTHING
+                    """
+                ),
+                vals,
+            )
+
+        # Ensure every sample gets a default QC at import:
+        # - coverage < 290 => 'inconclusive' (displayed as QUERY in UI)
+        # - otherwise => 'pass'
+        conn.execute(
+            text(
+                """
+                INSERT INTO mdx.qc_events (sample_id, run_id, role, qc_outcome, qc_by_name, notes)
+                SELECT s.id, s.run_id, 'checker',
+                       CASE WHEN s.coverage IS NOT NULL AND s.coverage < 290
+                            THEN CAST('inconclusive' AS mdx.overall_call)
+                            ELSE CAST('pass' AS mdx.overall_call)
+                       END,
+                       'system', 'auto import QC'
+                FROM mdx.samples s
+                WHERE NOT EXISTS (
+                  SELECT 1 FROM mdx.qc_events qe WHERE qe.sample_id = s.id
+                )
+                """
+            )
         )
 
     print("Database initialized and demo data seeded.")

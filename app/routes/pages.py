@@ -32,24 +32,53 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Pool not found")
 
-    # Fetch samples for this pool
-    rows = db.execute(
-        text(
-            """
-            SELECT *
-            FROM v_pool_samples
-            WHERE pool_id = :pid
-            ORDER BY updated_at DESC
-            LIMIT 200
-            """
-        ),
-        {"pid": pool_id},
-    )
+    # Sorting: whitelist fields to avoid SQL injection
+    qp = request.query_params
+    sort_key = (qp.get("sort") or "updated_at").lower()
+    sort_dir = (qp.get("dir") or "desc").lower()
+    if sort_dir not in ("asc", "desc"):
+        sort_dir = "desc"
+    sortable = {
+        "sample_id": "s.sample_id",
+        "molecular_sample_id": "s.molecular_sample_id",
+        "ngs_sample_name": "s.ngs_sample_name",
+        "status": "s.status",
+        "tumour_content": "s.tumour_content",
+        "coverage": "s.coverage",
+        "updated_at": "s.updated_at",
+        "qc_outcome": "q.qc_outcome::text",
+    }
+    order_expr = sortable.get(sort_key, "s.updated_at")
+    order_sql = f"{order_expr} {sort_dir}"
+
+    # Fetch samples for this pool with latest QC outcome via lateral join
+    sql = f"""
+        SELECT s.*, q.qc_outcome
+        FROM v_pool_samples s
+        LEFT JOIN LATERAL (
+          SELECT qc_outcome
+          FROM mdx.qc_events qe
+          WHERE qe.sample_id = s.sample_id
+          ORDER BY qc_at DESC
+          LIMIT 1
+        ) q ON TRUE
+        WHERE s.pool_id = :pid
+        ORDER BY {order_sql}
+        LIMIT 200
+    """
+    rows = db.execute(text(sql), {"pid": pool_id})
     samples = [dict(r._mapping) for r in rows]
 
     return templates.TemplateResponse(
         "pool_detail.html",
-        {"request": request, "user": user, "pool": dict(pool_row), "samples": samples},
+        {
+            "request": request,
+            "user": user,
+            "pool": dict(pool_row),
+            "samples": samples,
+            "sort_key": sort_key,
+            "sort_dir": sort_dir,
+        },
     )
 
 
@@ -65,7 +94,7 @@ def sample_detail(sample_id: int, request: Request, user = Depends(require_auth)
     qc_row = db.execute(
         text(
             """
-            SELECT qc_outcome, role, qc_at, coalesce(qc_by_name, 'Unknown') AS qc_by_name
+            SELECT qc_outcome, role, qc_at, coalesce(qc_by_name, 'Unknown') AS qc_by_name, notes
             FROM mdx.qc_events
             WHERE sample_id = :sid
             ORDER BY qc_at DESC
@@ -87,14 +116,14 @@ def sample_qc_update(
     request: Request,
     outcome: str = Form(...),  # expected 'pass' or 'fail'
     notes: str | None = Form(None),
+    csrf_token: str | None = Form(None),
     db: Session = Depends(get_db),
     user = Depends(require_auth),
 ):
     # Basic CSRF check (form or header)
     cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
     header_token = request.headers.get("X-CSRF-Token")
-    form_token = request.form()._dict.get("csrf_token") if hasattr(request, "form") else None
-    candidate = header_token or form_token
+    candidate = header_token or csrf_token
     if not cookie_token or not candidate or cookie_token != candidate:
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="CSRF validation failed")
@@ -104,6 +133,10 @@ def sample_qc_update(
     if outcome not in ("pass", "fail"):
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Invalid QC outcome")
+
+    # Normalize notes: treat empty string as NULL
+    if notes is not None and not notes.strip():
+        notes = None
 
     # Fetch sample's run id and a display name for the user
     srow = db.execute(text("SELECT id, run_id FROM mdx.samples WHERE id = :sid"), {"sid": sample_id}).mappings().first()
@@ -116,7 +149,7 @@ def sample_qc_update(
         text(
             """
             INSERT INTO mdx.qc_events (sample_id, run_id, role, qc_by_user_id, qc_by_name, qc_outcome, notes)
-            VALUES (:sid, :run_id, 'checker', :uid, :uname, :outcome::mdx.overall_call, :notes)
+            VALUES (:sid, :run_id, 'checker', :uid, :uname, CAST(:outcome AS mdx.overall_call), :notes)
             """
         ),
         {
@@ -133,11 +166,23 @@ def sample_qc_update(
         text(
             """
             INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details)
-            VALUES (:uid, 'sample', :sid, 'qc_event', jsonb_build_object('outcome', :outcome, 'notes', :notes))
+            VALUES (
+              :uid,
+              CAST('sample' AS mdx.entity),
+              :sid,
+              'qc_event',
+              jsonb_build_object(
+                'outcome', CAST(:outcome AS text),
+                'notes', CAST(:notes AS text)
+              )
+            )
             """
         ),
         {"uid": user["id"], "sid": sample_id, "outcome": outcome, "notes": notes},
     )
+
+    # Persist changes
+    db.commit()
 
     from fastapi.responses import RedirectResponse
     return RedirectResponse(url=f"/samples/{sample_id}", status_code=303)

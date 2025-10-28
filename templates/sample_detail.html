@@ -45,11 +45,14 @@
       </form>
 
       {% if latest_qc %}
-        <p class="muted" style="margin-top:10px;">Last set to <strong>{{ latest_qc.qc_outcome|upper }}</strong> by {{ latest_qc.qc_by_name }} on {{ latest_qc.qc_at }}.</p>
+        {% set qc_label = 'QUERY' if latest_qc.qc_outcome=='inconclusive' else latest_qc.qc_outcome|upper %}
+        <p class="muted" style="margin-top:10px;">
+          Last set to <strong>{{ qc_label }}</strong> by {{ latest_qc.qc_by_name }} on {{ latest_qc.qc_at }}.
+          {% if latest_qc.notes %}<br/>Notes: {{ latest_qc.notes }}{% endif %}
+        </p>
       {% else %}
         <p class="muted" style="margin-top:10px;">No QC events yet. Defaults to PASS.</p>
       {% endif %}
     </div>
   </section>
 {% endblock %}
-
