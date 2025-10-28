@@ -204,6 +204,7 @@ CREATE TABLE IF NOT EXISTS mdx.qc_events (
   sample_id      BIGINT NOT NULL REFERENCES mdx.samples(id) ON DELETE CASCADE,
   run_id         BIGINT REFERENCES mdx.runs(id) ON DELETE SET NULL,
   role           mdx.qc_role NOT NULL,
+  qc_outcome     mdx.overall_call,
   qc_by_user_id  BIGINT REFERENCES mdx.users(id) ON DELETE SET NULL,
   qc_by_name     VARCHAR(200),
   qc_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -212,6 +213,17 @@ CREATE TABLE IF NOT EXISTS mdx.qc_events (
 CREATE INDEX IF NOT EXISTS qc_events_sample_idx ON mdx.qc_events(sample_id);
 CREATE INDEX IF NOT EXISTS qc_events_run_idx    ON mdx.qc_events(run_id);
 CREATE INDEX IF NOT EXISTS qc_events_role_idx   ON mdx.qc_events(role);
+
+-- In case table existed from a previous run without qc_outcome
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='qc_events' AND column_name='qc_outcome'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.qc_events ADD COLUMN qc_outcome mdx.overall_call';
+  END IF;
+END$$;
 
 CREATE TABLE IF NOT EXISTS mdx.panel_caveats (
   id         BIGSERIAL PRIMARY KEY,
@@ -402,4 +414,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

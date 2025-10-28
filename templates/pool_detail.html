@@ -2,35 +2,47 @@
 {% block title %}Pool {{ pool.pool_code }} · MarsGenLab{% endblock %}
 {% block body %}
   <p><a href="/">← Back to Pools</a></p>
-  <h1>Pool {{ pool.pool_code }}{% if pool.name %} — {{ pool.name }}{% endif %}</h1>
 
-  <table>
-    <thead>
-      <tr>
-        <th>Sample ID</th>
-        <th>Molecular ID</th>
-        <th>NGS Sample</th>
-        <th>Status</th>
-        <th>Tumour</th>
-        <th>% Content</th>
-        <th>Coverage</th>
-        <th>Updated</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for s in samples %}
-      <tr>
-        <td>{{ s.sample_id }}</td>
-        <td>{{ s.molecular_sample_id }}</td>
-        <td>{{ s.ngs_sample_name }}</td>
-        <td>{{ s.status }}</td>
-        <td>{{ s.tumour_type }}</td>
-        <td>{{ s.tumour_content }}</td>
-        <td>{{ s.coverage }}</td>
-        <td>{{ s.updated_at }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <section class="card" style="margin-top: 10px;">
+    <div class="card__header">
+      <h2 class="card__title">Pool {{ pool.pool_code }}{% if pool.name %} — {{ pool.name }}{% endif %}</h2>
+      <p class="muted">Recent samples in this pool.</p>
+    </div>
+    <div class="card__body">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Sample ID</th>
+            <th>Molecular ID</th>
+            <th>NGS Sample</th>
+            <th>Status</th>
+            <th>Tumour</th>
+            <th>% Content</th>
+            <th>Coverage</th>
+            <th>Updated</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in samples %}
+          {% set status_class = {
+            'queued': 'badge--queued',
+            'processing': 'badge--processing',
+            'complete': 'badge--complete',
+            'failed': 'badge--failed'
+          }[s.status] if s.status in ['queued','processing','complete','failed'] else 'badge' %}
+          <tr>
+            <td><a href="/samples/{{ s.sample_id }}">{{ s.sample_id }}</a></td>
+            <td>{{ s.molecular_sample_id or '-' }}</td>
+            <td>{{ s.ngs_sample_name or '-' }}</td>
+            <td><span class="badge {{ status_class }}">{{ s.status }}</span></td>
+            <td>{{ s.tumour_type or '-' }}</td>
+            <td>{{ s.tumour_content or '-' }}</td>
+            <td>{{ s.coverage or '-' }}</td>
+            <td class="muted">{{ s.updated_at }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
 {% endblock %}
-

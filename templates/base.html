@@ -4,13 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{% block title %}MarsGenLab{% endblock %}</title>
-    <style>
-      body { font-family: system-ui, sans-serif; margin: 2rem; }
-      header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
-      table { border-collapse: collapse; width: 100%; }
-      th, td { border-bottom: 1px solid #ddd; padding: 0.5rem; text-align: left; }
-      .error { color: #b00020; }
-    </style>
+    <link rel="stylesheet" href="/static/css/styles.css" />
     <script>
       // Teaching note: expose CSRF cookie into a header for fetch/HTMX.
       function getCookie(name) {
@@ -24,17 +18,22 @@
     </script>
   </head>
   <body>
-    <header>
-      <div><strong>MarsGenLab</strong></div>
-      <nav>
-        <a href="/">Home</a>
-        <form method="post" action="/logout" style="display:inline" onsubmit="this.querySelector('input[name=csrf_token]').value = getCookie('csrf_token');">
-          <input type="hidden" name="csrf_token" value="" />
-          <button type="submit">Logout</button>
-        </form>
-      </nav>
-    </header>
-    {% block body %}{% endblock %}
+    <div class="container">
+      <header class="header">
+        <div class="brand">
+          <div class="brand__title">MarsGenLab</div>
+          <div class="muted">Bioinformatics Workflow</div>
+        </div>
+        <nav class="nav">
+          <a href="/">Home</a>
+          <form method="post" action="/logout" style="display:inline" onsubmit="this.querySelector('input[name=csrf_token]').value = getCookie('csrf_token');">
+            <input type="hidden" name="csrf_token" value="" />
+            <button class="nav__logout" type="submit">Logout</button>
+          </form>
+        </nav>
+      </header>
+
+      {% block body %}{% endblock %}
+    </div>
   </body>
   </html>
-

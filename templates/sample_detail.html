@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Sample {{ sample.id }} · MarsGenLab{% endblock %}
+{% block body %}
+  <p><a href="/pools/{{ sample.pool_id }}">← Back to Pool</a></p>
+
+  <section class="card" style="margin-top: 10px;">
+    <div class="card__header">
+      <h2 class="card__title">Sample {{ sample.id }} — {{ sample.ngs_sample_name or sample.molecular_sample_id or 'Unnamed' }}</h2>
+      <p class="muted">Run: {{ sample.run_name or '-' }} · Panel: {{ sample.panel_name or sample.panel_short or '-' }}</p>
+    </div>
+    <div class="card__body">
+      <table class="table">
+        <tbody>
+          <tr><th>Status</th><td>{{ sample.status }}</td></tr>
+          <tr><th>Tumour Type</th><td>{{ sample.tumour_type or '-' }}</td></tr>
+          <tr><th>Tumour Content</th><td>{{ sample.tumour_content or '-' }}</td></tr>
+          <tr><th>Coverage</th><td>{{ sample.coverage or '-' }}</td></tr>
+          <tr><th>Updated</th><td class="muted">{{ sample.updated_at }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top: 16px;">
+    <div class="card__header">
+      <h3 class="card__title">QC</h3>
+      <p class="muted">Set PASS or FAIL and optionally add notes.</p>
+    </div>
+    <div class="card__body">
+      {% set current = latest_qc.qc_outcome if latest_qc else 'pass' %}
+      <form method="post" action="/samples/{{ sample.id }}/qc" onsubmit="this.querySelector('input[name=csrf_token]').value = (document.cookie.match('(?:^|; )csrf_token=([^;]*)')||[])[1];">
+        <div class="field">
+          <label class="label">Outcome</label>
+          <select class="input" name="outcome">
+            <option value="pass" {% if current == 'pass' %}selected{% endif %}>PASS</option>
+            <option value="fail" {% if current == 'fail' %}selected{% endif %}>FAIL</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="label">Notes (optional)</label>
+          <input class="input" type="text" name="notes" placeholder="Add a note for audit" />
+        </div>
+        <input type="hidden" name="csrf_token" value="" />
+        <button class="btn" type="submit">Save QC</button>
+      </form>
+
+      {% if latest_qc %}
+        <p class="muted" style="margin-top:10px;">Last set to <strong>{{ latest_qc.qc_outcome|upper }}</strong> by {{ latest_qc.qc_by_name }} on {{ latest_qc.qc_at }}.</p>
+      {% else %}
+        <p class="muted" style="margin-top:10px;">No QC events yet. Defaults to PASS.</p>
+      {% endif %}
+    </div>
+  </section>
+{% endblock %}
+

@@ -11,6 +11,7 @@ Teaching note:
 
 from fastapi import FastAPI
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.staticfiles import StaticFiles
 
 from .config import get_settings
 from .routes import auth as auth_routes
@@ -28,8 +29,10 @@ app.add_middleware(SessionMiddleware, secret_key=settings.secret_key, same_site=
 app.include_router(auth_routes.router)
 app.include_router(pages_routes.router)
 
+# Static files (CSS, images)
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
 
 @app.get("/healthz")
 def healthcheck():
     return {"ok": True}
-
