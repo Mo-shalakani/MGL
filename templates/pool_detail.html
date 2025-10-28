@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Pool {{ pool.pool_code }} · MarsGenLab{% endblock %}
+{% block body %}
+  <p><a href="/">← Back to Pools</a></p>
+  <h1>Pool {{ pool.pool_code }}{% if pool.name %} — {{ pool.name }}{% endif %}</h1>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Sample ID</th>
+        <th>Molecular ID</th>
+        <th>NGS Sample</th>
+        <th>Status</th>
+        <th>Tumour</th>
+        <th>% Content</th>
+        <th>Coverage</th>
+        <th>Updated</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in samples %}
+      <tr>
+        <td>{{ s.sample_id }}</td>
+        <td>{{ s.molecular_sample_id }}</td>
+        <td>{{ s.ngs_sample_name }}</td>
+        <td>{{ s.status }}</td>
+        <td>{{ s.tumour_type }}</td>
+        <td>{{ s.tumour_content }}</td>
+        <td>{{ s.coverage }}</td>
+        <td>{{ s.updated_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endblock %}
+

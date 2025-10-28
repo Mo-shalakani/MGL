@@ -14,7 +14,7 @@
     <tbody>
       {% for p in pools %}
       <tr>
-        <td>{{ p.pool_code }}</td>
+        <td><a href="/pools/{{ p.id }}">{{ p.pool_code }}</a></td>
         <td>{{ p.name }}</td>
         <td>{{ p.sample_count }}</td>
         <td>{{ p.last_run_at }}</td>
@@ -23,4 +23,3 @@
     </tbody>
   </table>
 {% endblock %}
-
