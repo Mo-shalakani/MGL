@@ -1,0 +1,4 @@
+Generic single-database configuration for Alembic.
+
+This project keeps the version table inside the `mdx` schema.
+

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Pools · MarsGenLab{% endblock %}
+{% block body %}
+  <h1>Pools</h1>
+  <table>
+    <thead>
+      <tr>
+        <th>Pool Code</th>
+        <th>Name</th>
+        <th>Samples</th>
+        <th>Last Run</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in pools %}
+      <tr>
+        <td>{{ p.pool_code }}</td>
+        <td>{{ p.name }}</td>
+        <td>{{ p.sample_count }}</td>
+        <td>{{ p.last_run_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endblock %}
+
