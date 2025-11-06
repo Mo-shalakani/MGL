@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_macros.html" as ui %}
 {% block title %}Pool {{ pool.pool_code }} · MarsGenLab{% endblock %}
 {% block body %}
   <p><a href="/">← Back to Pools</a></p>
@@ -25,30 +26,17 @@
         </thead>
         <tbody>
           {% for s in samples %}
-          {% set status_class = {
-            'queued': 'badge--queued',
-            'processing': 'badge--processing',
-            'complete': 'badge--complete',
-            'failed': 'badge--failed'
-          }[s.status] if s.status in ['queued','processing','complete','failed'] else 'badge' %}
           <tr>
             <td><a href="/samples/{{ s.sample_id }}">{{ s.sample_id }}</a></td>
             <td>{{ s.molecular_sample_id or '-' }}</td>
             <td>{{ s.ngs_sample_name or '-' }}</td>
-            <td><span class="badge {{ status_class }}">{{ s.status }}</span></td>
+            <td>{{ ui.status_badge(s.status) }}</td>
             <td>{{ s.tumour_type or '-' }}</td>
             <td>{{ s.tumour_content or '-' }}</td>
             <td>{{ s.coverage or '-' }}</td>
-            <td class="muted">{{ s.updated_at }}</td>
+            <td class="muted">{{ s.updated_at | fmt_dt }}</td>
             <td>
-              {% if s.qc_outcome %}
-                {% set qc = s.qc_outcome %}
-                {% set qc_label = 'QUERY' if qc=='inconclusive' else qc|upper %}
-                {% set qc_class = 'badge--complete' if qc=='pass' else ('badge--failed' if qc=='fail' else 'badge--query') %}
-                <span class="badge {{ qc_class }}">{{ qc_label }}</span>
-              {% else %}
-                <span class="muted">—</span>
-              {% endif %}
+              {{ ui.qc_badge(s.qc_outcome) }}
             </td>
           </tr>
           {% endfor %}

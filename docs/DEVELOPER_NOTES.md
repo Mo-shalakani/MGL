@@ -2,15 +2,15 @@ MarsGenLab — Developer Notes (Scaffold)
 
 Goals
 - Keep database objects in a separate `mdx` schema.
-- Use Alembic to manage schema (enums, triggers, views included).
+- Manage schema via `scripts/init_db.py` (idempotent); no migration tool in use.
 - Prefer optimistic concurrency on mutable entities (`samples.updated_at`).
 - Centralize observability/audit via `audit_logs`.
 
 Search Path Strategy
-- Migrations set `SET search_path TO mdx, public;` to place objects into `mdx`.
+- Initialize schema with `scripts/init_db.py`, which sets `SET search_path TO mdx, public;`.
 - Application code can either:
   - Set `__table_args__ = {"schema": "mdx"}` on ORM models, or
-  - Set `search_path` per-connection (recommended for mixed raw SQL + ORM).
+  - Set `search_path` per-connection (current approach; recommended for mixed raw SQL + ORM).
 
 Enums
 - Database enums: `sample_status`, `qc_role`, `overall_call`, `entity` are created in `mdx`.
@@ -31,14 +31,12 @@ Views Usage
   - `v_sample_detail` for sample detail
 - Treat views as read-only in code. Use text queries or map them as read-only ORM models.
 
-Security Baseline (to add in app code)
+Security Baseline
 - Require auth on all routes except `/login`.
 - Sessions via signed, server-side cookies.
 - CSRF protection for POST/PATCH/DELETE; include HTMX header compatibility.
 - Password hashing: argon2 (preferred) or bcrypt; never store plaintext.
 
-Alembic Tips
-- Avoid `CREATE DATABASE` in migrations. Create DB outside and point `DATABASE_URL` at it.
-- Place the Alembic version table in the `mdx` schema for clarity (`version_table_schema='mdx'`).
-- Use raw SQL inside migrations for complex objects (enums, triggers, views), keeping downgrades reversible.
-
+Schema Changes
+- For now, evolve schema by editing `scripts/init_db.py` and re-running with `--reset` (destructive) in dev, or creating additive, idempotent blocks.
+- When/if migrations are needed, introduce a tool then; keep SQL objects schema-qualified under `mdx`.

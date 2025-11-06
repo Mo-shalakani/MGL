@@ -8,6 +8,7 @@ from ..db import get_db
 from ..security.auth import require_auth
 from ..templates import templates
 from ..security.csrf import CSRF_COOKIE_NAME
+import json as _json
 
 
 router = APIRouter(tags=["pages"])
@@ -44,16 +45,32 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         "ngs_sample_name": "s.ngs_sample_name",
         "status": "s.status",
         "tumour_content": "s.tumour_content",
-        "coverage": "s.coverage",
+        "coverage": "coverage",
         "updated_at": "s.updated_at",
-        "qc_outcome": "q.qc_outcome::text",
+        "qc_outcome": "qc_outcome",
     }
     order_expr = sortable.get(sort_key, "s.updated_at")
     order_sql = f"{order_expr} {sort_dir}"
 
     # Fetch samples for this pool with latest QC outcome via lateral join
     sql = f"""
-        SELECT s.*, q.qc_outcome
+        SELECT
+          s.pool_id,
+          s.sample_id,
+          s.molecular_sample_id,
+          s.ngs_sample_name,
+          s.sample_name_t,
+          s.sample_name_n,
+          s.status,
+          s.tumour_type,
+          s.tumour_content,
+          COALESCE(q.qc_outcome::text,
+                   CASE WHEN cov.aligned_reads_pct IS NOT NULL AND cov.aligned_reads_pct < 60
+                        THEN 'inconclusive'
+                        ELSE 'pass'
+                   END) AS qc_outcome,
+          cov.aligned_reads_pct AS coverage,
+          s.updated_at
         FROM v_pool_samples s
         LEFT JOIN LATERAL (
           SELECT qc_outcome
@@ -62,6 +79,13 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
           ORDER BY qc_at DESC
           LIMIT 1
         ) q ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT aligned_reads_pct
+          FROM mdx.qc_coverage_metrics m
+          WHERE m.sample_id = s.sample_id
+          ORDER BY created_at DESC
+          LIMIT 1
+        ) cov ON TRUE
         WHERE s.pool_id = :pid
         ORDER BY {order_sql}
         LIMIT 200
@@ -104,10 +128,70 @@ def sample_detail(sample_id: int, request: Request, user = Depends(require_auth)
         {"sid": sample_id},
     ).mappings().first()
 
+    # MultiQC stats from general stats JSON
+    mqc_stats = None
+    gs = db.execute(
+        text(
+            """
+            SELECT data
+            FROM mdx.mqc_general_stats
+            WHERE sample_id = :sid
+            ORDER BY created_at DESC
+            LIMIT 1
+            """
+        ),
+        {"sid": sample_id},
+    ).scalar()
+    if gs:
+        # data is JSONB; ensure dict
+        if not isinstance(gs, dict):
+            import json as _j
+            gs = _j.loads(gs)
+        # Keep keys/values as-is; template renders key/value rows
+        mqc_stats = gs
+
+    # QC coverage for coverage pct and fallback QC outcome
+    qc_cov = _load_qc_cov(db, sample_id)
+    # If there is no explicit QC event, derive outcome from coverage metric (default PASS)
+    if not qc_row:
+        from datetime import datetime, timezone
+        now_iso = datetime.now(timezone.utc).isoformat()
+        try:
+            cov_pct = float(qc_cov.get("aligned_reads_pct")) if (qc_cov and qc_cov.get("aligned_reads_pct") is not None) else None
+        except Exception:
+            cov_pct = None
+        if cov_pct is not None and cov_pct < 60:
+            qc_row = {
+                "qc_outcome": "inconclusive",
+                "role": "checker",
+                "qc_at": now_iso,
+                "qc_by_name": "Auto rule",
+                "notes": "Derived from coverage < 60%",
+            }
+        else:
+            qc_row = {
+                "qc_outcome": "pass",
+                "role": "checker",
+                "qc_at": now_iso,
+                "qc_by_name": "Auto default",
+                "notes": None,
+            }
+
     return templates.TemplateResponse(
         "sample_detail.html",
-        {"request": request, "user": user, "sample": dict(row), "latest_qc": dict(qc_row) if qc_row else None},
+        {
+            "request": request,
+            "user": user,
+            "sample": dict(row),
+            "latest_qc": dict(qc_row) if qc_row else None,
+            "mqc_stats": mqc_stats,
+            "qc_cov": qc_cov,
+            "coverage_pct": (qc_cov.get("aligned_reads_pct") if qc_cov else None),
+        },
     )
+
+
+# Removed JSON traversal in favor of derived tables
 
 
 @router.post("/samples/{sample_id}/qc")
@@ -186,3 +270,138 @@ def sample_qc_update(
 
     from fastapi.responses import RedirectResponse
     return RedirectResponse(url=f"/samples/{sample_id}", status_code=303)
+
+
+# DB Explorer (read-only, authenticated)
+@router.get("/db")
+def db_explorer(request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
+    tables = db.execute(
+        text(
+            """
+            SELECT table_name, table_type
+            FROM information_schema.tables
+            WHERE table_schema = 'mdx'
+            ORDER BY table_name
+            """
+        )
+    ).mappings().all()
+    return templates.TemplateResponse(
+        "db_explorer.html",
+        {"request": request, "user": user, "tables": [dict(t) for t in tables], "results": None, "error": None},
+    )
+
+
+@router.get("/db/table/{table}")
+def db_table_detail(table: str, request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
+    # Basic validation: only allow [a-z0-9_]
+    import re
+    if not re.fullmatch(r"[a-z0-9_]+", table):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid table name")
+
+    cols = db.execute(
+        text(
+            """
+            SELECT column_name, data_type, is_nullable
+            FROM information_schema.columns
+            WHERE table_schema='mdx' AND table_name=:t
+            ORDER BY ordinal_position
+            """
+        ),
+        {"t": table},
+    ).mappings().all()
+
+    # Fetch sample rows
+    rows = []
+    if cols:
+        rows = db.execute(text(f"SELECT * FROM mdx.{table} LIMIT 50")).mappings().all()
+
+    tables = db.execute(
+        text("SELECT table_name, table_type FROM information_schema.tables WHERE table_schema='mdx' ORDER BY table_name")
+    ).mappings().all()
+
+    return templates.TemplateResponse(
+        "db_explorer.html",
+        {
+            "request": request,
+            "user": user,
+            "tables": [dict(t) for t in tables],
+            "selected_table": table,
+            "columns": [dict(c) for c in cols],
+            "sample": [dict(r) for r in rows],
+            "results": None,
+            "error": None,
+        },
+    )
+
+
+@router.post("/db/query")
+def db_run_query(
+    request: Request,
+    sql: str = Form(...),
+    csrf_token: str | None = Form(None),
+    user = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    error = None
+    results = None
+    import re
+    try:
+        if not cookie_token or not candidate or cookie_token != candidate:
+            raise ValueError("CSRF validation failed")
+
+        # Very conservative validation: only allow single SELECT statements, no semicolons
+        q = (sql or "").strip()
+        if not q:
+            raise ValueError("Query cannot be empty")
+        if ";" in q:
+            raise ValueError("Only a single SELECT statement without semicolons is allowed")
+        if not re.match(r"(?is)^select\s+", q):
+            raise ValueError("Only SELECT statements are allowed")
+        # Ensure references are limited to mdx schema by setting search_path (already set) and rejecting explicit other schemas
+        if re.search(r"(?i)\b(public|pg_|information_schema)\.", q):
+            raise ValueError("Cross-schema queries are not allowed")
+
+        # Apply a soft cap by wrapping if no LIMIT present
+        if not re.search(r"(?is)\blimit\b\s+\d+", q):
+            q = f"SELECT * FROM ({q}) AS subq LIMIT 200"
+
+        rows = db.execute(text(q)).mappings().all()
+        results = [dict(r) for r in rows]
+    except Exception as ex:
+        error = str(ex)
+
+    # Load tables list for sidebar
+    tables = db.execute(
+        text("SELECT table_name, table_type FROM information_schema.tables WHERE table_schema='mdx' ORDER BY table_name")
+    ).mappings().all()
+
+    return templates.TemplateResponse(
+        "db_explorer.html",
+        {
+            "request": request,
+            "user": user,
+            "tables": [dict(t) for t in tables],
+            "results": results,
+            "error": error,
+            "sql": sql,
+        },
+    )
+
+def _load_qc_cov(db: Session, sample_id: int):
+    row = db.execute(
+        text(
+            """
+            SELECT aligned_bases_pct, avg_alignment_cov, aligned_reads_pct
+            FROM mdx.qc_coverage_metrics
+            WHERE sample_id = :sid
+            ORDER BY created_at DESC
+            LIMIT 1
+            """
+        ),
+        {"sid": sample_id},
+    ).mappings().first()
+    return dict(row) if row else None

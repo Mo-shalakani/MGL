@@ -22,7 +22,7 @@
             <td><a href="/pools/{{ p.id }}">{{ p.pool_code }}</a></td>
             <td>{{ p.name or '-' }}</td>
             <td>{{ p.sample_count }}</td>
-            <td class="muted">{{ p.last_run_at or '-' }}</td>
+            <td class="muted">{{ (p.last_run_at | fmt_dt) if p.last_run_at else '-' }}</td>
           </tr>
           {% endfor %}
         </tbody>

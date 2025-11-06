@@ -6,28 +6,31 @@
   - Prefer CSS variables for theme colors to enable easy tweaks later.
 */
 :root {
-  --bg: #0f172a;              /* slate-900 */
-  --panel: #111827;           /* gray-900 */
-  --muted: #94a3b8;           /* slate-400 */
-  --text: #e5e7eb;            /* gray-200 */
-  --accent: #22d3ee;          /* cyan-400 */
-  --accent-strong: #06b6d4;   /* cyan-500 */
-  --danger: #ef4444;          /* red-500 */
-  --success: #22c55e;         /* green-500 */
-  --warn: #f59e0b;            /* amber-500 */
-  --border: #1f2937;          /* gray-800 */
+  /* Brighter, friendlier palette */
+  --bg: #0e1e2f;              /* deep blue */
+  --panel: #142a45;           /* navy slate */
+  --muted: #b6c9e6;           /* soft blue-gray */
+  --text: #f1f5fb;            /* near-white */
+  --accent: #60a5fa;          /* blue-400 */
+  --accent-strong: #3b82f6;   /* blue-500 */
+  --danger: #f87171;          /* red-400 */
+  --success: #34d399;         /* green-400 */
+  --warn: #fbbf24;            /* amber-400 */
+  --border: #1f3b57;          /* blue-800 */
 }
 
-html, body {
-  height: 100%;
-}
 body {
   margin: 0;
+  min-height: 100%;
   font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, 'Helvetica Neue', Arial, 'Noto Sans', 'Apple Color Emoji', 'Segoe UI Emoji';
-  background: radial-gradient(1200px 800px at 5% 0%, rgba(34,211,238,0.12), transparent),
-              radial-gradient(1400px 900px at 98% 0%, rgba(34,197,94,0.12), transparent),
-              var(--bg);
   color: var(--text);
+  background-color: var(--bg);
+  /* Large, fixed gradients that continue while scrolling (prevents clipping) */
+  background-image:
+    radial-gradient(1400px 900px at 10% -10%, rgba(96,165,250,0.22), transparent 60%),
+    radial-gradient(1600px 1000px at 110% -10%, rgba(52,211,153,0.18), transparent 60%);
+  background-attachment: fixed, fixed;
+  background-repeat: no-repeat, no-repeat;
 }
 
 .container {
@@ -65,10 +68,10 @@ body {
 
 /* Cards */
 .card {
-  background: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
+  background: linear-gradient(180deg, rgba(255,255,255,0.07), rgba(255,255,255,0.03));
   border: 1px solid var(--border);
   border-radius: 14px;
-  box-shadow: 0 2px 14px rgba(0,0,0,0.25);
+  box-shadow: 0 6px 18px rgba(0,0,0,0.25);
 }
 .card__header { padding: 16px 18px; border-bottom: 1px solid var(--border); }
 .card__title { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
@@ -80,28 +83,37 @@ body {
 }
 .table th, .table td { padding: 12px 10px; border-bottom: 1px solid var(--border); }
 .table thead th { text-transform: uppercase; font-size: 12px; letter-spacing: 0.6px; color: var(--muted); }
-.table tbody tr:hover { background: rgba(255,255,255,0.03); }
+.table tbody tr:hover { background: rgba(96,165,250,0.10); }
 .table a { color: var(--accent); text-decoration: none; }
 .table a:hover { color: var(--accent-strong); text-decoration: underline; }
 
 /* Forms */
 .form {
-  max-width: 360px; margin: 48px auto; padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: rgba(17,24,39,0.7);
+  max-width: 360px; margin: 48px auto; padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: rgba(20,42,69,0.8);
 }
 .form__title { margin-top: 0; }
 .field { margin-bottom: 14px; }
 .label { display: block; margin: 0 0 6px; color: var(--muted); font-size: 13px; }
-.input { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: #0b1220; color: var(--text); }
-.btn { display: inline-block; padding: 10px 14px; border-radius: 10px; background: var(--accent); color: #0b1220; font-weight: 600; border: none; cursor: pointer; }
+.input { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: #0f2137; color: var(--text); }
+.btn { display: inline-block; padding: 10px 14px; border-radius: 10px; background: var(--accent); color: #0b1220; font-weight: 600; border: none; cursor: pointer; box-shadow: 0 2px 8px rgba(59,130,246,0.4); }
 .btn:hover { background: var(--accent-strong); }
 .error { color: var(--danger); margin: 8px 0; }
 
 /* Badges */
 .badge { padding: 4px 10px; border-radius: 9999px; font-size: 12px; font-weight: 600; display: inline-block; }
-.badge--queued { background: rgba(59,130,246,0.2); color: #60a5fa; }
-.badge--processing { background: rgba(245,158,11,0.2); color: var(--warn); }
-.badge--complete { background: rgba(34,197,94,0.2); color: var(--success); }
-.badge--failed { background: rgba(239,68,68,0.2); color: var(--danger); }
-.badge--query { background: rgba(245,158,11,0.2); color: var(--warn); }
+.badge--queued { background: rgba(96,165,250,0.20); color: #93c5fd; }
+.badge--processing { background: rgba(251,191,36,0.20); color: var(--warn); }
+.badge--complete { background: rgba(52,211,153,0.20); color: var(--success); }
+.badge--failed { background: rgba(248,113,113,0.20); color: var(--danger); }
+.badge--query { background: rgba(251,191,36,0.20); color: var(--warn); }
 
 .muted { color: var(--muted); }
+
+/* Helpers */
+.hidden { display: none; }
+.highlight-warn { color: var(--warn); font-weight: 600; }
+
+/* Tabs */
+.tabs { display: flex; gap: 8px; }
+.tab { background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+.tab--active { background: rgba(255,255,255,0.06); border-color: var(--accent); }

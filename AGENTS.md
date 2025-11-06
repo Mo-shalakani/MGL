@@ -1,7 +1,7 @@
 Agent instructions - imagine you are a developer trying to teach a junior dev about web development. As such, leave well documented code and demonstrations of core-concepts and best practice in notes.  
 
 Project: MarsGenLab - a web interface for bioinformatics workflow automation, sample QC checking & sample report generation.
-Stack: Python (FastAPI), PostgreSQL, SQLAlchemy 2.x, Alembic, Jinja2 (+HTMX optional)
+Stack: Python (FastAPI), PostgreSQL, SQLAlchemy 2.x, Jinja2 (+HTMX optional)
 
 1) Core domain model (DB-backed)
 
@@ -78,4 +78,3 @@ Enums: sample_status, qc_role, overall_call (mirror in Pydantic).
 Free-form fields: sample metadata is JSONB; keep bounded schema in UI forms.
 
 Observability: log user id, route, entity, and diff-like details JSON in audit_logs.
-

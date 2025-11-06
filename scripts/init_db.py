@@ -1,5 +1,5 @@
 """
-Initialize and seed the MarsGenLab database without Alembic.
+Initialize and seed the MarsGenLab database.
 
 What this does
 - Creates schema `mdx`, required extensions (best-effort), enums, tables, triggers, and views.
@@ -12,13 +12,16 @@ Usage
 - Run: python scripts/init_db.py
 
 Teaching note:
-- We intentionally avoid Alembic here to reduce moving parts. This script is idempotent
+- We intentionally avoid a migrations tool here to reduce moving parts. This script is idempotent
   and safe to re-run (uses IF NOT EXISTS / ON CONFLICT where possible).
 """
 from __future__ import annotations
 
 import os
 from sqlalchemy import create_engine, text
+import argparse
+import sys
+from pathlib import Path
 
 
 def load_env() -> None:
@@ -29,10 +32,19 @@ def load_env() -> None:
         pass
 
 
-def normalize_db_url(url: str) -> str:
-    if url.startswith("postgresql://"):
-        return "postgresql+psycopg://" + url[len("postgresql://") :]
-    return url
+# Ensure project root is importable when running as a script (python scripts/init_db.py)
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+try:
+    from app.config import normalize_db_url
+except Exception:
+    # Fallback: local implementation if app package isn't importable
+    def normalize_db_url(url: str) -> str:
+        if url.startswith("postgresql://"):
+            return "postgresql+psycopg://" + url[len("postgresql://") :]
+        return url
 
 
 SCHEMA_SQL = r"""
@@ -301,6 +313,68 @@ SELECT
 FROM mdx.samples s
 LEFT JOIN mdx.runs   r  ON r.id  = s.run_id
 LEFT JOIN mdx.panels pn ON pn.id = r.panel_id;
+
+-- === MultiQC ingestion table ==============================================
+-- We store the full MultiQC JSON as a single JSONB document per import.
+-- This is the canonical source; other per-file tables are removed.
+
+-- Imports registry
+CREATE TABLE IF NOT EXISTS mdx.mqc_imports (
+  id BIGSERIAL PRIMARY KEY,
+  source_name TEXT,
+  source_hash TEXT,
+  multiqc_version TEXT,
+  notes TEXT,
+  imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS mqc_imports_time_idx ON mdx.mqc_imports(imported_at DESC);
+
+-- Raw MultiQC payload per import
+CREATE TABLE IF NOT EXISTS mdx.mqc_multiqc_data (
+  id BIGSERIAL PRIMARY KEY,
+  import_id BIGINT NOT NULL REFERENCES mdx.mqc_imports(id) ON DELETE CASCADE,
+  data JSONB NOT NULL,
+  imported_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS mqc_multiqc_data_import_idx ON mdx.mqc_multiqc_data(import_id);
+CREATE INDEX IF NOT EXISTS mqc_multiqc_data_gin ON mdx.mqc_multiqc_data USING GIN (data);
+
+-- Mapping MultiQC sample names to our samples
+CREATE TABLE IF NOT EXISTS mdx.mqc_sample_map (
+  id BIGSERIAL PRIMARY KEY,
+  import_id BIGINT NOT NULL REFERENCES mdx.mqc_imports(id) ON DELETE CASCADE,
+  external_sample_name TEXT NOT NULL,
+  sample_id BIGINT REFERENCES mdx.samples(id) ON DELETE SET NULL,
+  matched BOOLEAN NOT NULL DEFAULT FALSE,
+  notes TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS mqc_sample_map_uniq ON mdx.mqc_sample_map(import_id, external_sample_name);
+CREATE INDEX IF NOT EXISTS mqc_sample_map_sample_idx ON mdx.mqc_sample_map(sample_id);
+
+-- Derived table focused on report_general_stats_data (per-sample JSON)
+CREATE TABLE IF NOT EXISTS mdx.mqc_general_stats (
+  id BIGSERIAL PRIMARY KEY,
+  import_id BIGINT NOT NULL REFERENCES mdx.mqc_imports(id) ON DELETE CASCADE,
+  sample_id BIGINT NOT NULL REFERENCES mdx.samples(id) ON DELETE CASCADE,
+  run_id BIGINT REFERENCES mdx.runs(id) ON DELETE SET NULL,
+  data JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS mqc_general_stats_import_idx ON mdx.mqc_general_stats(import_id);
+CREATE INDEX IF NOT EXISTS mqc_general_stats_sample_idx ON mdx.mqc_general_stats(sample_id);
+
+-- QC Coverage metrics (external files)
+CREATE TABLE IF NOT EXISTS mdx.qc_coverage_metrics (
+  id BIGSERIAL PRIMARY KEY,
+  sample_id BIGINT NOT NULL REFERENCES mdx.samples(id) ON DELETE CASCADE,
+  run_id BIGINT REFERENCES mdx.runs(id) ON DELETE SET NULL,
+  aligned_bases_pct NUMERIC(6,2),
+  avg_alignment_cov NUMERIC(10,2),
+  aligned_reads_pct NUMERIC(6,2),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS qc_cov_metrics_sample_idx ON mdx.qc_coverage_metrics(sample_id);
+CREATE INDEX IF NOT EXISTS qc_cov_metrics_run_idx ON mdx.qc_coverage_metrics(run_id);
 """
 
 
@@ -309,7 +383,42 @@ def hash_password(plaintext: str) -> str:
     return PasswordHasher().hash(plaintext)
 
 
+def _parse_samplesheet(path: Path) -> list[dict]:
+    """Parse the project samplesheet CSV.
+
+    Teaching note:
+    - The file begins with a commented metadata line starting with '##'. We skip those.
+    - Columns used: proj_id/pool_id, samp_id, samp_name, run_id, vpanel, tumour_type, tumour_content.
+    """
+    import csv
+    rows: list[dict] = []
+    with path.open("r", newline="") as fh:
+        # Skip leading comment lines
+        first = fh.readline()
+        if not first.startswith("proj_id,"):
+            header = fh.readline()
+        else:
+            header = first
+        fh.seek(0)
+        # Build a reader that ignores lines starting with '##'
+        class NoComment:
+            def __init__(self, f):
+                self.f = f
+            def __iter__(self):
+                for line in self.f:
+                    if line.startswith("##"):
+                        continue
+                    yield line
+        reader = csv.DictReader(NoComment(fh))
+        for r in reader:
+            rows.append(r)
+    return rows
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Initialize MarsGenLab demo database")
+    parser.add_argument("--reset", action="store_true", help="Drop and recreate the mdx schema before seeding")
+    args = parser.parse_args()
     load_env()
     db_url = os.getenv("DATABASE_URL", "postgresql:///mdx?host=/tmp")
     engine = create_engine(
@@ -320,13 +429,14 @@ def main() -> None:
 
     print("Connecting to:", db_url)
     with engine.begin() as conn:
-        # Hard reset: drop and recreate the mdx schema to avoid duplicates
-        # Teaching note: This is destructive for the mdx schema; keep data elsewhere if needed.
-        conn.exec_driver_sql("DROP SCHEMA IF EXISTS mdx CASCADE;")
+        # Optional reset to avoid duplicates
+        if args.reset:
+            # Teaching note: This is destructive for the mdx schema; keep data elsewhere if needed.
+            conn.exec_driver_sql("DROP SCHEMA IF EXISTS mdx CASCADE;")
         # Create schema and core objects
         conn.exec_driver_sql(SCHEMA_SQL)
 
-        # Seed admin and demo data
+        # Seed admin
         admin_email = os.getenv("SEED_ADMIN_EMAIL", "admin@example.com")
         admin_password = os.getenv("SEED_ADMIN_PASSWORD", "admin123")
 
@@ -341,176 +451,80 @@ def main() -> None:
             {"email": admin_email, "ph": hash_password(admin_password)},
         )
 
-        panel_id = conn.execute(
-            text(
-                """
-                INSERT INTO mdx.panels (ngs_panel, name, ngs_panel_full_name, ngs_bed_file)
-                VALUES ('PANEL01', 'Demo Panel', 'Demo Panel Full Name', '/path/to/demo.bed')
-                ON CONFLICT (ngs_panel) DO NOTHING
-                RETURNING id
-                """
-            )
-        ).scalar()
-        if panel_id is None:
-            panel_id = conn.execute(text("SELECT id FROM mdx.panels WHERE ngs_panel = 'PANEL01'"))
-            panel_id = panel_id.scalar_one()
+        # Rebuild test dataset from samplesheet in project root if present
+        samplesheet = os.getenv("SAMPLESHEET", str((ROOT / "Pool_3846.hpc.csv").resolve()))
+        sp = Path(samplesheet)
+        if sp.exists():
+            rows = _parse_samplesheet(sp)
+            if not rows:
+                print("Samplesheet found but empty:", sp)
+            else:
+                # Determine single pool code; default to first row pool_id or proj_id
+                pool_code = rows[0].get("pool_id") or rows[0].get("proj_id") or "POOL"
+                pool_id = conn.execute(
+                    text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c, :n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
+                    {"c": pool_code, "n": pool_code},
+                ).scalar()
+                if pool_id is None:
+                    pool_id = conn.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": pool_code}).scalar_one()
 
-        pool_id = conn.execute(
-            text(
-                """
-                INSERT INTO mdx.pools (pool_code, name)
-                VALUES ('POOL001', 'Demo Pool')
-                ON CONFLICT (pool_code) DO NOTHING
-                RETURNING id
-                """
-            )
-        ).scalar()
-        if pool_id is None:
-            pool_id = conn.execute(text("SELECT id FROM mdx.pools WHERE pool_code = 'POOL001'"))
-            pool_id = pool_id.scalar_one()
+                # Optional: insert distinct panels from vpanel column
+                panels: dict[str, int] = {}
+                for vp in sorted({r.get("vpanel") for r in rows if r.get("vpanel")}):
+                    pid = conn.execute(
+                        text("INSERT INTO mdx.panels (ngs_panel, name) VALUES (:p,:p) ON CONFLICT (ngs_panel) DO NOTHING RETURNING id"),
+                        {"p": vp},
+                    ).scalar()
+                    if pid is None:
+                        pid = conn.execute(text("SELECT id FROM mdx.panels WHERE ngs_panel=:p"), {"p": vp}).scalar_one()
+                    panels[vp] = int(pid)
 
-        run_id = conn.execute(
-            text(
-                """
-                INSERT INTO mdx.runs (run_name, set_up_date, pool_id, pipeline, panel_id, analysed)
-                VALUES ('RUN001', NOW(), :pool_id, 'demo', :panel_id, TRUE)
-                ON CONFLICT (run_name) DO NOTHING
-                RETURNING id
-                """
-            ),
-            {"pool_id": pool_id, "panel_id": panel_id},
-        ).scalar()
-        if run_id is None:
-            run_id = conn.execute(text("SELECT id FROM mdx.runs WHERE run_name = 'RUN001'"))
-            run_id = run_id.scalar_one()
+                # Create runs for each unique run_id in the sheet; panel_id left NULL (mixed panels)
+                run_ids: dict[str, int] = {}
+                for rid in sorted({r.get("run_id") for r in rows if r.get("run_id")}):
+                    db_rid = conn.execute(
+                        text("INSERT INTO mdx.runs (run_name, set_up_date, pool_id, pipeline, panel_id, analysed) VALUES (:r, NOW(), :pool, 'demo', NULL, TRUE) ON CONFLICT (run_name) DO NOTHING RETURNING id"),
+                        {"r": rid, "pool": pool_id},
+                    ).scalar()
+                    if db_rid is None:
+                        db_rid = conn.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": rid}).scalar_one()
+                    run_ids[rid] = int(db_rid)
 
-        conn.execute(
-            text(
-                """
-                INSERT INTO mdx.samples (
-                    run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                    tumour_type, tumour_content, coverage, status, analysed, metadata
-                ) VALUES
-                (:run_id, :pool_id, 'MS-0001', 'NGS-0001', 'SAMPLE-T-1', 'Lung', 45.0, 320.5, 'processing', TRUE, '{}'::jsonb)
-                ON CONFLICT DO NOTHING
-                """
-            ),
-            {"run_id": run_id, "pool_id": pool_id},
-        )
-        conn.execute(
-            text(
-                """
-                INSERT INTO mdx.samples (
-                    run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                    tumour_type, tumour_content, coverage, status, analysed, metadata
-                ) VALUES
-                (:run_id, :pool_id, 'MS-0002', 'NGS-0002', 'SAMPLE-T-2', 'Breast', 30.0, 290.0, 'complete', TRUE, '{}'::jsonb)
-                ON CONFLICT DO NOTHING
-                """
-            ),
-            {"run_id": run_id, "pool_id": pool_id},
-        )
-
-        # Additional demo pool/run and expanded sample set
-        pool2_id = conn.execute(
-            text(
-                """
-                INSERT INTO mdx.pools (pool_code, name)
-                VALUES ('POOL002', 'Secondary Pool')
-                ON CONFLICT (pool_code) DO NOTHING
-                RETURNING id
-                """
-            )
-        ).scalar()
-        if pool2_id is None:
-            pool2_id = conn.execute(text("SELECT id FROM mdx.pools WHERE pool_code = 'POOL002'"))
-            pool2_id = pool2_id.scalar_one()
-
-        run2_id = conn.execute(
-            text(
-                """
-                INSERT INTO mdx.runs (run_name, set_up_date, pool_id, pipeline, panel_id, analysed)
-                VALUES ('RUN002', NOW(), :pool_id, 'demo', :panel_id, TRUE)
-                ON CONFLICT (run_name) DO NOTHING
-                RETURNING id
-                """
-            ),
-            {"pool_id": pool2_id, "panel_id": panel_id},
-        ).scalar()
-        if run2_id is None:
-            run2_id = conn.execute(text("SELECT id FROM mdx.runs WHERE run_name = 'RUN002'"))
-            run2_id = run2_id.scalar_one()
-
-        # Generate multiple samples with varied coverage (below/above 290)
-        def make_sample_vals(idx: int, run: int, pool: int):
-            cov = 260 + (idx * 15) % 100  # cycles through 260..359 to include <290 and >290
-            tcnt = 20 + (idx * 7) % 60
-            return {
-                "run_id": run,
-                "pool_id": pool,
-                "msid": f"MS-{1000+idx}",
-                "ngs": f"NGS-{1000+idx}",
-                "name_t": f"SAMPLE-T-{idx}",
-                "ttype": "Demo",
-                "tcontent": float(tcnt),
-                "coverage": float(cov),
-                "status": "processing" if idx % 3 else "complete",
-            }
-
-        for i in range(1, 16):
-            vals = make_sample_vals(i, run_id, pool_id)
-            conn.execute(
-                text(
-                    """
-                    INSERT INTO mdx.samples (
-                      run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                      tumour_type, tumour_content, coverage, status, analysed, metadata
-                    ) VALUES (
-                      :run_id, :pool_id, :msid, :ngs, :name_t, :ttype, :tcontent, :coverage, :status, TRUE, '{}'::jsonb
+                # Insert samples
+                for r in rows:
+                    rid_name = r.get("run_id")
+                    rid = run_ids.get(rid_name) if rid_name else None
+                    tumour_type = r.get("tumour_type") or None
+                    tc_raw = r.get("tumour_content")
+                    tc = None
+                    try:
+                        tc = float(tc_raw) if tc_raw not in (None, "") else None
+                    except Exception:
+                        tc = None
+                    conn.execute(
+                        text(
+                            """
+                            INSERT INTO mdx.samples (
+                              run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
+                              tumour_type, tumour_content, status, analysed, metadata
+                            ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, 'processing', TRUE, '{}'::jsonb)
+                            ON CONFLICT DO NOTHING
+                            """
+                        ),
+                        {
+                            "run": rid,
+                            "pool": pool_id,
+                            "msid": r.get("samp_id"),
+                            "ngs": r.get("samp_name") or r.get("samp_id"),
+                            "tt": tumour_type,
+                            "tc": tc,
+                        },
                     )
-                    ON CONFLICT DO NOTHING
-                    """
-                ),
-                vals,
-            )
+                print(f"Seeded pool {pool_code} with {len(rows)} samples across {len(run_ids)} run(s) from samplesheet")
+        else:
+            print("Samplesheet not found (skipping dataset seed):", sp)
 
-        for i in range(16, 31):
-            vals = make_sample_vals(i, run2_id, pool2_id)
-            conn.execute(
-                text(
-                    """
-                    INSERT INTO mdx.samples (
-                      run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                      tumour_type, tumour_content, coverage, status, analysed, metadata
-                    ) VALUES (
-                      :run_id, :pool_id, :msid, :ngs, :name_t, :ttype, :tcontent, :coverage, :status, TRUE, '{}'::jsonb
-                    )
-                    ON CONFLICT DO NOTHING
-                    """
-                ),
-                vals,
-            )
-
-        # Ensure every sample gets a default QC at import:
-        # - coverage < 290 => 'inconclusive' (displayed as QUERY in UI)
-        # - otherwise => 'pass'
-        conn.execute(
-            text(
-                """
-                INSERT INTO mdx.qc_events (sample_id, run_id, role, qc_outcome, qc_by_name, notes)
-                SELECT s.id, s.run_id, 'checker',
-                       CASE WHEN s.coverage IS NOT NULL AND s.coverage < 290
-                            THEN CAST('inconclusive' AS mdx.overall_call)
-                            ELSE CAST('pass' AS mdx.overall_call)
-                       END,
-                       'system', 'auto import QC'
-                FROM mdx.samples s
-                WHERE NOT EXISTS (
-                  SELECT 1 FROM mdx.qc_events qe WHERE qe.sample_id = s.id
-                )
-                """
-            )
-        )
+        # No additional demo pools or auto-generated samples; dataset comes from samplesheet.
 
     print("Database initialized and demo data seeded.")
     print("Admin:", os.getenv("SEED_ADMIN_EMAIL", "admin@example.com"), "Password:", os.getenv("SEED_ADMIN_PASSWORD", "admin123"))

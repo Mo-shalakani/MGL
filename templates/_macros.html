@@ -1,0 +1,23 @@
+{% macro status_badge(status) -%}
+  {%- set s = (status or '')|lower -%}
+  {%- set cls = 'badge' -%}
+  {%- if s == 'queued' -%}{% set cls = 'badge badge--queued' %}
+  {%- elif s == 'processing' -%}{% set cls = 'badge badge--processing' %}
+  {%- elif s == 'complete' -%}{% set cls = 'badge badge--complete' %}
+  {%- elif s == 'failed' -%}{% set cls = 'badge badge--failed' %}
+  {%- endif -%}
+  <span class="{{ cls }}">{{ s|upper if s else '—' }}</span>
+{%- endmacro %}
+
+{% macro qc_badge(outcome) -%}
+  {%- set q = (outcome or '')|lower -%}
+  {%- set label = q|upper -%}
+  {%- set cls = 'badge' -%}
+  {%- if q == '' -%}{% set label = '—' %}
+  {%- elif q == 'pass' -%}{% set cls = 'badge badge--complete' %}
+  {%- elif q == 'fail' -%}{% set cls = 'badge badge--failed' %}
+  {%- elif q == 'inconclusive' -%}{% set label = 'QUERY' %}{% set cls = 'badge badge--query' %}
+  {%- endif -%}
+  <span class="{{ cls }}">{{ label }}</span>
+{%- endmacro %}
+

@@ -16,6 +16,7 @@ from starlette.staticfiles import StaticFiles
 from .config import get_settings
 from .routes import auth as auth_routes
 from .routes import pages as pages_routes
+from .routes import api_multiqc
 
 
 settings = get_settings()
@@ -28,6 +29,7 @@ app.add_middleware(SessionMiddleware, secret_key=settings.secret_key, same_site=
 # Routers
 app.include_router(auth_routes.router)
 app.include_router(pages_routes.router)
+app.include_router(api_multiqc.router)
 
 # Static files (CSS, images)
 app.mount("/static", StaticFiles(directory="static"), name="static")

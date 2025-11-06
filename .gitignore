@@ -1,0 +1,6 @@
+# Local QC data directories (not tracked)
+MultiQC_data/
+qc-coverage-data/
+
+# Import watcher state file
+.import_watch_state.json

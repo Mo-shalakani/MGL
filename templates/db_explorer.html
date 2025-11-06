@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}DB Explorer · MarsGenLab{% endblock %}
+{% block body %}
+  <section class="card">
+    <div class="card__header">
+      <h2 class="card__title">Database Explorer</h2>
+      <p class="muted">Schema: mdx (read-only)</p>
+    </div>
+    <div class="card__body">
+      <div style="display:flex; gap:16px; align-items:flex-start;">
+        <div style="min-width: 260px;">
+          <h3 class="muted">Tables & Views</h3>
+          <ul style="list-style:none; padding-left:0; line-height:1.8;">
+            {% for t in tables %}
+              <li>
+                <a href="/db/table/{{ t.table_name }}">mdx.{{ t.table_name }}</a>
+                <span class="muted">({{ t.table_type | lower }})</span>
+              </li>
+            {% endfor %}
+          </ul>
+        </div>
+
+        <div style="flex:1;">
+          <h3 class="muted">Run a SELECT</h3>
+          <form method="post" action="/db/query" onsubmit="this.querySelector('input[name=csrf_token]').value = (document.cookie.match('(?:^|; )csrf_token=([^;]*)')||[])[1];">
+            <textarea name="sql" class="input" rows="4" placeholder="SELECT * FROM mdx.samples LIMIT 10">{{ sql or '' }}</textarea>
+            <input type="hidden" name="csrf_token" />
+            <div style="margin-top:8px;">
+              <button class="btn" type="submit">Run</button>
+              <span class="muted" style="margin-left:8px;">Only SELECT allowed. LIMIT 200 enforced.</span>
+            </div>
+          </form>
+
+          {% if error %}
+            <p class="error" style="margin-top:10px;">{{ error }}</p>
+          {% endif %}
+
+          {% if selected_table %}
+            <h3 style="margin-top:16px;">mdx.{{ selected_table }}</h3>
+            <h4 class="muted">Columns</h4>
+            <table class="table">
+              <thead><tr><th>Name</th><th>Type</th><th>Nullable</th></tr></thead>
+              <tbody>
+                {% for c in columns %}
+                  <tr><td>{{ c.column_name }}</td><td>{{ c.data_type }}</td><td>{{ c.is_nullable }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+
+            <h4 class="muted" style="margin-top:10px;">Sample Rows</h4>
+            <table class="table">
+              {% if sample and sample[0] %}
+                <thead><tr>{% for k in sample[0].keys() %}<th>{{ k }}</th>{% endfor %}</tr></thead>
+                <tbody>
+                  {% for r in sample %}
+                    <tr>{% for v in r.values() %}<td>{{ v }}</td>{% endfor %}</tr>
+                  {% endfor %}
+                </tbody>
+              {% else %}
+                <tbody><tr><td class="muted">No rows</td></tr></tbody>
+              {% endif %}
+            </table>
+          {% endif %}
+
+          {% if results is not none %}
+            <h3 style="margin-top:16px;">Results</h3>
+            <table class="table">
+              {% if results and results[0] %}
+                <thead><tr>{% for k in results[0].keys() %}<th>{{ k }}</th>{% endfor %}</tr></thead>
+                <tbody>
+                  {% for r in results %}
+                    <tr>{% for v in r.values() %}<td>{{ v }}</td>{% endfor %}</tr>
+                  {% endfor %}
+                </tbody>
+              {% else %}
+                <tbody><tr><td class="muted">No rows</td></tr></tbody>
+              {% endif %}
+            </table>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </section>
+{% endblock %}
+

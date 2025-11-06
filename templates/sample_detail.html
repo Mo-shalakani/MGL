@@ -14,8 +14,8 @@
           <tr><th>Status</th><td>{{ sample.status }}</td></tr>
           <tr><th>Tumour Type</th><td>{{ sample.tumour_type or '-' }}</td></tr>
           <tr><th>Tumour Content</th><td>{{ sample.tumour_content or '-' }}</td></tr>
-          <tr><th>Coverage</th><td>{{ sample.coverage or '-' }}</td></tr>
-          <tr><th>Updated</th><td class="muted">{{ sample.updated_at }}</td></tr>
+          <tr><th>Coverage</th><td>{{ coverage_pct if coverage_pct is not none else '-' }}</td></tr>
+          <tr><th>Updated</th><td class="muted">{{ sample.updated_at | fmt_dt }}</td></tr>
         </tbody>
       </table>
     </div>
@@ -55,4 +55,94 @@
       {% endif %}
     </div>
   </section>
+
+  {% set has_mqc = mqc_stats is not none %}
+  {% set has_cov = qc_cov is not none %}
+  {% if has_mqc or has_cov %}
+  {% set primary_keys = [
+    'Mapped reads pct',
+    'Total alignments',
+    'Total input reads',
+    'Unmapped reads pct',
+    'Number of duplicate marked reads pct',
+    'Number of unique & mapped reads (excl. duplicate marked reads) pct'
+  ] %}
+  <section class="card" style="margin-top: 16px;">
+    <div class="card__header">
+      <div class="card__title">QC</div>
+      <div class="tabs" style="margin-top:8px;">
+        <button id="tab-key" class="tab tab--active" type="button" onclick="qcShow('key')">Key Metrics</button>
+        {% if has_mqc %}<button id="tab-full" class="tab" type="button" onclick="qcShow('full')">Full QC</button>{% endif %}
+        {% if has_cov %}<button id="tab-cov" class="tab" type="button" onclick="qcShow('cov')">QC Coverage</button>{% endif %}
+      </div>
+    </div>
+    <div class="card__body">
+      <div id="qc-pane-key">
+        <table class="table">
+          <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+          <tbody>
+            {% if has_mqc %}
+              {% for key in primary_keys %}
+                {% if key in mqc_stats %}
+                  {% set val = mqc_stats[key] %}
+                  {% set style = '' %}
+                  {% if key == 'Mapped reads pct' and val is not none and (val|float) < 50 %}
+                    {% set style = 'color: var(--warn); font-weight: 600;' %}
+                  {% elif key == 'Number of duplicate marked reads pct' and val is not none and (val|float) > 40 %}
+                    {% set style = 'color: var(--warn); font-weight: 600;' %}
+                  {% endif %}
+                  <tr>
+                    <td>{{ key }}</td>
+                    <td style="{{ style }}">{{ val }}</td>
+                  </tr>
+                {% endif %}
+              {% endfor %}
+            {% else %}
+              <tr><td colspan="2" class="muted">No MultiQC general stats available.</td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+
+      {% if has_mqc %}
+      <div id="qc-pane-full" style="display:none;">
+        <table class="table">
+          <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+          <tbody>
+            {% for k, v in mqc_stats.items() %}
+              <tr><td>{{ k }}</td><td>{{ v }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+
+      {% if has_cov %}
+      <div id="qc-pane-cov" style="display:none;">
+        <table class="table">
+          <tbody>
+            <tr><th>Aligned bases in QC coverage region (%)</th><td>{{ qc_cov.aligned_bases_pct if qc_cov.aligned_bases_pct is not none else '-' }}</td></tr>
+            <tr><th>Average alignment coverage over QC coverage region</th><td>{{ qc_cov.avg_alignment_cov if qc_cov.avg_alignment_cov is not none else '-' }}</td></tr>
+            <tr><th>Aligned reads in QC coverage region (%)</th><td>{{ qc_cov.aligned_reads_pct if qc_cov.aligned_reads_pct is not none else '-' }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <script>
+    function qcShow(which) {
+      const panes = ['key','full','cov'];
+      for (const p of panes) {
+        const el = document.getElementById('qc-pane-' + p);
+        const tab = document.getElementById('tab-' + p);
+        if (!el || !tab) continue;
+        const on = (p === which);
+        el.style.display = on ? '' : 'none';
+        tab.classList.toggle('tab--active', on);
+      }
+    }
+  </script>
+  {% endif %}
 {% endblock %}

@@ -2,7 +2,7 @@
 Seed script to create an admin user and demo data.
 
 Teaching note:
-- Run after `alembic upgrade head`.
+- Run after `python -m scripts.init_db` (schema initializer).
 - Idempotent inserts (will not duplicate on re-run) using ON CONFLICT.
 """
 from __future__ import annotations

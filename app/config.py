@@ -10,9 +10,15 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+try:
+    # Load .env early so app picks up DATABASE_URL, SECRET_KEY
+    from dotenv import load_dotenv  # type: ignore
+    load_dotenv()
+except Exception:
+    pass
 
 
-def _normalize_db_url(url: str) -> str:
+def normalize_db_url(url: str) -> str:
     """
     Accept psql-friendly URLs (postgresql://...) by converting to the SQLAlchemy
     psycopg v3 driver URL (postgresql+psycopg://...). If a driver is already
@@ -26,16 +32,19 @@ def _normalize_db_url(url: str) -> str:
 @dataclass(frozen=True)
 class Settings:
     # Example: postgresql+psycopg://user:pass@localhost:5432/mdx
-    database_url: str = _normalize_db_url(
+    database_url: str = normalize_db_url(
         os.getenv(
             "DATABASE_URL",
-            "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/mdx",
+            # Default to local Unix socket by default to avoid GSS/role issues
+            "postgresql:///mdx?host=/tmp",
         )
     )
     # Secret for signing session cookies (Starlette SessionMiddleware)
     secret_key: str = os.getenv("SECRET_KEY", "dev-insecure-change-me")
     # Whether to echo SQL in logs (useful during development)
     sql_echo: bool = os.getenv("SQL_ECHO", "false").lower() == "true"
+    # Simple API key for ingest endpoints
+    api_key: str = os.getenv("API_KEY", "dev-api-key")
 
 
 def get_settings() -> Settings:
