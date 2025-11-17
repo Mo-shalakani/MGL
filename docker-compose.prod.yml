@@ -1,0 +1,49 @@
+version: "3.9"
+
+services:
+  db:
+    # Reuse the same db service definition as base compose
+    build:
+      context: .
+      dockerfile: docker/db/Dockerfile
+    environment:
+      POSTGRES_USER: mdx
+      POSTGRES_PASSWORD: mdx
+      POSTGRES_DB: mdx
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - ./docker/db/data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mdx"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "5432:5432"
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - docker/app.env
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./MultiQC_data:/data/MultiQC_data:ro
+      - ./qc-coverage-data:/data/qc-coverage-data:ro
+      - ./samplesheets:/data/samplesheets:ro
+    ports:
+      - "8000:8000"
+    # Production-style server with gunicorn managing Uvicorn workers
+    command: [
+      "gunicorn",
+      "-k","uvicorn.workers.UvicornWorker",
+      "-b","0.0.0.0:8000",
+      "app.main:app",
+      "--access-logfile","-",
+      "--error-logfile","-",
+      "--workers","3",
+      "--timeout","60"
+    ]
