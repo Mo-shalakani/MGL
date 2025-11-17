@@ -36,7 +36,38 @@ Environment variables
   - `docker/app.env` (copy from `docker/app.env.example` and edit)
   - At minimum set `SECRET_KEY` to a strong secret and review the other values.
 
+API workflow
+- Prereqs:
+  - Start the stack (dev or prod overlay) and ensure the app is reachable on `http://localhost:8000`.
+  - Place files on the host so they are visible in the container mounts:
+    - Samplesheets → `./Samplesheets` (inside container: `/data/samplesheets`)
+    - MultiQC JSON → `./MultiQC_data/<POOL>/multiqc_data.json`
+    - Coverage CSVs → `./qc-coverage-data/<POOL>/*.csv`
+  - Know your API key (`API_KEY` env; defaults to `dev-api-key` in dev compose).
+- Recommended shell envs for brevity:
+  - `export API_URL=http://localhost:8000`
+  - `export API_KEY=dev-api-key`  (or the value from `docker/app.env`)
+- Steps:
+  - Import samplesheet to create pool/runs/samples:
+    - `curl -X POST "$API_URL/api/import/samplesheet" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"file":"Pool_3846.hpc.csv","pool_code":"Pool_3846"}'`
+  - Import MultiQC JSON and coverage metrics for that pool:
+    - `curl -X POST "$API_URL/api/import/pool" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"pool_code":"Pool_3846","import_multiqc":true,"import_coverage":true}'`
+  - Verify in UI:
+    - Pools page shows the pool and run(s); sample counts update as imports complete.
+
 Run imports
+- Via API (requires header `X-API-Key: <API_KEY>`):
+  - Import samplesheet CSV from server path:
+    - `curl -X POST "$API_URL/api/import/samplesheet" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"file":"Pool_3846.hpc.csv","pool_code":"Pool_3846"}'`
+    - Path resolution: absolute path or relative to `SAMPLESHEETS_ROOT` (default `/data/samplesheets`).
+  - Import MultiQC JSON and coverage CSVs for a pool (from mounted roots):
+    - `curl -X POST "$API_URL/api/import/pool" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"pool_code":"Pool_3846","import_multiqc":true,"import_coverage":true}'`
+- Samplesheet (create pool/run/samples from CSV):
+  - Place CSVs under `./Samplesheets` (mounted to `/data/samplesheets`).
+  - Dev (explicit pool): `docker compose exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv --pool Pool_3846`
+  - Dev (derive pool from CSV): `docker compose exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv`
+  - Prod (explicit pool): `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv --pool Pool_3846`
+  - CSV headers expected at minimum: `run_id`, `samp_id`, `samp_name`; optional: `pool_id`/`proj_id`, `vpanel`, `tumour_type`, `tumour_content`.
 - MultiQC (general stats):
   - Dev (single pool): `docker compose exec app python -m scripts.import_multiqc --pool Pool_3846`
   - Dev (all pools): `docker compose exec app python -m scripts.import_multiqc`

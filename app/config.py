@@ -48,6 +48,8 @@ class Settings:
     # Roots for file-based imports (server-side)
     multiqc_root: str = os.getenv("MULTIQC_ROOT", "MultiQC_data")
     qc_coverage_root: str = os.getenv("QC_COVERAGE_ROOT", "qc-coverage-data")
+    # Samplesheets root for server-side samplesheet import via API
+    samplesheets_root: str = os.getenv("SAMPLESHEETS_ROOT", "/data/samplesheets")
 
 
 def get_settings() -> Settings:
