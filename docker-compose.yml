@@ -1,0 +1,45 @@
+version: "3.9"
+
+services:
+  db:
+    build:
+      context: .
+      dockerfile: docker/db/Dockerfile
+    environment:
+      POSTGRES_USER: mdx
+      POSTGRES_PASSWORD: mdx
+      POSTGRES_DB: mdx
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mdx"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "5432:5432"
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      # psycopg v3 (binary) URL; the app normalizes if needed
+      DATABASE_URL: postgresql+psycopg://mdx:mdx@db:5432/mdx
+      SECRET_KEY: change-me
+      API_KEY: dev-api-key
+      MULTIQC_ROOT: /data/MultiQC_data
+      QC_COVERAGE_ROOT: /data/qc-coverage-data
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./MultiQC_data:/data/MultiQC_data:ro
+      - ./qc-coverage-data:/data/qc-coverage-data:ro
+    ports:
+      - "8000:8000"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+volumes:
+  db-data:
+
