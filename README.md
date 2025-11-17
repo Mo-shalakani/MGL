@@ -36,6 +36,16 @@ Environment variables
   - `docker/app.env` (copy from `docker/app.env.example` and edit)
   - At minimum set `SECRET_KEY` to a strong secret and review the other values.
 
+Security envs
+- SECRET_KEY: used by Starlette `SessionMiddleware` to sign/encrypt the browser session cookie.
+  - Changing it invalidates all current sessions (users will need to log in again).
+  - Not used by CLI scripts or API imports; only the web session layer depends on it.
+  - For multiple app replicas, all must share the same value.
+- API_KEY: shared secret for server-side API imports.
+  - Required header: `X-API-Key: <API_KEY>` on endpoints like `/api/import/samplesheet`, `/api/import/pool`, and `/api/mqc/ingest`.
+  - Used by CLI import scripts (`scripts/import_samplesheet.py`, `scripts/import_multiqc.py`, `scripts/import_qc_coverage.py`).
+  - Rotate as needed; does not affect login sessions.
+
 API workflow
 - Prereqs:
   - Start the stack (dev or prod overlay) and ensure the app is reachable on `http://localhost:8000`.
