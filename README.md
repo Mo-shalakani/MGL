@@ -52,13 +52,52 @@ Contents
 - `docs/DEVELOPER_NOTES.md`: Notes explaining decisions and best practices for junior devs.
 - `MGL_database.sql`: Original SQL for reference (not executed directly by the app).
 
+Docker Deployment
+- Prerequisites: Docker and Docker Compose v2 installed.
+- Build and start services:
+  - `docker compose up -d --build`
+- Initialize the database schema and seed admin user:
+  - `docker compose exec app python -m scripts.init_db`               # idempotent create
+  - or `docker compose exec app python -m scripts.init_db --reset`    # drop+recreate mdx schema
+  - Seeding samples from a CSV (optional):
+    - Place your samplesheet under `./MultiQC_data` or elsewhere and mount it, then run:
+    - `docker compose exec app python -m scripts.init_db --reset --seed-samplesheet /data/MultiQC_data/Pool_3846.hpc.csv`
+- Open the app:
+  - http://localhost:8000/login
+  - Admin creds printed by the initializer (defaults to `admin@example.com` / `admin123`).
+
+Images and Compose layout
+- App image: `Dockerfile` (Python 3.12, Uvicorn). Runs `uvicorn app.main:app` on port 8000.
+- DB image: `docker/db/Dockerfile` (Postgres 16). Includes a minimal init script to create the `mdx` schema.
+- `docker-compose.yml` wires:
+  - `db` service with persistent volume `db-data` and healthcheck.
+  - `app` service with env vars for DB/secret/API key and read-only mounts for data roots:
+    - `./MultiQC_data` mounted at `/data/MultiQC_data`
+    - `./qc-coverage-data` mounted at `/data/qc-coverage-data`
+
+Environment variables (compose)
+- `DATABASE_URL`: `postgresql+psycopg://mdx:mdx@db:5432/mdx` (default in compose).
+- `SECRET_KEY`: set to a strong random value for session signing.
+- `API_KEY`: shared secret for ingestion endpoints.
+- `MULTIQC_ROOT` / `QC_COVERAGE_ROOT`: on-container paths for server-side imports.
+
+Operational notes
+- The DB init SQL in the DB image only creates the `mdx` schema. The full schema/tables/views are created by `scripts/init_db.py` in the app container. This keeps schema logic in one place and avoids drift.
+- `--reset` drops the `mdx` schema; starting from now, it does NOT auto-reseed from `Pool_3846.hpc.csv` unless `--seed-samplesheet` or `SAMPLESHEET` is provided.
+- For production, consider:
+  - Swapping `uvicorn` for a process manager (e.g., `gunicorn -k uvicorn.workers.UvicornWorker`).
+  - Externalizing secrets via a `.env` file referenced by compose (`env_file:`).
+  - Backups for the `db-data` volume and tightening Postgres auth.
+
 MultiQC Storage Design
 - We store the canonical `multiqc_data.json` as JSONB under `mdx.mqc_multiqc_data(data jsonb)`. This file already aggregates module outputs, making per-module tables redundant.
 - Rationale: JSONB is resilient to schema variance across MultiQC versions and modules. For query performance, add functional indexes on specific JSON paths later as needed.
 - If you previously seeded per-file tables, re-run the initializer with `--reset` to drop them and recreate only `mqc_multiqc_data`.
 
 Ingestion API
-- Endpoint: `POST /api/mqc/ingest`
+- Endpoints:
+  - `POST /api/mqc/ingest` (client provides JSON rows/data)
+  - `POST /api/import/pool` (server-side import from filesystem roots)
 - Auth: header `X-API-Key` must match `API_KEY` in `.env`.
 - Payloads:
   - Single JSON only: `{ "file_type": "multiqc_data", "data": {..} }`
@@ -87,6 +126,16 @@ QC Coverage (aligned reads/bases and average coverage)
 Folder layout conventions
 - MultiQC: `${MULTIQC_ROOT}/${POOL_CODE}/multiqc_data.json`
 - Coverage: `${QC_COVERAGE_ROOT}/${POOL_CODE}/*.csv` (row-style CSVs like `COVERAGE SUMMARY,,Aligned reads in QC coverage region,31518752,80.66`)
+
+Server-side import endpoint
+- Configure roots (on server):
+  - `export MULTIQC_ROOT=/data/MultiQC_data`
+  - `export QC_COVERAGE_ROOT=/data/qc-coverage-data`
+- Trigger an import for a pool (from a client):
+  - `curl -X POST "$API_URL/api/import/pool" \
+      -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+      -d '{"pool_code":"Pool_3846", "import_multiqc":true, "import_coverage":true}'`
+- Behavior: The server scans the pool folders under the configured roots and ingests MultiQC `multiqc_data.json` and all coverage CSVs for that pool.
 
 Auto-import watcher (optional)
 - Environment:

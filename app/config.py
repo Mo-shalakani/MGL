@@ -45,6 +45,9 @@ class Settings:
     sql_echo: bool = os.getenv("SQL_ECHO", "false").lower() == "true"
     # Simple API key for ingest endpoints
     api_key: str = os.getenv("API_KEY", "dev-api-key")
+    # Roots for file-based imports (server-side)
+    multiqc_root: str = os.getenv("MULTIQC_ROOT", "MultiQC_data")
+    qc_coverage_root: str = os.getenv("QC_COVERAGE_ROOT", "qc-coverage-data")
 
 
 def get_settings() -> Settings:

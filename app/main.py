@@ -17,6 +17,7 @@ from .config import get_settings
 from .routes import auth as auth_routes
 from .routes import pages as pages_routes
 from .routes import api_multiqc
+from .routes import api_import
 
 
 settings = get_settings()
@@ -30,6 +31,7 @@ app.add_middleware(SessionMiddleware, secret_key=settings.secret_key, same_site=
 app.include_router(auth_routes.router)
 app.include_router(pages_routes.router)
 app.include_router(api_multiqc.router)
+app.include_router(api_import.router)
 
 # Static files (CSS, images)
 app.mount("/static", StaticFiles(directory="static"), name="static")

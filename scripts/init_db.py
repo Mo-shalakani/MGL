@@ -417,7 +417,24 @@ def _parse_samplesheet(path: Path) -> list[dict]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Initialize MarsGenLab demo database")
-    parser.add_argument("--reset", action="store_true", help="Drop and recreate the mdx schema before seeding")
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help=(
+            "Drop and recreate the mdx schema before seeding. "
+            "Note: dataset seeding is skipped on --reset unless explicitly provided via "
+            "--seed-samplesheet or SAMPLESHEET env var."
+        ),
+    )
+    parser.add_argument(
+        "--seed-samplesheet",
+        type=str,
+        default=None,
+        help=(
+            "Path to a samplesheet CSV to seed a demo dataset. "
+            "Overrides SAMPLESHEET env var if provided."
+        ),
+    )
     args = parser.parse_args()
     load_env()
     db_url = os.getenv("DATABASE_URL", "postgresql:///mdx?host=/tmp")
@@ -451,10 +468,26 @@ def main() -> None:
             {"email": admin_email, "ph": hash_password(admin_password)},
         )
 
-        # Rebuild test dataset from samplesheet in project root if present
-        samplesheet = os.getenv("SAMPLESHEET", str((ROOT / "Pool_3846.hpc.csv").resolve()))
-        sp = Path(samplesheet)
-        if sp.exists():
+        # Rebuild test dataset from a samplesheet if explicitly provided.
+        # Teaching note:
+        # - Previously this script defaulted to ROOT/Pool_3846.hpc.csv, which could make it look like
+        #   --reset "didn't remove" Pool_3846 because it was immediately re-seeded. To be explicit and
+        #   safer, we now only seed when you pass --seed-samplesheet or set SAMPLESHEET env var.
+        # - For convenience (non-reset runs), we keep a best-effort default to ROOT/Pool_3846.hpc.csv
+        #   only if it exists locally.
+        env_samplesheet = os.getenv("SAMPLESHEET")
+        default_sheet = (ROOT / "Pool_3846.hpc.csv").resolve()
+        if args.seed_samplesheet:
+            samplesheet = args.seed_samplesheet
+        elif env_samplesheet:
+            samplesheet = env_samplesheet
+        elif not args.reset and default_sheet.exists():
+            samplesheet = str(default_sheet)
+        else:
+            samplesheet = None
+
+        sp = Path(samplesheet) if samplesheet else None
+        if sp and sp.exists():
             rows = _parse_samplesheet(sp)
             if not rows:
                 print("Samplesheet found but empty:", sp)
@@ -522,7 +555,11 @@ def main() -> None:
                     )
                 print(f"Seeded pool {pool_code} with {len(rows)} samples across {len(run_ids)} run(s) from samplesheet")
         else:
-            print("Samplesheet not found (skipping dataset seed):", sp)
+            # Make the decision explicit so users understand why Pool_3846 may or may not appear post-reset
+            if args.reset and not samplesheet:
+                print("--reset detected and no samplesheet provided; skipping dataset seed.")
+            else:
+                print("Samplesheet not found or not provided (skipping dataset seed)", str(sp) if sp else "")
 
         # No additional demo pools or auto-generated samples; dataset comes from samplesheet.
 
