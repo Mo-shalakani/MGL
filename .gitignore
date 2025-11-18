@@ -1,8 +1,18 @@
 # Local QC data directories (not tracked)
 MultiQC_data/
 qc-coverage-data/
+runs/
 
-
+runfolder*.csv
+*.ipynb
 *.hpc.csv
 # Import watcher state file
 .import_watch_state.json
+
+# Local Postgres data (bind mount)
+docker/db/data/*
+!docker/db/data/.gitkeep
+
+# Local samplesheets (keep folder, ignore files)
+Samplesheets/*
+!Samplesheets/.gitkeep

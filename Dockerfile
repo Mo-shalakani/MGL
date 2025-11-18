@@ -1,0 +1,42 @@
+# MarsGenLab application image (FastAPI + Uvicorn)
+# Teaching note:
+# - Keep the image minimal but friendly to build native wheels if needed.
+# - We run as a non-root user and avoid copying large, mutable data (mount via volumes instead).
+
+FROM python:3.12-slim AS base
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+# System packages (lean). Many wheels exist for our deps; keep this minimal.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       build-essential \
+       libffi-dev \
+       libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python deps first to leverage layer caching
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copy source
+COPY app ./app
+COPY scripts ./scripts
+COPY templates ./templates
+COPY static ./static
+
+# Create non-root user
+RUN useradd -ms /bin/bash appuser \
+    && chown -R appuser:appuser /app
+USER appuser
+
+EXPOSE 8000
+
+# Defaults; override envs in docker-compose.yml
+ENV PORT=8000
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+

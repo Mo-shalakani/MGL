@@ -153,6 +153,18 @@ CREATE TABLE IF NOT EXISTS mdx.pools (
 );
 CREATE INDEX IF NOT EXISTS pools_name_idx ON mdx.pools(name);
 
+-- Add run_folder_id (denormalized reference to canonical run folder for the pool)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='pools' AND column_name='run_folder_id'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.pools ADD COLUMN run_folder_id VARCHAR(200)';
+  END IF;
+END$$;
+CREATE INDEX IF NOT EXISTS pools_run_folder_idx ON mdx.pools(run_folder_id);
+
 CREATE TABLE IF NOT EXISTS mdx.panels (
   id                    BIGSERIAL PRIMARY KEY,
   ngs_panel             VARCHAR(50) UNIQUE,
@@ -280,6 +292,7 @@ SELECT
   p.id,
   p.pool_code,
   p.name,
+  p.run_folder_id,
   COUNT(s.id)                      AS sample_count,
   MAX(r.set_up_date)               AS last_run_at
 FROM mdx.pools p
@@ -375,6 +388,52 @@ CREATE TABLE IF NOT EXISTS mdx.qc_coverage_metrics (
 );
 CREATE INDEX IF NOT EXISTS qc_cov_metrics_sample_idx ON mdx.qc_coverage_metrics(sample_id);
 CREATE INDEX IF NOT EXISTS qc_cov_metrics_run_idx ON mdx.qc_coverage_metrics(run_id);
+
+-- InterOp run metrics (Illumina)
+CREATE TABLE IF NOT EXISTS mdx.interop_run_summary (
+  id BIGSERIAL PRIMARY KEY,
+  run_id BIGINT REFERENCES mdx.runs(id) ON DELETE SET NULL,
+  run_folder VARCHAR(200) UNIQUE NOT NULL,
+  cluster_count NUMERIC,
+  cluster_count_pf NUMERIC,
+  error_rate NUMERIC,
+  first_cycle_intensity NUMERIC,
+  percent_aligned NUMERIC,
+  percent_gt_q30 NUMERIC,
+  percent_occupancy_proxy NUMERIC,
+  percent_occupied NUMERIC,
+  projected_yield_g NUMERIC,
+  reads NUMERIC,
+  reads_pf NUMERIC,
+  yield_g NUMERIC,
+  extras JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS interop_run_summary_run_idx ON mdx.interop_run_summary(run_id);
+CREATE INDEX IF NOT EXISTS interop_run_summary_folder_idx ON mdx.interop_run_summary(run_folder);
+
+CREATE TABLE IF NOT EXISTS mdx.interop_lane_metrics (
+  id BIGSERIAL PRIMARY KEY,
+  run_id BIGINT REFERENCES mdx.runs(id) ON DELETE SET NULL,
+  run_folder VARCHAR(200) NOT NULL,
+  lane INTEGER NOT NULL,
+  cluster_count NUMERIC,
+  cluster_count_pf NUMERIC,
+  error_rate NUMERIC,
+  first_cycle_intensity NUMERIC,
+  percent_aligned NUMERIC,
+  percent_gt_q30 NUMERIC,
+  percent_occupancy_proxy NUMERIC,
+  percent_occupied NUMERIC,
+  projected_yield_g NUMERIC,
+  reads NUMERIC,
+  reads_pf NUMERIC,
+  yield_g NUMERIC,
+  extras JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(run_folder, lane)
+);
+CREATE INDEX IF NOT EXISTS interop_lane_metrics_run_idx ON mdx.interop_lane_metrics(run_id);
 """
 
 

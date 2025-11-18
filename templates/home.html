@@ -12,6 +12,7 @@
           <tr>
             <th>Pool Code</th>
             <th>Name</th>
+            <th>RUN FOLDER</th>
             <th>Samples</th>
             <th>Last Run</th>
           </tr>
@@ -21,6 +22,7 @@
           <tr>
             <td><a href="/pools/{{ p.id }}">{{ p.pool_code }}</a></td>
             <td>{{ p.name or '-' }}</td>
+            <td class="mono">{{ p.run_folder_id or '-' }}</td>
             <td>{{ p.sample_count }}</td>
             <td class="muted">{{ (p.last_run_at | fmt_dt) if p.last_run_at else '-' }}</td>
           </tr>
