@@ -102,6 +102,11 @@ BEGIN
                  WHERE t.typname = 'entity' AND n.nspname = 'mdx') THEN
     CREATE TYPE mdx.entity AS ENUM ('pool','run','panel','sample','user');
   END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+                 WHERE t.typname = 'pool_status' AND n.nspname = 'mdx') THEN
+    CREATE TYPE mdx.pool_status AS ENUM ('sequencing','pipeline','completed','failed');
+  END IF;
 END$$;
 
 -- Users & Auth
@@ -149,6 +154,7 @@ CREATE TABLE IF NOT EXISTS mdx.pools (
   id         BIGSERIAL PRIMARY KEY,
   pool_code  VARCHAR(50) UNIQUE NOT NULL,
   name       VARCHAR(200),
+  status     mdx.pool_status NOT NULL DEFAULT 'sequencing',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS pools_name_idx ON mdx.pools(name);
@@ -164,6 +170,17 @@ BEGIN
   END IF;
 END$$;
 CREATE INDEX IF NOT EXISTS pools_run_folder_idx ON mdx.pools(run_folder_id);
+
+-- Backfill: add status column to existing pools table if missing
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='pools' AND column_name='status'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.pools ADD COLUMN status mdx.pool_status NOT NULL DEFAULT ''sequencing''';
+  END IF;
+END$$;
 
 CREATE TABLE IF NOT EXISTS mdx.panels (
   id                    BIGSERIAL PRIMARY KEY,
