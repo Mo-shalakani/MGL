@@ -16,8 +16,21 @@ router = APIRouter(tags=["pages"])
 
 @router.get("/")
 def home(request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
-    # Minimal landing page: pools summary view.
-    rows = db.execute(text("SELECT * FROM v_pool_summary ORDER BY pool_code LIMIT 50"))
+    # Minimal landing page: pools summary view, including RUN FOLDER from pools
+    sql = """
+        SELECT
+          p.id,
+          p.pool_code,
+          p.name,
+          p.run_folder_id,
+          COALESCE(v.sample_count, 0) AS sample_count,
+          v.last_run_at
+        FROM mdx.pools p
+        LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
+        ORDER BY p.pool_code
+        LIMIT 50
+    """
+    rows = db.execute(text(sql))
     pools = [dict(r._mapping) for r in rows]
     return templates.TemplateResponse("home.html", {"request": request, "user": user, "pools": pools})
 

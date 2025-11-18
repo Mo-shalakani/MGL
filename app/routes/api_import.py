@@ -302,6 +302,11 @@ def import_samplesheet(
         if rid is None:
             rid = db.execute(text("SELECT id FROM runs WHERE run_name=:r"), {"r": rn}).scalar_one()
         run_ids[rn] = int(rid)
+        # Denormalized: record the canonical run folder ID on the pool
+        db.execute(
+            text("UPDATE pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"),
+            {"rf": rn, "pid": pool_id},
+        )
 
     # Samples
     inserted = 0
