@@ -334,6 +334,12 @@ def import_samplesheet(
             continue
         msid = r.get("samp_id")
         ngs = r.get("samp_name") or msid
+        # External logic: mark as external if sample id contains '-25LM-' or '-25S'
+        is_external = False
+        for s in (msid, ngs):
+            if s and ("-25LM-" in s or "-25S" in s):
+                is_external = True
+                break
         tumour_type = r.get("tumour_type") or None
         tc = None
         try:
@@ -354,11 +360,11 @@ def import_samplesheet(
                 """
                 INSERT INTO samples (
                   run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                  tumour_type, tumour_content, status, analysed, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, 'processing', TRUE, '{}'::jsonb)
+                  tumour_type, tumour_content, external, status, analysed, metadata
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, '{}'::jsonb)
                 """
             ),
-            {"run": rid, "pool": pool_id, "msid": msid, "ngs": ngs, "tt": tumour_type, "tc": tc},
+            {"run": rid, "pool": pool_id, "msid": msid, "ngs": ngs, "tt": tumour_type, "tc": tc, "external": is_external},
         )
         inserted += 1
 

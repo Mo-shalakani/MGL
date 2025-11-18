@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..security.auth import require_auth
 from ..templates import templates
-from ..security.csrf import CSRF_COOKIE_NAME
+from ..security.csrf import CSRF_COOKIE_NAME, ensure_csrf_cookie
 import json as _json
 
 
@@ -40,7 +40,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
 def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
     # Fetch pool metadata
     pool_row = db.execute(
-        text("SELECT id, pool_code, name FROM pools WHERE id = :pid"),
+        text("SELECT id, pool_code, name, status FROM pools WHERE id = :pid"),
         {"pid": pool_id},
     ).mappings().first()
     if not pool_row:
@@ -57,6 +57,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         "sample_id": "s.sample_id",
         "molecular_sample_id": "s.molecular_sample_id",
         "ngs_sample_name": "s.ngs_sample_name",
+        "origin": "s.external",
         "status": "s.status",
         "tumour_content": "s.tumour_content",
         "coverage": "coverage",
@@ -75,6 +76,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
           s.ngs_sample_name,
           s.sample_name_t,
           s.sample_name_n,
+          s.external,
           s.status,
           s.tumour_type,
           s.tumour_content,
@@ -107,7 +109,11 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     rows = db.execute(text(sql), {"pid": pool_id})
     samples = [dict(r._mapping) for r in rows]
 
-    return templates.TemplateResponse(
+    # Ensure CSRF cookie is available for inline forms on page
+    csrf_token = ensure_csrf_cookie(request)
+    # Optional message
+    msg = request.query_params.get("msg")
+    resp = templates.TemplateResponse(
         "pool_detail.html",
         {
             "request": request,
@@ -116,8 +122,101 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "samples": samples,
             "sort_key": sort_key,
             "sort_dir": sort_dir,
+            "csrf_token": csrf_token,
+            "message": msg,
         },
     )
+    resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
+    return resp
+
+
+@router.post("/pools/{pool_id}/samples/{sample_id}/origin")
+def update_sample_origin(
+    pool_id: int,
+    sample_id: int,
+    request: Request,
+    origin: str = Form(...),
+    csrf_token: str | None = Form(None),
+    db: Session = Depends(get_db),
+    user = Depends(require_auth),
+):
+    # CSRF check (header or form)
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    if not cookie_token or not candidate or cookie_token != candidate:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+    origin = (origin or "").strip().lower()
+    if origin not in ("external", "internal"):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Origin must be 'External' or 'Internal'")
+    new_val = True if origin == "external" else False
+
+    # Load current value
+    cur = db.execute(text("SELECT external FROM mdx.samples WHERE id=:sid AND pool_id=:pid"), {"sid": sample_id, "pid": pool_id}).scalar()
+    if cur is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Sample not found in this pool")
+
+    # Update if changed
+    if bool(cur) != new_val:
+        db.execute(text("UPDATE mdx.samples SET external=:val WHERE id=:sid"), {"val": new_val, "sid": sample_id})
+        # Audit log
+        det = _json.dumps({"from": bool(cur), "to": new_val, "by": user.get("email") or "user"})
+        db.execute(
+            text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'sample', :sid, 'set_origin', CAST(:det AS jsonb))"),
+            {"uid": user.get("id"), "sid": sample_id, "det": det},
+        )
+        db.commit()
+
+    # Redirect back to pool
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url=f"/pools/{pool_id}", status_code=303)
+
+
+@router.post("/pools/{pool_id}/process")
+def process_pool(
+    pool_id: int,
+    request: Request,
+    confirm_text: str = Form(...),
+    csrf_token: str | None = Form(None),
+    db: Session = Depends(get_db),
+    user = Depends(require_auth),
+):
+    # CSRF validation
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    if not cookie_token or not candidate or cookie_token != candidate:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+    # Load pool and ensure status is completed
+    prow = db.execute(text("SELECT id, pool_code, status::text AS status FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).mappings().first()
+    if not prow:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Pool not found")
+    if (prow["status"] or "").lower() != "completed":
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Pool must be Completed to process")
+
+    # Require exact confirmation token
+    if confirm_text != "Confirm":
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Type 'Confirm' to proceed")
+
+    # Log audit entry (signal capture)
+    det = _json.dumps({"by": user.get("email") or "user", "action": "pool_processed"})
+    db.execute(
+        text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'pool_processed', CAST(:det AS jsonb))"),
+        {"uid": user.get("id"), "pid": pool_id, "det": det},
+    )
+    db.commit()
+
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url=f"/pools/{pool_id}?msg=processed", status_code=303)
 
 
 @router.get("/samples/{sample_id}")
@@ -191,7 +290,9 @@ def sample_detail(sample_id: int, request: Request, user = Depends(require_auth)
                 "notes": None,
             }
 
-    return templates.TemplateResponse(
+    # Ensure CSRF available for inline forms on this page
+    csrf_token = ensure_csrf_cookie(request)
+    resp = templates.TemplateResponse(
         "sample_detail.html",
         {
             "request": request,
@@ -201,8 +302,11 @@ def sample_detail(sample_id: int, request: Request, user = Depends(require_auth)
             "mqc_stats": mqc_stats,
             "qc_cov": qc_cov,
             "coverage_pct": (qc_cov.get("aligned_reads_pct") if qc_cov else None),
+            "csrf_token": csrf_token,
         },
     )
+    resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
+    return resp
 
 
 # Removed JSON traversal in favor of derived tables
@@ -285,6 +389,48 @@ def sample_qc_update(
     from fastapi.responses import RedirectResponse
     return RedirectResponse(url=f"/samples/{sample_id}", status_code=303)
 
+
+@router.post("/samples/{sample_id}/origin")
+def sample_origin_update(
+    sample_id: int,
+    request: Request,
+    origin: str = Form(...),
+    csrf_token: str | None = Form(None),
+    db: Session = Depends(get_db),
+    user = Depends(require_auth),
+):
+    # CSRF validation
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    if not cookie_token or not candidate or cookie_token != candidate:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+    # Validate origin
+    origin = (origin or "").strip().lower()
+    if origin not in ("external", "internal"):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Origin must be 'External' or 'Internal'")
+    new_val = True if origin == "external" else False
+
+    # Fetch and update
+    row = db.execute(text("SELECT external FROM mdx.samples WHERE id=:sid"), {"sid": sample_id}).mappings().first()
+    if not row:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Sample not found")
+    old_val = bool(row["external"]) if row["external"] is not None else False
+    if old_val != new_val:
+        db.execute(text("UPDATE mdx.samples SET external=:val WHERE id=:sid"), {"val": new_val, "sid": sample_id})
+        det = _json.dumps({"from": old_val, "to": new_val, "by": user.get("email") or "user"})
+        db.execute(
+            text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'sample', :sid, 'set_origin', CAST(:det AS jsonb))"),
+            {"uid": user.get("id"), "sid": sample_id, "det": det},
+        )
+        db.commit()
+
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url=f"/samples/{sample_id}", status_code=303)
 
 # DB Explorer (read-only, authenticated)
 @router.get("/db")

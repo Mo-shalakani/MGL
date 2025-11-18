@@ -221,6 +221,7 @@ CREATE TABLE IF NOT EXISTS mdx.samples (
   cnv_threshold         NUMERIC(6,3),
   amp                   NUMERIC(10,3),
   del                   NUMERIC(10,3),
+  external              BOOLEAN NOT NULL DEFAULT FALSE,
   status                mdx.sample_status NOT NULL DEFAULT 'queued',
   analysed              BOOLEAN NOT NULL DEFAULT FALSE,
   trial_id              BIGINT,
@@ -238,6 +239,17 @@ DROP TRIGGER IF EXISTS trg_samples_updated_at ON mdx.samples;
 CREATE TRIGGER trg_samples_updated_at
 BEFORE UPDATE ON mdx.samples
 FOR EACH ROW EXECUTE FUNCTION mdx.set_updated_at();
+
+-- Backfill: add 'external' column to samples if missing
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='external'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ADD COLUMN external BOOLEAN NOT NULL DEFAULT FALSE';
+  END IF;
+END$$;
 
 -- QC / Governance
 CREATE TABLE IF NOT EXISTS mdx.qc_events (
@@ -303,8 +315,13 @@ CREATE TABLE IF NOT EXISTS mdx.audit_logs (
 );
 CREATE INDEX IF NOT EXISTS audit_logs_entity_idx ON mdx.audit_logs(entity_type, entity_id);
 
+-- Drop dependent views before recreating to allow column set changes
+DROP VIEW IF EXISTS mdx.v_sample_detail;
+DROP VIEW IF EXISTS mdx.v_pool_samples;
+DROP VIEW IF EXISTS mdx.v_pool_summary;
+
 -- Views
-CREATE OR REPLACE VIEW mdx.v_pool_summary AS
+CREATE VIEW mdx.v_pool_summary AS
 SELECT
   p.id,
   p.pool_code,
@@ -317,7 +334,7 @@ LEFT JOIN mdx.runs r ON r.pool_id = p.id
 LEFT JOIN mdx.samples s ON s.pool_id = p.id
 GROUP BY p.id;
 
-CREATE OR REPLACE VIEW mdx.v_pool_samples AS
+CREATE VIEW mdx.v_pool_samples AS
 SELECT
   p.id    AS pool_id,
   s.id    AS sample_id,
@@ -329,13 +346,35 @@ SELECT
   s.tumour_type,
   s.tumour_content,
   s.coverage,
-  s.updated_at
+  s.updated_at,
+  s.external
 FROM mdx.pools p
 JOIN mdx.samples s ON s.pool_id = p.id;
 
-CREATE OR REPLACE VIEW mdx.v_sample_detail AS
+CREATE VIEW mdx.v_sample_detail AS
 SELECT
-  s.*,
+  s.id,
+  s.run_id,
+  s.pool_id,
+  s.molecular_sample_id,
+  s.ngs_sample_name,
+  s.sample_name_t,
+  s.sample_name_n,
+  s.tumour_type,
+  s.tumour_content,
+  s.coverage,
+  s.min_freq,
+  s.min_alt,
+  s.cnv_threshold,
+  s.amp,
+  s.del,
+  s.external,
+  s.status,
+  s.analysed,
+  s.trial_id,
+  s.metadata,
+  s.created_at,
+  s.updated_at,
   r.run_name,
   r.set_up_date,
   pn.name      AS panel_name,
@@ -610,23 +649,31 @@ def main() -> None:
                         tc = float(tc_raw) if tc_raw not in (None, "") else None
                     except Exception:
                         tc = None
+                    msid_val = r.get("samp_id")
+                    ngs_val = r.get("samp_name") or msid_val
+                    is_external = False
+                    for s in (msid_val, ngs_val):
+                        if s and ("-25LM-" in s or "-25S" in s):
+                            is_external = True
+                            break
                     conn.execute(
                         text(
                             """
                             INSERT INTO mdx.samples (
                               run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                              tumour_type, tumour_content, status, analysed, metadata
-                            ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, 'processing', TRUE, '{}'::jsonb)
+                              tumour_type, tumour_content, external, status, analysed, metadata
+                            ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, '{}'::jsonb)
                             ON CONFLICT DO NOTHING
                             """
                         ),
                         {
                             "run": rid,
                             "pool": pool_id,
-                            "msid": r.get("samp_id"),
-                            "ngs": r.get("samp_name") or r.get("samp_id"),
+                            "msid": msid_val,
+                            "ngs": ngs_val,
                             "tt": tumour_type,
                             "tc": tc,
+                            "external": is_external,
                         },
                     )
                 print(f"Seeded pool {pool_code} with {len(rows)} samples across {len(run_ids)} run(s) from samplesheet")

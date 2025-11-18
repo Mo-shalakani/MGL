@@ -8,14 +8,35 @@
     <div class="card__header">
       <h2 class="card__title">Pool {{ pool.pool_code }}{% if pool.name %} — {{ pool.name }}{% endif %}</h2>
       <p class="muted">Recent samples in this pool.</p>
+      {% if message == 'processed' %}
+        <p style="color: var(--ok); font-weight:600;">Pool Processed</p>
+      {% endif %}
+      <div style="margin-top:8px;">
+        {% if pool.status and pool.status|lower == 'completed' %}
+          <button class="btn" type="button" onclick="document.getElementById('confirm-box').style.display='block';">Process Pool</button>
+        {% else %}
+          <button class="btn" type="button" disabled title="Available when pool is Completed">Process Pool</button>
+        {% endif %}
+      </div>
     </div>
     <div class="card__body">
+      {% if pool.status and pool.status|lower == 'completed' %}
+      <div id="confirm-box" style="display:none; margin-bottom: 12px;">
+        <form method="post" action="/pools/{{ pool.id }}/process" onsubmit="/*no-op*/">
+          <label class="label">Type "Confirm" to proceed</label>
+          <input class="input" type="text" name="confirm_text" placeholder="Confirm" required />
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button class="btn btn--small" type="submit">Confirm</button>
+        </form>
+      </div>
+      {% endif %}
       <table class="table">
         <thead>
           <tr>
             <th><a href="/pools/{{ pool.id }}?sort=sample_id&dir={{ 'asc' if sort_key!='sample_id' or sort_dir=='desc' else 'desc' }}">Sample ID</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=molecular_sample_id&dir={{ 'asc' if sort_key!='molecular_sample_id' or sort_dir=='desc' else 'desc' }}">Molecular ID</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=ngs_sample_name&dir={{ 'asc' if sort_key!='ngs_sample_name' or sort_dir=='desc' else 'desc' }}">NGS Sample</a></th>
+            <th><a href="/pools/{{ pool.id }}?sort=origin&dir={{ 'asc' if sort_key!='origin' or sort_dir=='desc' else 'desc' }}">Origin</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=status&dir={{ 'asc' if sort_key!='status' or sort_dir=='desc' else 'desc' }}">Status</a></th>
             <th>Tumour</th>
             <th><a href="/pools/{{ pool.id }}?sort=tumour_content&dir={{ 'asc' if sort_key!='tumour_content' or sort_dir=='desc' else 'desc' }}">% Content</a></th>
@@ -30,6 +51,7 @@
             <td><a href="/samples/{{ s.sample_id }}">{{ s.sample_id }}</a></td>
             <td>{{ s.molecular_sample_id or '-' }}</td>
             <td>{{ s.ngs_sample_name or '-' }}</td>
+            <td>{{ 'External' if s.external else 'Internal' }}</td>
             <td>{{ ui.status_badge(s.status) }}</td>
             <td>{{ s.tumour_type or '-' }}</td>
             <td>{{ s.tumour_content or '-' }}</td>
