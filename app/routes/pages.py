@@ -22,6 +22,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
           p.id,
           p.pool_code,
           p.name,
+          p.status,
           p.run_folder_id,
           COALESCE(v.sample_count, 0) AS sample_count,
           v.last_run_at

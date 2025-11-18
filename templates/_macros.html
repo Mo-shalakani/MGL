@@ -5,6 +5,9 @@
   {%- elif s == 'processing' -%}{% set cls = 'badge badge--processing' %}
   {%- elif s == 'complete' -%}{% set cls = 'badge badge--complete' %}
   {%- elif s == 'failed' -%}{% set cls = 'badge badge--failed' %}
+  {%- elif s == 'sequencing' -%}{% set cls = 'badge badge--processing' %}
+  {%- elif s == 'pipeline' -%}{% set cls = 'badge badge--processing' %}
+  {%- elif s == 'completed' -%}{% set cls = 'badge badge--complete' %}
   {%- endif -%}
   <span class="{{ cls }}">{{ s|upper if s else '—' }}</span>
 {%- endmacro %}
@@ -20,4 +23,3 @@
   {%- endif -%}
   <span class="{{ cls }}">{{ label }}</span>
 {%- endmacro %}
-

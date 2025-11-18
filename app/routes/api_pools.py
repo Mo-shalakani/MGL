@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from pydantic import BaseModel
+from typing import Optional
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..config import get_settings
+
+
+router = APIRouter(prefix="/api/pools", tags=["pools"])
+
+
+def _require_api_key(x_api_key: Optional[str]) -> None:
+    settings = get_settings()
+    expected = getattr(settings, "api_key", None) or "dev-api-key"
+    if x_api_key != expected:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+
+
+ALLOWED_POOL_STATUSES = {"sequencing", "pipeline", "completed", "failed"}
+ALLOWED_TRANSITIONS = {
+    "sequencing": {"pipeline", "failed"},
+    "pipeline": {"completed", "failed"},
+    "completed": set(),
+    "failed": set(),
+}
+
+
+class PoolStatusUpdate(BaseModel):
+    status: str
+    reason: Optional[str] = None
+
+
+@router.patch("/{pool_code}/status")
+def update_pool_status(
+    pool_code: str,
+    body: PoolStatusUpdate,
+    db: Session = Depends(get_db),
+    x_api_key: Optional[str] = Header(None),
+):
+    """Update a pool's status with transition validation and audit logging.
+
+    Allowed statuses: sequencing, pipeline, completed, failed.
+    Transitions:
+      sequencing -> pipeline|failed
+      pipeline   -> completed|failed
+      completed  -> (no forward transitions)
+      failed     -> (no forward transitions)
+
+    Idempotent: setting to the current value is OK (no-op but audited).
+    """
+    _require_api_key(x_api_key)
+
+    new_status = (body.status or "").lower()
+    if new_status not in ALLOWED_POOL_STATUSES:
+        raise HTTPException(status_code=422, detail=f"Invalid status: {body.status}")
+
+    row = db.execute(
+        text("SELECT id, status::text AS status FROM mdx.pools WHERE pool_code=:c"),
+        {"c": pool_code},
+    ).mappings().first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Pool not found")
+    pool_id = int(row["id"])
+    current = (row["status"] or "").lower()
+
+    if new_status != current:
+        allowed = ALLOWED_TRANSITIONS.get(current, set())
+        if new_status not in allowed:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Invalid transition {current} -> {new_status}",
+            )
+        # Apply status update
+        db.execute(
+            text("UPDATE mdx.pools SET status = CAST(:s AS mdx.pool_status) WHERE id=:pid"),
+            {"s": new_status, "pid": pool_id},
+        )
+
+    # Audit log (record even if idempotent)
+    details = {
+        "from": current,
+        "to": new_status,
+        "reason": body.reason,
+        "by": "api",
+    }
+    db.execute(
+        text(
+            """
+            INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details)
+            VALUES (NULL, 'pool', :pid, 'status_update', CAST(:det AS jsonb))
+            """
+        ),
+        {"pid": pool_id, "det": _json_dumps(details)},
+    )
+
+    db.commit()
+    return {"ok": True, "pool_code": pool_code, "status": new_status}
+
+
+def _json_dumps(obj):
+    import json, math
+    def san(x):
+        if isinstance(x, float):
+            return x if math.isfinite(x) else None
+        if isinstance(x, dict):
+            return {k: san(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [san(v) for v in x]
+        if isinstance(x, str) and x.lower() in ("nan","inf","infinity","+inf","+infinity","-inf","-infinity"):
+            return None
+        return x
+    return json.dumps(san(obj), separators=(",", ":"), allow_nan=False)
+

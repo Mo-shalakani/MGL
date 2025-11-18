@@ -18,6 +18,7 @@ from .routes import auth as auth_routes
 from .routes import pages as pages_routes
 from .routes import api_multiqc
 from .routes import api_import
+from .routes import api_pools
 
 
 settings = get_settings()
@@ -32,6 +33,7 @@ app.include_router(auth_routes.router)
 app.include_router(pages_routes.router)
 app.include_router(api_multiqc.router)
 app.include_router(api_import.router)
+app.include_router(api_pools.router)
 
 # Static files (CSS, images)
 app.mount("/static", StaticFiles(directory="static"), name="static")

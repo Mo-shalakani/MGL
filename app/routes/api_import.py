@@ -26,6 +26,7 @@ class PoolImportRequest(BaseModel):
     pool_code: str
     import_multiqc: bool = True
     import_coverage: bool = True
+    advance_status: bool = True
 
 
 def _require_api_key(x_api_key: Optional[str]) -> None:
@@ -163,8 +164,22 @@ def import_pool(
         else:
             results["coverage"] = {"skipped": True, "reason": f"Not found: {cov_dir}"}
 
+    # Optionally advance status to 'completed' after QC imports
+    status_update = None
+    if req.advance_status and (req.import_multiqc or req.import_coverage):
+        try:
+            from .api_pools import update_pool_status, PoolStatusUpdate
+            status_update = update_pool_status(
+                req.pool_code,
+                PoolStatusUpdate(status="completed", reason="multiqc/coverage imported"),
+                db=db,
+                x_api_key=x_api_key,
+            )
+        except Exception as e:
+            status_update = {"ok": False, "error": str(e)}
+
     db.commit()
-    return {"ok": True, **results}
+    return {"ok": True, **results, "status_update": status_update}
 
 
 class SamplesheetImportRequest(BaseModel):
@@ -267,6 +282,8 @@ def import_samplesheet(
     ).scalar()
     if pool_id is None:
         pool_id = db.execute(text("SELECT id FROM pools WHERE pool_code=:c"), {"c": pool_code}).scalar_one()
+    # Set initial status to 'sequencing' when samplesheet is imported
+    db.execute(text("UPDATE pools SET status = 'sequencing'::mdx.pool_status WHERE id=:pid"), {"pid": pool_id})
 
     # Panels
     panels: dict[str, int] = {}
@@ -352,6 +369,7 @@ def import_samplesheet(
 class InteropImportRequest(BaseModel):
     run_folder: str  # Folder name under INTEROP_ROOT (or absolute path)
     pool_code: Optional[str] = None
+    advance_status: bool = True
 
 
 @router.post("/interop")
@@ -535,16 +553,42 @@ def import_interop(
             ld,
         )
 
+    # Optionally advance pool status to 'pipeline'
+    status_update = None
+    if req.advance_status:
+        target_pool_code = req.pool_code
+        if not target_pool_code:
+            prow = db.execute(
+                text(
+                    "SELECT p.pool_code FROM mdx.runs r JOIN mdx.pools p ON p.id=r.pool_id WHERE r.run_name=:rn"
+                ),
+                {"rn": run_name},
+            ).mappings().first()
+            if prow:
+                target_pool_code = prow["pool_code"]
+        if target_pool_code:
+            try:
+                from .api_pools import update_pool_status, PoolStatusUpdate
+                status_update = update_pool_status(
+                    target_pool_code,
+                    PoolStatusUpdate(status="pipeline", reason="interop summary imported"),
+                    db=db,
+                    x_api_key=x_api_key,
+                )
+            except Exception as e:
+                status_update = {"ok": False, "error": str(e)}
+
     db.commit()
     # Verify counts
     sum_cnt = db.execute(text("SELECT COUNT(*) FROM mdx.interop_run_summary WHERE run_folder=:rf"), {"rf": run_name}).scalar_one()
     lane_cnt = db.execute(text("SELECT COUNT(*) FROM mdx.interop_lane_metrics WHERE run_folder=:rf"), {"rf": run_name}).scalar_one()
-    return {"ok": True, "run_folder": run_name, "lanes_detected": lane_count, "summary_rows": int(sum_cnt), "lane_rows": int(lane_cnt)}
+    return {"ok": True, "run_folder": run_name, "lanes_detected": lane_count, "summary_rows": int(sum_cnt), "lane_rows": int(lane_cnt), "status_update": status_update}
 
 
 class InteropLaneOverallRequest(BaseModel):
     run_folder: str  # Folder name under INTEROP_ROOT (or absolute path)
     pool_code: Optional[str] = None
+    advance_status: bool = True
 
 
 @router.post("/interop-lanes")
@@ -691,8 +735,33 @@ def import_interop_lanes(
         )
         inserted += 1
 
+    # Optionally advance pool status to 'pipeline'
+    status_update = None
+    if req.advance_status:
+        target_pool_code = req.pool_code
+        if not target_pool_code:
+            prow = db.execute(
+                text(
+                    "SELECT p.pool_code FROM mdx.runs r JOIN mdx.pools p ON p.id=r.pool_id WHERE r.run_name=:rn"
+                ),
+                {"rn": run_name},
+            ).mappings().first()
+            if prow:
+                target_pool_code = prow["pool_code"]
+        if target_pool_code:
+            try:
+                from .api_pools import update_pool_status, PoolStatusUpdate
+                status_update = update_pool_status(
+                    target_pool_code,
+                    PoolStatusUpdate(status="pipeline", reason="interop lanes imported"),
+                    db=db,
+                    x_api_key=x_api_key,
+                )
+            except Exception as e:
+                status_update = {"ok": False, "error": str(e)}
+
     db.commit()
-    return {"ok": True, "run_folder": run_name, "lanes_upserted": inserted}
+    return {"ok": True, "run_folder": run_name, "lanes_upserted": inserted, "status_update": status_update}
 
 
 class FullImportRequest(BaseModel):
@@ -810,6 +879,13 @@ def import_full(
 
     # 2) InterOp lane overall for req.run_folder
     lane_res = import_interop_lanes(InteropLaneOverallRequest(run_folder=req.run_folder, pool_code=req.pool_code or req.pool_code), db=db, x_api_key=x_api_key)
+    # Progress status to 'pipeline'
+    try:
+        from .api_pools import update_pool_status, PoolStatusUpdate
+        update_pool_status(req.pool_code, PoolStatusUpdate(status="pipeline", reason="interop lanes imported"), db=db, x_api_key=x_api_key)
+    except Exception:
+        # Non-fatal: keep going
+        pass
 
     # 3) Optional InterOp total (native)
     total_res: Optional[dict] = None
@@ -818,6 +894,12 @@ def import_full(
 
     # 4) MultiQC + coverage for pool
     pool_res = import_pool(PoolImportRequest(pool_code=req.pool_code, import_multiqc=req.import_multiqc, import_coverage=req.import_coverage), db=db, x_api_key=x_api_key)
+    # Progress status to 'completed'
+    try:
+        from .api_pools import update_pool_status, PoolStatusUpdate
+        update_pool_status(req.pool_code, PoolStatusUpdate(status="completed", reason="multiqc+coverage imported"), db=db, x_api_key=x_api_key)
+    except Exception:
+        pass
 
     return {
         "ok": True,

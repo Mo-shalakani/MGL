@@ -10,7 +10,7 @@ Start the app
   - App: http://localhost:8000/login
 - Prod-like (Gunicorn):
   - `cp docker/app.env.example docker/app.env` and set a strong `SECRET_KEY` (e.g., `openssl rand -hex 32`).
-  - `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`
+  - `docker compose -f docker-compose.yml -f docker-compose.prod.yml build app && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`
   - App: http://localhost:8000/login
 
 Seed or reset the database
