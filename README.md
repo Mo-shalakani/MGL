@@ -57,15 +57,45 @@ API workflow
 - Recommended shell envs for brevity:
   - `export API_URL=http://localhost:8000`
   - `export API_KEY=dev-api-key`  (or the value from `docker/app.env`)
-- Steps:
-  - Import samplesheet to create pool/runs/samples:
+- End-to-end (single-call) flow (preferred):
+  - `curl -X POST "$API_URL/api/import/full" \
+      -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+      -d '{
+            "pool_code":"Pool_3846",
+            "samplesheet_file":"Pool_3846.hpc.csv",
+            "run_folder":"20251114_LH00575_0126_A22FYHKLT1",
+            "import_interop_total":false,
+            "import_multiqc":true,
+            "import_coverage":true
+          }'`
+  - Order executed: samplesheet → InterOp lanes → (optional) InterOp total → MultiQC + coverage
+  - Verify in UI: Pools page shows pool/run; sample counts update as imports complete.
+
+- Step-by-step APIs (if you want separate calls):
+  - Samplesheet → creates pool, runs, samples:
     - `curl -X POST "$API_URL/api/import/samplesheet" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"file":"Pool_3846.hpc.csv","pool_code":"Pool_3846"}'`
-  - Import MultiQC JSON and coverage metrics for that pool:
+  - InterOp per-lane aggregates → attaches to the run and pool:
+    - `curl -X POST "$API_URL/api/import/interop-lanes" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'`
+  - InterOp total summary (optional):
+    - `curl -X POST "$API_URL/api/import/interop" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'`
+  - MultiQC + coverage:
     - `curl -X POST "$API_URL/api/import/pool" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"pool_code":"Pool_3846","import_multiqc":true,"import_coverage":true}'`
-  - Verify in UI:
-    - Pools page shows the pool and run(s); sample counts update as imports complete.
 
 Run imports
+- InterOp from CSV (lane + total):
+  - Generate with Python on host (example):
+    - `from interop import read, summary; rm=read('/path/to/run'); import pandas as pd; pd.DataFrame(summary(rm, level='lane')).to_csv('runfolder.csv', index=False); pd.DataFrame(summary(rm, level='total')).to_csv('runfolder_total_summary.csv', index=False)`
+  - Dev CLI: `docker compose exec app python -m scripts.import_interop_csv --run-folder 20251114_LH00575_0126_A22FYHKLT1 --lane-file /app/runfolder.csv --total-file /app/runfolder_total_summary.csv`
+  - Prod CLI: `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec app python -m scripts.import_interop_csv --run-folder 20251114_LH00575_0126_A22FYHKLT1 --lane-file /app/runfolder.csv --total-file /app/runfolder_total_summary.csv`
+  - Notes: unique key is `run_folder`; one row in `mdx.interop_run_summary`, N lane rows in `mdx.interop_lane_metrics`.
+- InterOp (Illumina run folder metrics):
+  - CLI (dev): `docker compose exec app python -m scripts.import_interop --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1 --pool-code Pool_3846`
+  - CLI (prod): `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec app python -m scripts.import_interop --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1`
+  - API: `curl -X POST "$API_URL/api/import/interop" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'`
+  - Lane overall aggregates (mean/max per spec):
+    - CLI (dev): `docker compose exec app python -m scripts.import_interop_lane_overall --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1 --pool-code Pool_3846`
+    - API: `curl -X POST "$API_URL/api/import/interop-lanes" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'`
+    - Aggregations per lane: mean of Cluster Count, Density, Error Rate, % >= Q30, % Aligned, % Pf; max of Projected Yield G, Reads, Reads Pf. Density/% Pf stored under extras.
 - Via API (requires header `X-API-Key: <API_KEY>`):
   - Import samplesheet CSV from server path:
     - `curl -X POST "$API_URL/api/import/samplesheet" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"file":"Pool_3846.hpc.csv","pool_code":"Pool_3846"}'`
@@ -92,6 +122,7 @@ Volumes and paths
 - MultiQC data: `./MultiQC_data` → `/data/MultiQC_data`
 - Coverage CSVs: `./qc-coverage-data` → `/data/qc-coverage-data`
 - Samplesheets: `./Samplesheets` → `/data/samplesheets`
+ - InterOp run folders: `./runs` → `/data/runs`
 
 Useful commands
 - View app logs: `docker compose logs -f app`
@@ -103,3 +134,4 @@ Notes
 - The database schema is created by `scripts/init_db.py` (no Alembic yet).
 - `--reset` does not auto-seed `Pool_3846.hpc.csv` unless you pass `--seed-samplesheet` or set `SAMPLESHEET`.
 - For production hardening: tune Gunicorn workers/timeouts, move secrets to a secure store, and enable backups for the database volume.
+ - Pools now include a denormalized `run_folder_id` column to show/track the canonical run folder ID for that pool. Imports update this field when a run is associated to the pool.

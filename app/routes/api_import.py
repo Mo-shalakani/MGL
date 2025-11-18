@@ -175,20 +175,53 @@ class SamplesheetImportRequest(BaseModel):
 
 
 def _parse_samplesheet_csv(path: Path) -> list[dict]:
-    import csv
+    import csv, re
     rows: list[dict] = []
-    with path.open("r", newline="") as fh:
+    # Normalize known header variants to canonical keys
+    def norm_key(k: str) -> str:
+        k0 = (k or "").strip().lower()
+        k0 = re.sub(r"\s+", " ", k0)
+        k0 = k0.replace(" ", "_")
+        mapping = {
+            "run": "run_id",
+            "runid": "run_id",
+            "run_name": "run_id",
+            "run_id": "run_id",
+            "pool": "pool_id",
+            "proj": "proj_id",
+            "project": "proj_id",
+            "project_id": "proj_id",
+            "samp_id": "samp_id",
+            "sample_id": "samp_id",
+            "sampname": "samp_name",
+            "samp_name": "samp_name",
+            "sample_name": "samp_name",
+            "tumour_content": "tumour_content",
+            "tumor_content": "tumour_content",
+            "tumour_type": "tumour_type",
+            "tumor_type": "tumour_type",
+            "vpanel": "vpanel",
+        }
+        return mapping.get(k0, k0)
+
+    with path.open("r", newline="", encoding="utf-8-sig") as fh:
         class NoComment:
             def __init__(self, f):
                 self.f = f
             def __iter__(self):
                 for line in self.f:
-                    if line.startswith("##"):
+                    s = line.lstrip()
+                    # Ignore comment/metadata lines at the top (starting with '#') and blank lines
+                    if not s or s.startswith("#"):
                         continue
                     yield line
         rdr = csv.DictReader(NoComment(fh))
         for r in rdr:
-            rows.append(r)
+            nr: dict[str, str] = {}
+            for k, v in r.items():
+                nk = norm_key(k)
+                nr[nk] = v
+            rows.append(nr)
     return rows
 
 
@@ -223,7 +256,9 @@ def import_samplesheet(
     # Determine runs in the file
     run_names = sorted({r.get("run_id") for r in rows if r.get("run_id")})
     if not run_names:
-        raise HTTPException(status_code=400, detail="No run_id values found in samplesheet")
+        # Help the user by listing detected columns
+        cols = sorted({k for r in rows for k in r.keys()})
+        raise HTTPException(status_code=400, detail=f"No run_id values found in samplesheet; columns seen: {cols}")
 
     # Upserts
     pool_id = db.execute(
@@ -307,3 +342,482 @@ def import_samplesheet(
 
     db.commit()
     return {"ok": True, "pool": pool_code, "runs": len(run_names), "inserted_samples": inserted}
+
+
+class InteropImportRequest(BaseModel):
+    run_folder: str  # Folder name under INTEROP_ROOT (or absolute path)
+    pool_code: Optional[str] = None
+
+
+@router.post("/interop")
+def import_interop(
+    req: InteropImportRequest,
+    db: Session = Depends(get_db),
+    x_api_key: Optional[str] = Header(None),
+):
+    """Import InterOp run summary and per-lane metrics for a run_folder.
+
+    Reads from the configured INTEROP_ROOT; pass an absolute path to override.
+    """
+    _require_api_key(x_api_key)
+    from ..config import get_settings
+    settings = get_settings()
+
+    root = Path(settings.interop_root)
+    run_path = Path(req.run_folder)
+    if not run_path.is_absolute():
+        run_path = root / req.run_folder
+    if not run_path.exists():
+        raise HTTPException(status_code=404, detail=f"Run folder not found: {run_path}")
+
+    # Defer to the same extraction lib used by the CLI script (inline minimal impl)
+    try:
+        from interop import py_interop_run_metrics, py_interop_summary
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"interop library missing: {e}")
+
+    rm = py_interop_run_metrics.run_metrics()
+    try:
+        rm.read(str(run_path))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to read InterOp metrics: {e}")
+    summary = py_interop_summary.run_summary()
+    py_interop_summary.summarize_run_metrics(rm, summary)
+
+    # Find/create pool and run
+    run_name = run_path.name
+    pool_id = None
+    if req.pool_code:
+        pid = db.execute(
+            text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
+            {"c": req.pool_code, "n": req.pool_code},
+        ).scalar()
+        if pid is None:
+            pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).scalar_one()
+        pool_id = int(pid)
+    rid = db.execute(
+        text("INSERT INTO mdx.runs (run_name, pool_id, analysed) VALUES (:r, :pool, TRUE) ON CONFLICT (run_name) DO NOTHING RETURNING id"),
+        {"r": run_name, "pool": pool_id},
+    ).scalar()
+    if rid is None:
+        rid = db.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": run_name}).scalar_one()
+    if pool_id is not None:
+        db.execute(text("UPDATE mdx.runs SET pool_id=:p WHERE run_name=:r AND (pool_id IS DISTINCT FROM :p)"), {"p": pool_id, "r": run_name})
+        db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": run_name, "pid": pool_id})
+
+    def _call_getter(obj: Any, name: str) -> Any:
+        try_names = [name, name.replace("_pct", "_percent"), name.replace("percent_", "pct_")]
+        for nm in try_names:
+            val = getattr(obj, nm, None)
+            if callable(val):
+                try:
+                    return val()
+                except Exception:
+                    continue
+        return None
+
+    wanted = [
+        "cluster_count","cluster_count_pf","error_rate","first_cycle_intensity","percent_aligned",
+        "percent_gt_q30","percent_occupancy_proxy","percent_occupied","projected_yield_g",
+        "reads","reads_pf","yield_g",
+    ]
+
+    def _pack(obj: Any) -> dict:
+        d: dict = {}
+        extras: dict = {}
+        for k in wanted:
+            v = _call_getter(obj, k)
+            if k in wanted:
+                d[k] = v
+            else:
+                extras[k] = v
+        d["extras"] = extras
+        return d
+
+    # Total
+    total = getattr(summary, "total_summary", None)
+    if callable(total):
+        total = total()
+    s = _pack(total if total is not None else summary)
+    s.update({"run_id": int(rid), "run_folder": run_name})
+    # Ensure JSON strings for jsonb parameters
+    s["extras"] = json_dumps(s.get("extras") or {})
+    db.execute(
+        text(
+            """
+            INSERT INTO mdx.interop_run_summary (
+                run_id, run_folder, cluster_count, cluster_count_pf, error_rate, first_cycle_intensity,
+                percent_aligned, percent_gt_q30, percent_occupancy_proxy, percent_occupied,
+                projected_yield_g, reads, reads_pf, yield_g, extras
+            ) VALUES (
+                :run_id, :run_folder, :cluster_count, :cluster_count_pf, :error_rate, :first_cycle_intensity,
+                :percent_aligned, :percent_gt_q30, :percent_occupancy_proxy, :percent_occupied,
+                :projected_yield_g, :reads, :reads_pf, :yield_g, CAST(:extras AS jsonb)
+            )
+            ON CONFLICT (run_folder) DO UPDATE SET
+                run_id=EXCLUDED.run_id,
+                cluster_count=EXCLUDED.cluster_count,
+                cluster_count_pf=EXCLUDED.cluster_count_pf,
+                error_rate=EXCLUDED.error_rate,
+                first_cycle_intensity=EXCLUDED.first_cycle_intensity,
+                percent_aligned=EXCLUDED.percent_aligned,
+                percent_gt_q30=EXCLUDED.percent_gt_q30,
+                percent_occupancy_proxy=EXCLUDED.percent_occupancy_proxy,
+                percent_occupied=EXCLUDED.percent_occupied,
+                projected_yield_g=EXCLUDED.projected_yield_g,
+                reads=EXCLUDED.reads,
+                reads_pf=EXCLUDED.reads_pf,
+                yield_g=EXCLUDED.yield_g,
+                extras=EXCLUDED.extras
+            """
+        ),
+        s,
+    )
+
+    # Lanes
+    lane_count = 0
+    try:
+        lane_count = int(getattr(summary, "lane_count")())
+    except Exception:
+        try:
+            lane_count = int(summary.size())
+        except Exception:
+            lane_count = 0
+    for i in range(lane_count):
+        lane_obj = None
+        for getter in ("lane_summary", "lane", "by_lane"):
+            g = getattr(summary, getter, None)
+            if callable(g):
+                try:
+                    lane_obj = g(i)
+                    break
+                except Exception:
+                    continue
+        if lane_obj is None:
+            continue
+        ld = _pack(lane_obj)
+        ld.update({"run_id": int(rid), "run_folder": run_name, "lane": i + 1})
+        ld["extras"] = json_dumps(ld.get("extras") or {})
+        db.execute(
+            text(
+                """
+                INSERT INTO mdx.interop_lane_metrics (
+                    run_id, run_folder, lane, cluster_count, cluster_count_pf, error_rate, first_cycle_intensity,
+                    percent_aligned, percent_gt_q30, percent_occupancy_proxy, percent_occupied, projected_yield_g,
+                    reads, reads_pf, yield_g, extras
+                ) VALUES (
+                    :run_id, :run_folder, :lane, :cluster_count, :cluster_count_pf, :error_rate, :first_cycle_intensity,
+                    :percent_aligned, :percent_gt_q30, :percent_occupancy_proxy, :percent_occupied, :projected_yield_g,
+                    :reads, :reads_pf, :yield_g, CAST(:extras AS jsonb)
+                )
+                ON CONFLICT (run_folder, lane) DO UPDATE SET
+                    run_id=EXCLUDED.run_id,
+                    cluster_count=EXCLUDED.cluster_count,
+                    cluster_count_pf=EXCLUDED.cluster_count_pf,
+                    error_rate=EXCLUDED.error_rate,
+                    first_cycle_intensity=EXCLUDED.first_cycle_intensity,
+                    percent_aligned=EXCLUDED.percent_aligned,
+                    percent_gt_q30=EXCLUDED.percent_gt_q30,
+                    percent_occupancy_proxy=EXCLUDED.percent_occupancy_proxy,
+                    percent_occupied=EXCLUDED.percent_occupied,
+                    projected_yield_g=EXCLUDED.projected_yield_g,
+                    reads=EXCLUDED.reads,
+                    reads_pf=EXCLUDED.reads_pf,
+                    yield_g=EXCLUDED.yield_g,
+                    extras=EXCLUDED.extras
+                """
+            ),
+            ld,
+        )
+
+    db.commit()
+    # Verify counts
+    sum_cnt = db.execute(text("SELECT COUNT(*) FROM mdx.interop_run_summary WHERE run_folder=:rf"), {"rf": run_name}).scalar_one()
+    lane_cnt = db.execute(text("SELECT COUNT(*) FROM mdx.interop_lane_metrics WHERE run_folder=:rf"), {"rf": run_name}).scalar_one()
+    return {"ok": True, "run_folder": run_name, "lanes_detected": lane_count, "summary_rows": int(sum_cnt), "lane_rows": int(lane_cnt)}
+
+
+class InteropLaneOverallRequest(BaseModel):
+    run_folder: str  # Folder name under INTEROP_ROOT (or absolute path)
+    pool_code: Optional[str] = None
+
+
+@router.post("/interop-lanes")
+def import_interop_lanes(
+    req: InteropLaneOverallRequest,
+    db: Session = Depends(get_db),
+    x_api_key: Optional[str] = Header(None),
+):
+    """Compute per-lane overall aggregates and upsert into interop_lane_metrics.
+
+    Aggregations: mean for Cluster Count, Density, Error Rate, % >= Q30, % Aligned, % Pf;
+    max for Projected Yield G, Reads, Reads Pf.
+    Density and % Pf are stored under extras JSON.
+    """
+    _require_api_key(x_api_key)
+    from ..config import get_settings
+    settings = get_settings()
+    root = Path(settings.interop_root)
+    run_path = Path(req.run_folder)
+    if not run_path.is_absolute():
+        run_path = root / req.run_folder
+    if not run_path.exists():
+        raise HTTPException(status_code=404, detail=f"Run folder not found: {run_path}")
+
+    # Compute via pandas using interop.read/summary
+    try:
+        import pandas as pd  # type: ignore
+        from interop import read, summary  # type: ignore
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Missing libs: {e}")
+
+    def _norm_level(level: str) -> str:
+        mapping = {
+            "lane": "Lane",
+            "total": "Total",
+            "read": "Read",
+            "nonindex": "NonIndex",
+            "surface": "Surface",
+        }
+        return mapping.get(level.lower(), level)
+
+    rm = read(str(run_path))
+    # interop.summary is case-sensitive; normalize the level name
+    df = pd.DataFrame(summary(rm, level=_norm_level("lane")))
+    if "Lane" not in df.columns:
+        raise HTTPException(status_code=400, detail="Lane column not found in InterOp lane summary")
+    agg = {
+        "Cluster Count": "mean",
+        "Cluster Count Pf": "mean",
+        "Density": "mean",
+        "Error Rate": "mean",
+        "First Cycle Intensity": "mean",
+        "% >= Q30": "mean",
+        "% Occupancy Proxy": "mean",
+        "% Occupied": "mean",
+        "Projected Yield G": "max",
+        "Yield G": "max",
+        "Reads": "max",
+        "Reads Pf": "max",
+        "% Aligned": "mean",
+        "% Pf": "mean",
+    }
+    agg = {k: v for k, v in agg.items() if k in df.columns}
+    grouped = df.groupby("Lane", as_index=False).agg(agg)
+
+    # Ensure pool/run exist
+    run_name = run_path.name
+    pool_id = None
+    if req.pool_code:
+        pid = db.execute(
+            text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
+            {"c": req.pool_code, "n": req.pool_code},
+        ).scalar()
+        if pid is None:
+            pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).scalar_one()
+        pool_id = int(pid)
+    rid = db.execute(
+        text("INSERT INTO mdx.runs (run_name, pool_id, analysed) VALUES (:r, :pool, TRUE) ON CONFLICT (run_name) DO NOTHING RETURNING id"),
+        {"r": run_name, "pool": pool_id},
+    ).scalar()
+    if rid is None:
+        rid = db.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": run_name}).scalar_one()
+    if pool_id is not None:
+        db.execute(text("UPDATE mdx.runs SET pool_id=:p WHERE run_name=:r AND (pool_id IS DISTINCT FROM :p)"), {"p": pool_id, "r": run_name})
+        db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": run_name, "pid": pool_id})
+
+    # Upsert per lane
+    inserted = 0
+    for _, row in grouped.iterrows():
+        lane = int(row["Lane"]) if "Lane" in row else None
+        if not lane:
+            continue
+        payload = {
+            "run_id": int(rid),
+            "run_folder": run_name,
+            "lane": lane,
+            "cluster_count": float(row["Cluster Count"]) if "Cluster Count" in row else None,
+            "cluster_count_pf": float(row["Cluster Count Pf"]) if "Cluster Count Pf" in row else None,
+            "error_rate": float(row["Error Rate"]) if "Error Rate" in row else None,
+            "first_cycle_intensity": float(row["First Cycle Intensity"]) if "First Cycle Intensity" in row else None,
+            "percent_gt_q30": float(row["% >= Q30"]) if "% >= Q30" in row else None,
+            "percent_occupancy_proxy": float(row["% Occupancy Proxy"]) if "% Occupancy Proxy" in row else None,
+            "percent_occupied": float(row["% Occupied"]) if "% Occupied" in row else None,
+            "projected_yield_g": float(row["Projected Yield G"]) if "Projected Yield G" in row else None,
+            "yield_g": float(row["Yield G"]) if "Yield G" in row else None,
+            "reads": float(row["Reads"]) if "Reads" in row else None,
+            "reads_pf": float(row["Reads Pf"]) if "Reads Pf" in row else None,
+            "percent_aligned": float(row["% Aligned"]) if "% Aligned" in row else None,
+            "extras": json_dumps({
+                "density": float(row["Density"]) if "Density" in row else None,
+                "percent_pf": float(row["% Pf"]) if "% Pf" in row else None,
+            }),
+        }
+        db.execute(
+            text(
+                """
+                INSERT INTO mdx.interop_lane_metrics (
+                  run_id, run_folder, lane, cluster_count, cluster_count_pf, error_rate, first_cycle_intensity,
+                  percent_aligned, percent_gt_q30, percent_occupancy_proxy, percent_occupied, projected_yield_g,
+                  reads, reads_pf, yield_g, extras
+                ) VALUES (
+                  :run_id, :run_folder, :lane, :cluster_count, :cluster_count_pf, :error_rate, :first_cycle_intensity,
+                  :percent_aligned, :percent_gt_q30, :percent_occupancy_proxy, :percent_occupied, :projected_yield_g,
+                  :reads, :reads_pf, :yield_g, CAST(:extras AS jsonb)
+                )
+                ON CONFLICT (run_folder, lane) DO UPDATE SET
+                  run_id=EXCLUDED.run_id,
+                  cluster_count=EXCLUDED.cluster_count,
+                  cluster_count_pf=EXCLUDED.cluster_count_pf,
+                  error_rate=EXCLUDED.error_rate,
+                  first_cycle_intensity=EXCLUDED.first_cycle_intensity,
+                  percent_aligned=EXCLUDED.percent_aligned,
+                  percent_gt_q30=EXCLUDED.percent_gt_q30,
+                  percent_occupancy_proxy=EXCLUDED.percent_occupancy_proxy,
+                  percent_occupied=EXCLUDED.percent_occupied,
+                  projected_yield_g=EXCLUDED.projected_yield_g,
+                  reads=EXCLUDED.reads,
+                  reads_pf=EXCLUDED.reads_pf,
+                  yield_g=EXCLUDED.yield_g,
+                  extras=EXCLUDED.extras
+                """
+            ),
+            payload,
+        )
+        inserted += 1
+
+    db.commit()
+    return {"ok": True, "run_folder": run_name, "lanes_upserted": inserted}
+
+
+class FullImportRequest(BaseModel):
+    pool_code: str
+    samplesheet_file: str  # Relative to SAMPLESHEETS_ROOT or absolute
+    run_folder: str        # Relative to INTEROP_ROOT or absolute
+    import_interop_total: bool = False
+    import_multiqc: bool = True
+    import_coverage: bool = True
+
+
+@router.post("/full")
+def import_full(
+    req: FullImportRequest,
+    db: Session = Depends(get_db),
+    x_api_key: Optional[str] = Header(None),
+):
+    """Orchestrate end-to-end import for a pool in the correct order.
+
+    1) Import samplesheet (creates pool, runs, samples)
+    2) Import InterOp per-lane aggregates for the run_folder
+    3) Optional: Import InterOp total summary for the run_folder
+    4) Import MultiQC JSON and coverage CSVs for the pool
+    """
+    _require_api_key(x_api_key)
+    settings = get_settings()
+
+    # 1) Samplesheet import
+    ss_path = Path(req.samplesheet_file)
+    if not ss_path.is_absolute():
+        ss_path = Path(settings.samplesheets_root) / req.samplesheet_file
+    if not ss_path.exists():
+        raise HTTPException(status_code=404, detail=f"Samplesheet not found: {ss_path}")
+
+    rows = _parse_samplesheet_csv(ss_path)
+    if not rows:
+        raise HTTPException(status_code=400, detail="Samplesheet is empty or unreadable")
+
+    # Ensure pool
+    pid = db.execute(
+        text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
+        {"c": req.pool_code, "n": req.pool_code},
+    ).scalar()
+    if pid is None:
+        pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).scalar_one()
+    pool_id = int(pid)
+
+    # Panels
+    panels: dict[str, int] = {}
+    distinct_panels = sorted({r.get("vpanel") for r in rows if r.get("vpanel")})
+    for vp in distinct_panels:
+        p = db.execute(
+            text("INSERT INTO mdx.panels (ngs_panel, name) VALUES (:p,:p) ON CONFLICT (ngs_panel) DO NOTHING RETURNING id"),
+            {"p": vp},
+        ).scalar()
+        if p is None:
+            p = db.execute(text("SELECT id FROM mdx.panels WHERE ngs_panel=:p"), {"p": vp}).scalar_one()
+        panels[vp] = int(p)
+
+    # Runs in samplesheet
+    run_names = sorted({r.get("run_id") for r in rows if r.get("run_id")})
+    run_ids: dict[str, int] = {}
+    for rn in run_names:
+        sub = [r for r in rows if r.get("run_id") == rn]
+        sub_panels = sorted({r.get("vpanel") for r in sub if r.get("vpanel")})
+        panel_id = panels.get(sub_panels[0]) if len(sub_panels) == 1 else None
+        rid = db.execute(
+            text(
+                """
+                INSERT INTO mdx.runs (run_name, set_up_date, pool_id, pipeline, panel_id, analysed)
+                VALUES (:r, NOW(), :pool, 'demo', :panel, TRUE)
+                ON CONFLICT (run_name) DO NOTHING
+                RETURNING id
+                """
+            ),
+            {"r": rn, "pool": pool_id, "panel": panel_id},
+        ).scalar()
+        if rid is None:
+            rid = db.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": rn}).scalar_one()
+        run_ids[rn] = int(rid)
+        # Denormalized pointer on pool to this run
+        db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": rn, "pid": pool_id})
+
+    # Samples
+    inserted_samples = 0
+    for r in rows:
+        rn = r.get("run_id")
+        rid = run_ids.get(rn)
+        if not rid:
+            continue
+        msid = r.get("samp_id")
+        ngs = r.get("samp_name") or msid
+        tumour_type = r.get("tumour_type") or None
+        tc = None
+        try:
+            tc_raw = r.get("tumour_content")
+            tc = float(tc_raw) if tc_raw not in (None, "") else None
+        except Exception:
+            tc = None
+        exists = db.execute(text("SELECT 1 FROM mdx.samples WHERE run_id=:run AND ngs_sample_name=:ngs LIMIT 1"), {"run": rid, "ngs": ngs}).first()
+        if exists:
+            continue
+        db.execute(
+            text(
+                """
+                INSERT INTO mdx.samples (
+                  run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
+                  tumour_type, tumour_content, status, analysed, metadata
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, 'processing', TRUE, '{}'::jsonb)
+                """
+            ),
+            {"run": rid, "pool": pool_id, "msid": msid, "ngs": ngs, "tt": tumour_type, "tc": tc},
+        )
+        inserted_samples += 1
+
+    # 2) InterOp lane overall for req.run_folder
+    lane_res = import_interop_lanes(InteropLaneOverallRequest(run_folder=req.run_folder, pool_code=req.pool_code or req.pool_code), db=db, x_api_key=x_api_key)
+
+    # 3) Optional InterOp total (native)
+    total_res: Optional[dict] = None
+    if req.import_interop_total:
+        total_res = import_interop(InteropImportRequest(run_folder=req.run_folder, pool_code=req.pool_code or req.pool_code), db=db, x_api_key=x_api_key)
+
+    # 4) MultiQC + coverage for pool
+    pool_res = import_pool(PoolImportRequest(pool_code=req.pool_code, import_multiqc=req.import_multiqc, import_coverage=req.import_coverage), db=db, x_api_key=x_api_key)
+
+    return {
+        "ok": True,
+        "samplesheet": {"runs": len(run_names), "inserted_samples": inserted_samples},
+        "interop_lanes": lane_res,
+        "interop_total": total_res,
+        "qc_imports": pool_res,
+    }

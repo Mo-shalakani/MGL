@@ -40,20 +40,49 @@ def _normalize(url: str) -> str:
 
 
 def parse_samplesheet(path: Path) -> list[dict]:
+    # Normalize headers and handle UTF-8 BOM + comments
+    def norm_key(k: str) -> str:
+        k0 = (k or "").strip().lower().replace(" ", "_")
+        mapping = {
+            "run": "run_id",
+            "runid": "run_id",
+            "run_name": "run_id",
+            "run_id": "run_id",
+            "pool": "pool_id",
+            "proj": "proj_id",
+            "project": "proj_id",
+            "project_id": "proj_id",
+            "samp_id": "samp_id",
+            "sample_id": "samp_id",
+            "sampname": "samp_name",
+            "samp_name": "samp_name",
+            "sample_name": "samp_name",
+            "tumour_content": "tumour_content",
+            "tumor_content": "tumour_content",
+            "tumour_type": "tumour_type",
+            "tumor_type": "tumour_type",
+            "vpanel": "vpanel",
+        }
+        return mapping.get(k0, k0)
+
     rows: list[dict] = []
-    with path.open("r", newline="") as fh:
-        # Skip comment lines beginning with '##'
+    with path.open("r", newline="", encoding="utf-8-sig") as fh:
         class NoComment:
             def __init__(self, f):
                 self.f = f
             def __iter__(self):
                 for line in self.f:
-                    if line.startswith("##"):
+                    s = line.lstrip()
+                    # Ignore any leading comment/metadata lines beginning with '#', and blank lines
+                    if not s or s.startswith("#"):
                         continue
                     yield line
         rdr = csv.DictReader(NoComment(fh))
         for r in rdr:
-            rows.append(r)
+            nr: dict[str, str] = {}
+            for k, v in r.items():
+                nr[norm_key(k)] = v
+            rows.append(nr)
     if not rows:
         raise SystemExit("Samplesheet is empty or unreadable")
     return rows
@@ -128,6 +157,8 @@ def main() -> None:
             ).scalar()
             if rid is None:
                 rid = conn.execute(text("SELECT id FROM runs WHERE run_name=:r"), {"r": rn}).scalar_one()
+            # Update pool's canonical run_folder_id to this run (latest in file)
+            conn.execute(text("UPDATE pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": rn, "pid": int(pool_id)})
             run_ids[rn] = int(rid)
 
         # Insert samples for each row
@@ -173,4 +204,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

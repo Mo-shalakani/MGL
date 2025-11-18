@@ -3,6 +3,8 @@ MultiQC_data/
 qc-coverage-data/
 runs/
 
+runfolder*.csv
+*.ipynb
 *.hpc.csv
 # Import watcher state file
 .import_watch_state.json

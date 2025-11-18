@@ -22,6 +22,7 @@ services:
       - "5432:5432"
 
   app:
+    platform: linux/amd64
     build:
       context: .
       dockerfile: Dockerfile
@@ -33,7 +34,8 @@ services:
     volumes:
       - ./MultiQC_data:/data/MultiQC_data:ro
       - ./qc-coverage-data:/data/qc-coverage-data:ro
-      - ./samplesheets:/data/samplesheets:ro
+      - ./Samplesheets:/data/samplesheets:ro
+      - ./runs:/data/runs:ro
     ports:
       - "8000:8000"
     # Production-style server with gunicorn managing Uvicorn workers
