@@ -4,15 +4,25 @@
   <section class="card">
     <div class="card__header">
       <h2 class="card__title">Pools</h2>
-      <p class="muted">Select a pool to view its samples.</p>
+      <p class="muted">Select a pool to view its samples, or upload a samplesheet.</p>
+      {% if message == 'uploaded' %}
+        <p style="color: var(--ok); font-weight:600;">Samplesheet uploaded and imported.</p>
+      {% endif %}
     </div>
     <div class="card__body">
+      <div id="home-tabs-nav" role="tablist" style="display:inline-flex; gap:8px; align-items:center; margin-bottom:8px;">
+        <button type="button" role="tab" class="btn btn--small" data-tab="list" aria-selected="true" aria-controls="panel-list">Pools</button>
+        <button type="button" role="tab" class="btn btn--small btn--ghost" data-tab="upload" aria-selected="false" aria-controls="panel-upload">Upload Samplesheet</button>
+      </div>
+      <div id="home-tabs-panels">
+        <div class="tabs__panel" id="panel-list">
       <table class="table">
         <thead>
           <tr>
             <th>Pool Code</th>
             <th>Name</th>
             <th>Status</th>
+            <th>Pipeline</th>
             <th>RUN FOLDER</th>
             <th>Samples</th>
             <th>Last Run</th>
@@ -24,6 +34,7 @@
             <td><a href="/pools/{{ p.id }}">{{ p.pool_code }}</a></td>
             <td>{{ p.name or '-' }}</td>
             <td>{% from "_macros.html" import status_badge %}{{ status_badge(p.status) }}</td>
+            <td>{{ p.pipeline or '-' }}</td>
             <td class="mono">{{ p.run_folder_id or '-' }}</td>
             <td>{{ p.sample_count }}</td>
             <td class="muted">{{ (p.last_run_at | fmt_dt) if p.last_run_at else '-' }}</td>
@@ -31,6 +42,58 @@
           {% endfor %}
         </tbody>
       </table>
+        </div>
+        <div class="tabs__panel" id="panel-upload" style="display:none;">
+          {# Teaching note:
+             - Upload here will create/update pools, runs, and samples.
+             - CSRF token required.
+           #}
+          <form method="post" action="/pools/upload-samplesheet" enctype="multipart/form-data">
+            <div style="display:grid; grid-template-columns: 1fr 200px 200px; gap:10px; align-items:end;">
+              <div>
+                <label class="label" for="file">File</label>
+                <input class="input" type="file" id="file" name="file" accept=".csv,text/csv" required />
+              </div>
+              <div>
+                <label class="label" for="pipeline_type">Pipeline Type</label>
+                <select class="input" id="pipeline_type" name="pipeline_type" required>
+                  <option value="Somatic">Somatic</option>
+                  <option value="cfDNA">cfDNA</option>
+                  <option value="RNA">RNA</option>
+                  <option value="Mixed">Mixed</option>
+                </select>
+              </div>
+              <div>
+                <label class="label" for="pool_code">Pool_ID</label>
+                <input class="input" type="text" id="pool_code" name="pool_code" placeholder="e.g., Pool_3846" required />
+              </div>
+              <div style="grid-column: 1 / -1; display:flex; gap:8px;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                <button class="btn" type="submit">Upload</button>
+                <span class="muted">CSV must include columns for run_id, samp_id or samp_name, and optional tumour_type/tumour_content/vpanel.</span>
+              </div>
+            </div>
+          </form>
+      </div>
+      <script>
+        (function(){
+          const nav = document.getElementById('home-tabs-nav');
+          const panels = document.getElementById('home-tabs-panels');
+          if (!nav || !panels) return;
+          const btns = nav.querySelectorAll('[data-tab]');
+          function sel(tab){
+            btns.forEach(b=>{
+              const on = b.getAttribute('data-tab')===tab;
+              b.classList.toggle('btn--ghost', !on);
+              b.setAttribute('aria-selected', on? 'true':'false');
+            });
+            panels.querySelector('#panel-list').style.display = (tab==='list')? '': 'none';
+            panels.querySelector('#panel-upload').style.display  = (tab==='upload')? '': 'none';
+          }
+          btns.forEach(b=> b.addEventListener('click', ()=> sel(b.getAttribute('data-tab'))));
+          sel('list');
+        })();
+      </script>
     </div>
   </section>
 {% endblock %}

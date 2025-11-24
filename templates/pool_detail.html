@@ -20,6 +20,120 @@
       </div>
     </div>
     <div class="card__body">
+      {# Collapsible InterOp Run Summary #}
+      <div style="margin-bottom: 12px;">
+        {% if pool.run_folder_id %}
+          <details>
+            <summary style="cursor:pointer; font-weight:600;">
+              Run: <span class="mono">{{ pool.run_folder_id }}</span>
+              <span class="muted" style="font-weight:400;">(click for summary)</span>
+            </summary>
+            <div style="margin-top:8px;">
+              {% if run_summary %}
+                <div class="tabs" id="run-tabs">
+                  <div class="tabs__nav" role="tablist" style="display:flex; gap:6px; margin-bottom:8px; border-bottom: 1px solid var(--border, #ddd); padding-bottom:6px;">
+                    <button type="button" role="tab" id="tabbtn-sum" class="btn btn--small" data-tab="sum" aria-selected="true" aria-controls="tab-sum">Summary</button>
+                    <button type="button" role="tab" id="tabbtn-lanes" class="btn btn--small btn--ghost" data-tab="lanes" aria-selected="false" aria-controls="tab-lanes">Per-lane</button>
+                  </div>
+                  <div class="tabs__panel" id="tab-sum">
+                    <table class="table table--compact">
+                      <thead>
+                        <tr>
+                          <th>% Q30</th>
+                          <th>% Aligned</th>
+                          <th>Error Rate</th>
+                          <th>Reads PF</th>
+                          <th>Reads (total)</th>
+                          <th>Yield (G)</th>
+                          <th>Projected Yield (G)</th>
+                          <th>Clusters PF</th>
+                          <th>1st Cycle Intensity</th>
+                          <th>Imported</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td>{{ (run_summary.percent_gt_q30|float)|round(2) ~ '%' if run_summary.percent_gt_q30 is not none else '—' }}</td>
+                          <td>{{ (run_summary.percent_aligned|float)|round(2) ~ '%' if run_summary.percent_aligned is not none else '—' }}</td>
+                          <td>{{ (run_summary.error_rate|float)|round(3) if run_summary.error_rate is not none else '—' }}</td>
+                          <td>{{ (run_summary.reads_pf|float)|round(2) if run_summary.reads_pf is not none else '—' }}</td>
+                          <td>{{ (run_summary.reads|float)|round(2) if run_summary.reads is not none else '—' }}</td>
+                          <td>{{ (run_summary.yield_g|float)|round(2) if run_summary.yield_g is not none else '—' }}</td>
+                          <td>{{ (run_summary.projected_yield_g|float)|round(2) if run_summary.projected_yield_g is not none else '—' }}</td>
+                          <td>{{ (run_summary.cluster_count_pf|float)|round(2) if run_summary.cluster_count_pf is not none else '—' }}</td>
+                          <td>{{ (run_summary.first_cycle_intensity|float)|round(2) if run_summary.first_cycle_intensity is not none else '—' }}</td>
+                          <td class="muted">{{ (run_summary.created_at | fmt_dt) if run_summary.created_at else '—' }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div class="tabs__panel" id="tab-lanes" style="display:none;">
+                    {% if run_lanes and run_lanes|length > 0 %}
+                      <table class="table table--compact">
+                        <thead>
+                          <tr>
+                            <th>Lane</th>
+                            <th>% Q30</th>
+                            <th>% Aligned</th>
+                            <th>Error Rate</th>
+                            <th>Reads PF</th>
+                            <th>Yield (G)</th>
+                            <th>1st Cycle Intensity</th>
+                            <th>Clusters PF</th>
+                            <th>Projected Yield (G)</th>
+                            <th>Imported</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {% for ln in run_lanes %}
+                          <tr>
+                            <td>{{ ln.lane }}</td>
+                            <td>{{ (ln.percent_gt_q30|float)|round(2) if ln.percent_gt_q30 is not none else '—' }}</td>
+                            <td>{{ (ln.percent_aligned|float)|round(2) if ln.percent_aligned is not none else '—' }}</td>
+                            <td>{{ (ln.error_rate|float)|round(3) if ln.error_rate is not none else '—' }}</td>
+                            <td>{{ (ln.reads_pf|float)|round(2) if ln.reads_pf is not none else '—' }}</td>
+                            <td>{{ (ln.yield_g|float)|round(2) if ln.yield_g is not none else '—' }}</td>
+                            <td>{{ (ln.first_cycle_intensity|float)|round(2) if ln.first_cycle_intensity is not none else '—' }}</td>
+                            <td>{{ (ln.cluster_count_pf|float)|round(2) if ln.cluster_count_pf is not none else '—' }}</td>
+                            <td>{{ (ln.projected_yield_g|float)|round(2) if ln.projected_yield_g is not none else '—' }}</td>
+                            <td class="muted">{{ (ln.created_at | fmt_dt) if ln.created_at else '—' }}</td>
+                          </tr>
+                          {% endfor %}
+                        </tbody>
+                      </table>
+                    {% else %}
+                      <p class="muted">No per-lane metrics found for this run.</p>
+                    {% endif %}
+                  </div>
+                </div>
+                <script>
+                  (function(){
+                    const root = document.getElementById('run-tabs');
+                    if (!root) return;
+                    const btns = root.querySelectorAll('[data-tab]');
+                    function select(tab){
+                      btns.forEach(b=>{
+                        const active = b.getAttribute('data-tab') === tab;
+                        b.classList.toggle('btn--ghost', !active);
+                        b.setAttribute('aria-selected', active ? 'true' : 'false');
+                      });
+                      root.querySelector('#tab-sum').style.display = (tab==='sum') ? '' : 'none';
+                      root.querySelector('#tab-lanes').style.display = (tab==='lanes') ? '' : 'none';
+                    }
+                    btns.forEach(b=> b.addEventListener('click', ()=> select(b.getAttribute('data-tab'))));
+                    select('sum');
+                  })();
+                </script>
+              {% else %}
+                <p class="muted">No InterOp totals found for this run yet.</p>
+              {% endif %}
+            </div>
+          </details>
+        {% else %}
+          <p class="muted">No run folder associated with this pool yet.</p>
+        {% endif %}
+      </div>
+
       {% if pool.status and pool.status|lower == 'completed' %}
       <div id="confirm-box" style="display:none; margin-bottom: 12px;">
         <form method="post" action="/pools/{{ pool.id }}/process" onsubmit="/*no-op*/">
@@ -30,6 +144,7 @@
         </form>
       </div>
       {% endif %}
+
       <table class="table">
         <thead>
           <tr>
@@ -57,9 +172,7 @@
             <td>{{ s.tumour_content or '-' }}</td>
             <td>{{ s.coverage or '-' }}</td>
             <td class="muted">{{ s.updated_at | fmt_dt }}</td>
-            <td>
-              {{ ui.qc_badge(s.qc_outcome) }}
-            </td>
+            <td>{{ ui.qc_badge(s.qc_outcome) }}</td>
           </tr>
           {% endfor %}
         </tbody>

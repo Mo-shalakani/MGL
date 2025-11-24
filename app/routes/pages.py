@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request, Form
+from fastapi import UploadFile, File
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -16,13 +17,16 @@ router = APIRouter(tags=["pages"])
 
 @router.get("/")
 def home(request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
-    # Minimal landing page: pools summary view, including RUN FOLDER from pools
+    # Landing page: show pools summary with run folder and basic counts
+    # Teaching note:
+    # - Keep the homepage light; detailed run stats are available on pool page dropdown.
     sql = """
         SELECT
           p.id,
           p.pool_code,
           p.name,
           p.status,
+          p.pipeline,
           p.run_folder_id,
           COALESCE(v.sample_count, 0) AS sample_count,
           v.last_run_at
@@ -33,14 +37,22 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
     """
     rows = db.execute(text(sql))
     pools = [dict(r._mapping) for r in rows]
-    return templates.TemplateResponse("home.html", {"request": request, "user": user, "pools": pools})
+    # Ensure CSRF for upload form on this page
+    csrf_token = ensure_csrf_cookie(request)
+    msg = request.query_params.get("msg")
+    resp = templates.TemplateResponse(
+        "home.html",
+        {"request": request, "user": user, "pools": pools, "csrf_token": csrf_token, "message": msg},
+    )
+    resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
+    return resp
 
 
 @router.get("/pools/{pool_id}")
 def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
     # Fetch pool metadata
     pool_row = db.execute(
-        text("SELECT id, pool_code, name, status FROM pools WHERE id = :pid"),
+        text("SELECT id, pool_code, name, status, run_folder_id FROM pools WHERE id = :pid"),
         {"pid": pool_id},
     ).mappings().first()
     if not pool_row:
@@ -109,6 +121,50 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     rows = db.execute(text(sql), {"pid": pool_id})
     samples = [dict(r._mapping) for r in rows]
 
+    # InterOp run summary for this pool's canonical run folder (if any)
+    run_summary = None
+    run_lanes: list[dict] | None = None
+    rf = pool_row.get("run_folder_id") if pool_row else None
+    if rf:
+        rs = db.execute(
+            text(
+                """
+                SELECT run_folder, cluster_count_pf, error_rate, first_cycle_intensity,
+                       percent_aligned, percent_gt_q30, projected_yield_g,
+                       reads, reads_pf, yield_g, created_at
+                FROM mdx.interop_run_summary
+                WHERE run_folder = :rf
+                ORDER BY created_at DESC
+                LIMIT 1
+                """
+            ),
+            {"rf": rf},
+        ).mappings().first()
+        if rs:
+            run_summary = dict(rs)
+        # Lane-level metrics for the run folder (ordered by lane)
+        lr = db.execute(
+            text(
+                """
+                SELECT lane,
+                       percent_gt_q30,
+                       percent_aligned,
+                       error_rate,
+                       reads_pf,
+                       yield_g,
+                       first_cycle_intensity,
+                       cluster_count_pf,
+                       projected_yield_g,
+                       created_at
+                FROM mdx.interop_lane_metrics
+                WHERE run_folder = :rf
+                ORDER BY lane ASC
+                """
+            ),
+            {"rf": rf},
+        ).mappings().all()
+        run_lanes = [dict(x) for x in lr] if lr else []
+
     # Ensure CSRF cookie is available for inline forms on page
     csrf_token = ensure_csrf_cookie(request)
     # Optional message
@@ -120,6 +176,8 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "user": user,
             "pool": dict(pool_row),
             "samples": samples,
+            "run_summary": run_summary,
+            "run_lanes": run_lanes,
             "sort_key": sort_key,
             "sort_dir": sort_dir,
             "csrf_token": csrf_token,
@@ -565,3 +623,207 @@ def _load_qc_cov(db: Session, sample_id: int):
         {"sid": sample_id},
     ).mappings().first()
     return dict(row) if row else None
+@router.post("/pools/upload-samplesheet")
+async def upload_samplesheet_root(
+    request: Request,
+    file: UploadFile = File(...),
+    pipeline_type: str = Form(...),
+    pool_code: str = Form(...),
+    csrf_token: str | None = Form(None),
+    db: Session = Depends(get_db),
+    user = Depends(require_auth),
+):
+    """
+    Upload and import a samplesheet CSV for this pool.
+
+    Teaching note:
+    - We parse the CSV in-memory and normalize headers to a canonical set.
+    - We upsert the pool, panels, runs (with pipeline label), and samples.
+    - We also record the selected pipeline on mdx.pools.pipeline for quick reference.
+    """
+    # CSRF validation
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    if not cookie_token or not candidate or cookie_token != candidate:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+    # Validate pipeline selection
+    allowed = {"Somatic", "cfDNA", "RNA", "Mixed"}
+    if pipeline_type not in allowed:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=422, detail="Invalid pipeline type")
+
+    # Effective pool code is provided on the form
+    effective_pool_code = (pool_code or "").strip()
+    if not effective_pool_code:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=422, detail="Pool_ID is required")
+
+    # Parse CSV from uploaded file (utf-8-sig), skipping comment lines starting with '#'
+    import csv, io, re
+    content = await file.read()
+    text_io = io.StringIO(content.decode("utf-8-sig", errors="replace"))
+
+    def norm_key(k: str) -> str:
+        k0 = (k or "").strip().lower()
+        k0 = re.sub(r"\s+", " ", k0)
+        k0 = k0.replace(" ", "_")
+        mapping = {
+            "run": "run_id",
+            "runid": "run_id",
+            "run_name": "run_id",
+            "run_id": "run_id",
+            "pool": "pool_id",
+            "proj": "proj_id",
+            "project": "proj_id",
+            "project_id": "proj_id",
+            "samp_id": "samp_id",
+            "sample_id": "samp_id",
+            "sampname": "samp_name",
+            "samp_name": "samp_name",
+            "sample_name": "samp_name",
+            "tumour_content": "tumour_content",
+            "tumor_content": "tumour_content",
+            "tumour_type": "tumour_type",
+            "tumor_type": "tumour_type",
+            "vpanel": "vpanel",
+        }
+        return mapping.get(k0, k0)
+
+    class NoComment:
+        def __init__(self, f):
+            self.f = f
+        def __iter__(self):
+            for line in self.f:
+                s = line.lstrip()
+                if not s or s.startswith("#"):
+                    continue
+                yield line
+
+    rdr = csv.DictReader(NoComment(text_io))
+    rows: list[dict] = []
+    for r in rdr:
+        nr: dict[str, str] = {}
+        for k, v in r.items():
+            nk = norm_key(k)
+            nr[nk] = v
+        rows.append(nr)
+
+    if not rows:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Samplesheet is empty or unreadable")
+
+    # Determine runs present
+    run_names = sorted({r.get("run_id") for r in rows if r.get("run_id")})
+    if not run_names:
+        from fastapi import HTTPException
+        cols = sorted({k for r in rows for k in r.keys()})
+        raise HTTPException(status_code=400, detail=f"No run_id values found; columns seen: {cols}")
+
+    # Upsert pool by effective code and record pipeline selection on the current pool row
+    pid = db.execute(
+        text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
+        {"c": effective_pool_code, "n": effective_pool_code},
+    ).scalar()
+    if pid is None:
+        pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": effective_pool_code}).scalar_one()
+    target_pool_id = int(pid)
+
+    # Update pipeline label on this pool
+    db.execute(text("UPDATE mdx.pools SET pipeline=:p WHERE id=:pid"), {"p": pipeline_type, "pid": target_pool_id})
+
+    # Panels
+    panels: dict[str, int] = {}
+    distinct_panels = sorted({r.get("vpanel") for r in rows if r.get("vpanel")})
+    for vp in distinct_panels:
+        p = db.execute(
+            text("INSERT INTO mdx.panels (ngs_panel, name) VALUES (:p,:p) ON CONFLICT (ngs_panel) DO NOTHING RETURNING id"),
+            {"p": vp},
+        ).scalar()
+        if p is None:
+            p = db.execute(text("SELECT id FROM mdx.panels WHERE ngs_panel=:p"), {"p": vp}).scalar_one()
+        panels[vp] = int(p)
+
+    # Runs (tag with chosen pipeline)
+    run_ids: dict[str, int] = {}
+    for rn in run_names:
+        sub = [r for r in rows if r.get("run_id") == rn]
+        sub_panels = sorted({r.get("vpanel") for r in sub if r.get("vpanel")})
+        panel_id = panels.get(sub_panels[0]) if len(sub_panels) == 1 else None
+        rid = db.execute(
+            text(
+                """
+                INSERT INTO mdx.runs (run_name, set_up_date, pool_id, pipeline, panel_id, analysed)
+                VALUES (:r, NOW(), :pool, :pipe, :panel, TRUE)
+                ON CONFLICT (run_name) DO NOTHING
+                RETURNING id
+                """
+            ),
+            {"r": rn, "pool": target_pool_id, "pipe": pipeline_type, "panel": panel_id},
+        ).scalar()
+        if rid is None:
+            rid = db.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": rn}).scalar_one()
+        run_ids[rn] = int(rid)
+        # Denormalized pointer on pool to this run (latest seen wins)
+        db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": rn, "pid": target_pool_id})
+
+    # Samples
+    inserted = 0
+    for r in rows:
+        rn = r.get("run_id")
+        rid = run_ids.get(rn)
+        if not rid:
+            continue
+        msid = r.get("samp_id")
+        ngs = r.get("samp_name") or msid
+        # External logic (parity with API): mark external if ID contains '-25LM-' or '-25S'
+        is_external = False
+        for sname in (msid, ngs):
+            if sname and ("-25LM-" in sname or "-25S" in sname):
+                is_external = True
+                break
+        tumour_type = r.get("tumour_type") or None
+        # tumour_content is optional numeric
+        tc = None
+        try:
+            tc_raw = r.get("tumour_content")
+            tc = float(tc_raw) if tc_raw not in (None, "") else None
+        except Exception:
+            tc = None
+
+        exists = db.execute(text("SELECT 1 FROM mdx.samples WHERE run_id=:run AND ngs_sample_name=:ngs LIMIT 1"), {"run": rid, "ngs": ngs}).first()
+        if exists:
+            continue
+        db.execute(
+            text(
+                """
+                INSERT INTO mdx.samples (
+                  run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
+                  tumour_type, tumour_content, external, status, analysed, metadata
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, '{}'::jsonb)
+                """
+            ),
+            {"run": rid, "pool": target_pool_id, "msid": msid, "ngs": ngs, "tt": tumour_type, "tc": tc, "external": is_external},
+        )
+        inserted += 1
+
+    # Audit
+    det = _json.dumps({
+        "filename": file.filename,
+        "pipeline": pipeline_type,
+        "rows": len(rows),
+        "runs": len(run_names),
+        "effective_pool": effective_pool_code,
+        "by": user.get("email") or "user",
+    })
+    db.execute(
+        text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'upload_samplesheet', CAST(:det AS jsonb))"),
+        {"uid": user.get("id"), "pid": target_pool_id, "det": det},
+    )
+
+    db.commit()
+
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url=f"/?msg=uploaded", status_code=303)

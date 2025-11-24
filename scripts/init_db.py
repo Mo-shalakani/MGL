@@ -182,6 +182,17 @@ BEGIN
   END IF;
 END$$;
 
+-- Add pipeline label on pools (e.g., Somatic/cfDNA/RNA/Mixed)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='pools' AND column_name='pipeline'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.pools ADD COLUMN pipeline VARCHAR(100)';
+  END IF;
+END$$;
+
 CREATE TABLE IF NOT EXISTS mdx.panels (
   id                    BIGSERIAL PRIMARY KEY,
   ngs_panel             VARCHAR(50) UNIQUE,
