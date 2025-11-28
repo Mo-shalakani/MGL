@@ -149,13 +149,16 @@
         <thead>
           <tr>
             <th><a href="/pools/{{ pool.id }}?sort=sample_id&dir={{ 'asc' if sort_key!='sample_id' or sort_dir=='desc' else 'desc' }}">Sample ID</a></th>
-            <th><a href="/pools/{{ pool.id }}?sort=molecular_sample_id&dir={{ 'asc' if sort_key!='molecular_sample_id' or sort_dir=='desc' else 'desc' }}">Molecular ID</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=ngs_sample_name&dir={{ 'asc' if sort_key!='ngs_sample_name' or sort_dir=='desc' else 'desc' }}">NGS Sample</a></th>
+            <th><a href="/pools/{{ pool.id }}?sort=vpanel&dir={{ 'asc' if sort_key!='vpanel' or sort_dir=='desc' else 'desc' }}">VPanel</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=origin&dir={{ 'asc' if sort_key!='origin' or sort_dir=='desc' else 'desc' }}">Origin</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=status&dir={{ 'asc' if sort_key!='status' or sort_dir=='desc' else 'desc' }}">Status</a></th>
             <th>Tumour</th>
             <th><a href="/pools/{{ pool.id }}?sort=tumour_content&dir={{ 'asc' if sort_key!='tumour_content' or sort_dir=='desc' else 'desc' }}">% Content</a></th>
-            <th><a href="/pools/{{ pool.id }}?sort=coverage&dir={{ 'asc' if sort_key!='coverage' or sort_dir=='desc' else 'desc' }}">Coverage</a></th>
+            
+            <th>Cov Thr</th>
+            <th>Min Freq</th>
+            <th>Min Alt</th>
             <th><a href="/pools/{{ pool.id }}?sort=updated_at&dir={{ 'asc' if sort_key!='updated_at' or sort_dir=='desc' else 'desc' }}">Updated</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=qc_outcome&dir={{ 'asc' if sort_key!='qc_outcome' or sort_dir=='desc' else 'desc' }}">QC</a></th>
           </tr>
@@ -164,13 +167,28 @@
           {% for s in samples %}
           <tr>
             <td><a href="/samples/{{ s.sample_id }}">{{ s.sample_id }}</a></td>
-            <td>{{ s.molecular_sample_id or '-' }}</td>
-            <td>{{ s.ngs_sample_name or '-' }}</td>
+            <td class="mono">{{ s.ngs_sample_name or '-' }}</td>
+            <td>{{ s.vpanel or '-' }}</td>
             <td>{{ 'External' if s.external else 'Internal' }}</td>
             <td>{{ ui.status_badge(s.status) }}</td>
             <td>{{ s.tumour_type or '-' }}</td>
             <td>{{ s.tumour_content or '-' }}</td>
-            <td>{{ s.coverage or '-' }}</td>
+            
+            <form method="post" action="/pools/{{ pool.id }}/samples/{{ s.sample_id }}/thresholds" style="contents;">
+              <td>
+                <input class="input" style="width: 5rem;" type="number" name="coverage" step="0.01" min="0" max="1" value="{{ s.cov_threshold if s.cov_threshold is not none else '' }}" placeholder="0.85" />
+              </td>
+              <td>
+                <input class="input" style="width: 5rem;" type="number" name="min_freq" step="0.0001" min="0" max="1" value="{{ s.min_freq if s.min_freq is not none else '' }}" placeholder="0.05" />
+              </td>
+              <td>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <input class="input" style="width: 4rem;" type="number" name="min_alt" step="1" min="0" value="{{ s.min_alt if s.min_alt is not none else '' }}" placeholder="5" />
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                  <button class="btn btn--small" type="submit">Save</button>
+                </div>
+              </td>
+            </form>
             <td class="muted">{{ s.updated_at | fmt_dt }}</td>
             <td>{{ ui.qc_badge(s.qc_outcome) }}</td>
           </tr>

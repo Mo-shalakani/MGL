@@ -10,9 +10,10 @@
       {% endif %}
     </div>
     <div class="card__body">
-      <div id="home-tabs-nav" role="tablist" style="display:inline-flex; gap:8px; align-items:center; margin-bottom:8px;">
+      <div id="home-tabs-nav" role="tablist" style="display:inline-flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap: wrap;">
         <button type="button" role="tab" class="btn btn--small" data-tab="list" aria-selected="true" aria-controls="panel-list">Pools</button>
         <button type="button" role="tab" class="btn btn--small btn--ghost" data-tab="upload" aria-selected="false" aria-controls="panel-upload">Upload Samplesheet</button>
+        <button type="button" role="tab" class="btn btn--small btn--ghost" data-tab="vpanels" aria-selected="false" aria-controls="panel-vpanels">Variant Panels</button>
       </div>
       <div id="home-tabs-panels">
         <div class="tabs__panel" id="panel-list">
@@ -75,6 +76,95 @@
             </div>
           </form>
       </div>
+        <div class="tabs__panel" id="panel-vpanels" style="display:none;">
+          <div class="card" style="box-shadow:none;">
+            <div class="card__header">
+              <h3 class="card__title">Variant Panels</h3>
+              <p class="muted">Define gene sets with a VAF threshold. Samples can reference a vpanel by code.</p>
+              {% if message == 'vpanel_created' %}
+                <p style="color: var(--ok); font-weight:600;">VPanel created.</p>
+              {% endif %}
+            </div>
+            <div class="card__body" style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items:start;">
+              <div>
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>Code</th>
+                      <th>Name</th>
+                      <th>VAF</th>
+                      <th>Genes</th>
+                      <th>Status</th>
+                      <th>Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                  {% for vp in vpanels or [] %}
+                    <tr>
+                      <td class="mono">{{ vp.code }}</td>
+                      <td>{{ vp.name }}</td>
+                      <td class="mono">{{ '%.3f'|format(vp.vaf) }}</td>
+                      <td>{{ vp.gene_count }}</td>
+                      <td>{% if vp.active %}<span class="badge badge--ok">active</span>{% else %}<span class="badge badge--muted">inactive</span>{% endif %}</td>
+                      <td class="muted">{{ (vp.updated_at | fmt_dt) if vp.updated_at else '-' }}</td>
+                    </tr>
+                  {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+              <div>
+                <form method="post" action="/vpanels">
+                  <h4 style="margin-top:0">Add VPanel</h4>
+                  <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+                    <div>
+                      <label class="label" for="vp_code">Code</label>
+                      <input class="input" type="text" id="vp_code" name="code" placeholder="e.g., SOLID_50" required />
+                    </div>
+                    <div>
+                      <label class="label" for="vp_name">Name</label>
+                      <input class="input" type="text" id="vp_name" name="name" placeholder="Human-friendly name" />
+                    </div>
+                    <div>
+                      <label class="label" for="vp_vaf">VAF (0..1)</label>
+                      <input class="input" type="number" id="vp_vaf" name="vaf" step="0.001" min="0" max="1" value="0.05" required />
+                    </div>
+                    <div>
+                      <label class="label" for="vp_active">Active</label>
+                      <select class="input" id="vp_active" name="active">
+                        <option value="1" selected>Active</option>
+                        <option value="0">Inactive</option>
+                      </select>
+                    </div>
+                    <div style="grid-column: 1 / -1;">
+                      <label class="label" for="vp_genes">Genes (comma or newline-separated)</label>
+                      <textarea class="input" id="vp_genes" name="genes" rows="6" placeholder="TP53, BRCA1, EGFR" required></textarea>
+                    </div>
+                    <div style="grid-column: 1 / -1; display:flex; gap:8px; align-items:center;">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                      <button class="btn" type="submit">Create VPanel</button>
+                    </div>
+                  </div>
+                </form>
+                <p class="muted" style="margin-top:8px">Teaching note: we store vpanels in normalized tables (vpanels, vpanel_genes). VAF is stored as 0..1 to match thresholds elsewhere.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      {% if error_popup %}
+        <div id="modal" style="position:fixed; inset:0; background:rgba(0,0,0,0.45); display:flex; align-items:center; justify-content:center; z-index:1000;">
+          <div class="card" style="max-width: 800px; width: 90%;">
+            <div class="card__header">
+              <h3 class="card__title">Samplesheet Validation Errors</h3>
+            </div>
+            <div class="card__body">
+              <pre style="white-space:pre-wrap; max-height: 50vh; overflow:auto;">{{ error_popup }}</pre>
+            </div>
+            <div class="card__footer" style="display:flex; justify-content:flex-end; gap:8px;">
+              <button class="btn btn--small" type="button" onclick="document.getElementById('modal').remove()">Close</button>
+            </div>
+          </div>
+        </div>
+      {% endif %}
       <script>
         (function(){
           const nav = document.getElementById('home-tabs-nav');
@@ -89,9 +179,10 @@
             });
             panels.querySelector('#panel-list').style.display = (tab==='list')? '': 'none';
             panels.querySelector('#panel-upload').style.display  = (tab==='upload')? '': 'none';
+            panels.querySelector('#panel-vpanels').style.display = (tab==='vpanels')? '': 'none';
           }
           btns.forEach(b=> b.addEventListener('click', ()=> sel(b.getAttribute('data-tab'))));
-          sel('list');
+          sel('{{ select_tab or request.query_params.get("select_tab") or "list" }}');
         })();
       </script>
     </div>

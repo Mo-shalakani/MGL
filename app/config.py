@@ -51,7 +51,17 @@ class Settings:
     # Samplesheets root for server-side samplesheet import via API
     samplesheets_root: str = os.getenv("SAMPLESHEETS_ROOT", "/data/samplesheets")
     # Illumina InterOp run folders root (mounted inside container)
-    interop_root: str = os.getenv("INTEROP_ROOT", "/data/runs")
+    # Teaching note: this is where InterOp files (e.g., InterOp/, RunInfo.xml) live.
+    # For local dev we often keep these under a project-relative "runs/" folder.
+    interop_root: str = os.getenv("INTEROP_ROOT", "runs")
+
+    # Background watcher for run completion
+    # Teaching note: watcher checks for RTAComplete.txt in run folders and, when found,
+    # triggers InterOp import and advances status to 'pipeline'.
+    runs_watch_enabled: bool = os.getenv("RUNS_WATCH_ENABLED", "true").lower() == "true"
+    runs_watch_root: str = os.getenv("RUNS_WATCH_ROOT", "runs")
+    # Default lowered to 10s to ease local testing; set env to override in prod
+    runs_watch_interval_seconds: int = int(os.getenv("RUNS_WATCH_INTERVAL_SECONDS", "10"))
 
 
 def get_settings() -> Settings:

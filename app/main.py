@@ -19,7 +19,9 @@ from .routes import pages as pages_routes
 from .routes import api_multiqc
 from .routes import api_import
 from .routes import api_pools
+from .routes import api_vpanels
 from .routes import api_runs
+from .services.runs_watcher import start_runs_watcher, stop_runs_watcher
 
 
 settings = get_settings()
@@ -36,6 +38,7 @@ app.include_router(api_multiqc.router)
 app.include_router(api_import.router)
 app.include_router(api_pools.router)
 app.include_router(api_runs.router)
+app.include_router(api_vpanels.router)
 
 # Static files (CSS, images)
 app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -44,3 +47,14 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 @app.get("/healthz")
 def healthcheck():
     return {"ok": True}
+
+
+@app.on_event("startup")
+async def _on_startup():
+    # Teaching note: kick off background watchers and other async initializers here.
+    await start_runs_watcher(app)
+
+
+@app.on_event("shutdown")
+async def _on_shutdown():
+    await stop_runs_watcher(app)

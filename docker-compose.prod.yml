@@ -34,7 +34,7 @@ services:
     volumes:
       - ./MultiQC_data:/data/MultiQC_data:ro
       - ./qc-coverage-data:/data/qc-coverage-data:ro
-      - ./Samplesheets:/data/samplesheets:ro
+      - ./samplesheets:/data/samplesheets:ro
       - ./runs:/data/runs:ro
     ports:
       - "8000:8000"

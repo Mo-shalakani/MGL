@@ -135,3 +135,34 @@ Notes
 - `--reset` does not auto-seed `Pool_3846.hpc.csv` unless you pass `--seed-samplesheet` or set `SAMPLESHEET`.
 - For production hardening: tune Gunicorn workers/timeouts, move secrets to a secure store, and enable backups for the database volume.
  - Pools now include a denormalized `run_folder_id` column to show/track the canonical run folder ID for that pool. Imports update this field when a run is associated to the pool.
+
+Run completion watcher
+- The app polls a runs directory for `<RUN_ID>/RTAComplete.txt` every 5 minutes.
+- When found for a pool in `sequencing`, it imports InterOp metrics and advances status to `pipeline`.
+- Configure via env vars:
+  - `RUNS_WATCH_ENABLED` (default `true`)
+  - `RUNS_WATCH_ROOT` (default `runs`)
+  - `RUNS_WATCH_INTERVAL_SECONDS` (default `300`)
+  - `INTEROP_ROOT` (default `runs`) — path used by import code; typically same as `RUNS_WATCH_ROOT`.
+
+Teaching note
+- The watcher is simple and idempotent; it reuses the `/api/import/interop` logic which upserts metrics.
+
+Variant Panels (vpanels)
+- Purpose: store named gene sets with a VAF threshold and active flag for downstream logic.
+- Data model:
+  - `mdx.vpanels(id, code, name, vaf, active, created_at, updated_at)` – VAF is stored 0..1 (e.g., 0.05 for 5%).
+  - `mdx.vpanel_genes(id, vpanel_id, gene)` – uppercase gene symbols, unique per vpanel.
+- UI: homepage → Variant Panels tab → create a vpanel by entering code, name, VAF, and genes (comma/newline separated).
+- API:
+  - `GET /api/vpanels?active=true|false` (requires `X-API-Key`)
+  - `GET /api/vpanels/{code}`
+
+CLI: manage vpanels
+- Script: `python scripts/vpanel_cli.py <command>`
+- Commands:
+  - `list [--active true|false]`
+  - `activate CODE`
+  - `deactivate CODE`
+  - `set-vaf CODE 0.05`
+- Teaching note: the CLI uses the same DB session as the app; ensure `.env`/compose envs point to the correct database.

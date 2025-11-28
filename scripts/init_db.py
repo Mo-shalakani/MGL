@@ -226,16 +226,15 @@ CREATE TABLE IF NOT EXISTS mdx.samples (
   sample_name_n         VARCHAR(100),
   tumour_type           VARCHAR(100),
   tumour_content        NUMERIC(5,2),
-  coverage              NUMERIC(10,2),
-  min_freq              NUMERIC(6,4),
-  min_alt               INTEGER,
-  cnv_threshold         NUMERIC(6,3),
+  coverage              NUMERIC(10,2) DEFAULT 0.85,
+  min_freq              NUMERIC(6,4) DEFAULT 0.05,
+  min_alt               INTEGER       DEFAULT 5,
   amp                   NUMERIC(10,3),
   del                   NUMERIC(10,3),
   external              BOOLEAN NOT NULL DEFAULT FALSE,
   status                mdx.sample_status NOT NULL DEFAULT 'queued',
   analysed              BOOLEAN NOT NULL DEFAULT FALSE,
-  trial_id              BIGINT,
+  vpanel                VARCHAR(100),
   metadata              JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -259,6 +258,50 @@ BEGIN
     WHERE table_schema='mdx' AND table_name='samples' AND column_name='external'
   ) THEN
     EXECUTE 'ALTER TABLE mdx.samples ADD COLUMN external BOOLEAN NOT NULL DEFAULT FALSE';
+  END IF;
+END$$;
+
+-- Apply column default/backfill for existing deployments and drop deprecated column
+DO $$
+BEGIN
+  -- Drop cnv_threshold if it exists
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='cnv_threshold'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples DROP COLUMN cnv_threshold';
+  END IF;
+
+  -- Set defaults if not set and backfill NULLs
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='coverage'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ALTER COLUMN coverage SET DEFAULT 0.85';
+    EXECUTE 'UPDATE mdx.samples SET coverage = 0.85 WHERE coverage IS NULL';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='min_freq'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ALTER COLUMN min_freq SET DEFAULT 0.05';
+    EXECUTE 'UPDATE mdx.samples SET min_freq = 0.05 WHERE min_freq IS NULL';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='min_alt'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ALTER COLUMN min_alt SET DEFAULT 5';
+    EXECUTE 'UPDATE mdx.samples SET min_alt = 5 WHERE min_alt IS NULL';
+  END IF;
+  -- Rename trial_id -> vpanel (text) if needed
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='trial_id'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples RENAME COLUMN trial_id TO vpanel';
+    -- Ensure type is VARCHAR(100)
+    EXECUTE 'ALTER TABLE mdx.samples ALTER COLUMN vpanel TYPE VARCHAR(100) USING vpanel::text';
   END IF;
 END$$;
 
@@ -357,6 +400,9 @@ SELECT
   s.tumour_type,
   s.tumour_content,
   s.coverage,
+  s.min_freq,
+  s.min_alt,
+  s.vpanel,
   s.updated_at,
   s.external
 FROM mdx.pools p
@@ -376,18 +422,16 @@ SELECT
   s.coverage,
   s.min_freq,
   s.min_alt,
-  s.cnv_threshold,
   s.amp,
   s.del,
+  s.vpanel,
   s.external,
   s.status,
   s.analysed,
-  s.trial_id,
   s.metadata,
   s.created_at,
   s.updated_at,
   r.run_name,
-  r.set_up_date,
   pn.name      AS panel_name,
   pn.ngs_panel AS panel_short
 FROM mdx.samples s

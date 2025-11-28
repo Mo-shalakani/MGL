@@ -37,15 +37,145 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
     """
     rows = db.execute(text(sql))
     pools = [dict(r._mapping) for r in rows]
+
+    # Load Variant Panels (vpanels) for management tab
+    vp_rows = db.execute(
+        text(
+            """
+            SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
+                   COUNT(g.id) AS gene_count,
+                   v.updated_at
+            FROM mdx.vpanels v
+            LEFT JOIN mdx.vpanel_genes g ON g.vpanel_id = v.id
+            GROUP BY v.id
+            ORDER BY v.active DESC, v.code
+            LIMIT 200
+            """
+        )
+    ).mappings().all()
+    vpanels = [dict(r) for r in vp_rows]
     # Ensure CSRF for upload form on this page
     csrf_token = ensure_csrf_cookie(request)
     msg = request.query_params.get("msg")
     resp = templates.TemplateResponse(
         "home.html",
-        {"request": request, "user": user, "pools": pools, "csrf_token": csrf_token, "message": msg},
+        {
+            "request": request,
+            "user": user,
+            "pools": pools,
+            "vpanels": vpanels,
+            "csrf_token": csrf_token,
+            "message": msg,
+        },
     )
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return resp
+
+
+@router.post("/vpanels")
+def create_vpanel(
+    request: Request,
+    code: str = Form(...),
+    name: str | None = Form(None),
+    vaf: str = Form(...),
+    genes: str = Form(...),  # comma/newline separated
+    active: str | None = Form("1"),
+    csrf_token: str | None = Form(None),
+    db: Session = Depends(get_db),
+    user = Depends(require_auth),
+):
+    # CSRF validation
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    if not cookie_token or not candidate or cookie_token != candidate:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+    # Normalize inputs
+    code_n = (code or "").strip()
+    if not code_n:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Code is required")
+    name_n = (name or "").strip() or None
+
+    # Parse VAF (0..1)
+    try:
+        vaf_f = float((vaf or "").strip())
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid VAF value")
+    if not (0.0 <= vaf_f <= 1.0):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="VAF must be between 0 and 1")
+
+    # Parse active
+    active_b = True if str(active or "1").strip() in ("1", "true", "True", "on", "yes") else False
+
+    # Parse genes list: accept comma or newline; uppercase, dedupe, simple validation
+    import re
+    raw = (genes or "")
+    parts = re.split(r"[\s,]+", raw)
+    gene_list = []
+    seen = set()
+    for g in parts:
+        gg = g.strip().upper()
+        if not gg:
+            continue
+        # Basic allowed pattern
+        if not re.fullmatch(r"[A-Z0-9_.-]+", gg):
+            continue
+        if gg not in seen:
+            seen.add(gg)
+            gene_list.append(gg)
+
+    if not gene_list:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="At least one gene is required")
+
+    # Insert vpanel + genes within a transaction
+    # Guard against duplicate code
+    exists = db.execute(text("SELECT 1 FROM mdx.vpanels WHERE code=:c"), {"c": code_n}).scalar()
+    if exists:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail="A vpanel with this code already exists")
+
+    vp_id = db.execute(
+        text(
+            """
+            INSERT INTO mdx.vpanels (code, name, vaf, active)
+            VALUES (:code, :name, :vaf, :active)
+            RETURNING id
+            """
+        ),
+        {"code": code_n, "name": name_n, "vaf": vaf_f, "active": active_b},
+    ).scalar_one()
+
+    for g in gene_list:
+        db.execute(
+            text("INSERT INTO mdx.vpanel_genes (vpanel_id, gene) VALUES (:vp, :gene) ON CONFLICT DO NOTHING"),
+            {"vp": vp_id, "gene": g},
+        )
+
+    # Audit
+    import json as _json
+    det = _json.dumps({
+        "code": code_n,
+        "name": name_n,
+        "vaf": vaf_f,
+        "active": active_b,
+        "genes": gene_list,
+    })
+    db.execute(
+        text(
+            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'panel', :eid, 'create_vpanel', CAST(:det AS jsonb))"
+        ),
+        {"uid": user.get("id"), "eid": vp_id, "det": det},
+    )
+    db.commit()
+
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url="/?msg=vpanel_created&select_tab=vpanels", status_code=303)
 
 
 @router.get("/pools/{pool_id}")
@@ -72,7 +202,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         "origin": "s.external",
         "status": "s.status",
         "tumour_content": "s.tumour_content",
-        "coverage": "coverage",
+        "vpanel": "COALESCE(s.vpanel,'')",
         "updated_at": "s.updated_at",
         "qc_outcome": "qc_outcome",
     }
@@ -92,12 +222,13 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
           s.status,
           s.tumour_type,
           s.tumour_content,
-          COALESCE(q.qc_outcome::text,
-                   CASE WHEN cov.aligned_reads_pct IS NOT NULL AND cov.aligned_reads_pct < 60
-                        THEN 'inconclusive'
-                        ELSE 'pass'
-                   END) AS qc_outcome,
-          cov.aligned_reads_pct AS coverage,
+          COALESCE(q.qc_outcome::text, 'pass') AS qc_outcome,
+          COALESCE(s.vpanel, (
+            SELECT sd.panel_short FROM mdx.v_sample_detail sd WHERE sd.id = s.sample_id LIMIT 1
+          )) AS vpanel,
+          s.coverage AS cov_threshold,
+          s.min_freq,
+          s.min_alt,
           s.updated_at
         FROM v_pool_samples s
         LEFT JOIN LATERAL (
@@ -107,13 +238,6 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
           ORDER BY qc_at DESC
           LIMIT 1
         ) q ON TRUE
-        LEFT JOIN LATERAL (
-          SELECT aligned_reads_pct
-          FROM mdx.qc_coverage_metrics m
-          WHERE m.sample_id = s.sample_id
-          ORDER BY created_at DESC
-          LIMIT 1
-        ) cov ON TRUE
         WHERE s.pool_id = :pid
         ORDER BY {order_sql}
         LIMIT 200
@@ -277,6 +401,98 @@ def process_pool(
     return RedirectResponse(url=f"/pools/{pool_id}?msg=processed", status_code=303)
 
 
+@router.post("/pools/{pool_id}/samples/{sample_id}/thresholds")
+def update_sample_thresholds(
+    pool_id: int,
+    sample_id: int,
+    request: Request,
+    coverage: str | None = Form(None),
+    min_freq: str | None = Form(None),
+    min_alt: str | None = Form(None),
+    csrf_token: str | None = Form(None),
+    db: Session = Depends(get_db),
+    user = Depends(require_auth),
+):
+    # CSRF check
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    if not cookie_token or not candidate or cookie_token != candidate:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+    # Load current values and ensure sample belongs to pool
+    cur = db.execute(
+        text("SELECT id, pool_id, coverage, min_freq, min_alt FROM mdx.samples WHERE id=:sid AND pool_id=:pid"),
+        {"sid": sample_id, "pid": pool_id},
+    ).mappings().first()
+    if not cur:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Sample not found in this pool")
+
+    # Parse numbers; allow blanks to mean 'no change'
+    def _parse_float(val: str | None) -> float | None:
+        if val is None or (val.strip() == ""):
+            return None
+        try:
+            return float(val)
+        except Exception:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=400, detail=f"Invalid number: {val}")
+
+    def _parse_int(val: str | None) -> int | None:
+        if val is None or (val.strip() == ""):
+            return None
+        try:
+            return int(val)
+        except Exception:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=400, detail=f"Invalid integer: {val}")
+
+    cov_new = _parse_float(coverage)
+    mf_new = _parse_float(min_freq)
+    ma_new = _parse_int(min_alt)
+
+    # Validate ranges if provided
+    from fastapi import HTTPException
+    if cov_new is not None and not (0.0 <= cov_new <= 1.0):
+        raise HTTPException(status_code=400, detail="coverage must be between 0 and 1 (e.g., 0.85)")
+    if mf_new is not None and not (0.0 <= mf_new <= 1.0):
+        raise HTTPException(status_code=400, detail="min_freq must be between 0 and 1 (e.g., 0.05)")
+    if ma_new is not None and ma_new < 0:
+        raise HTTPException(status_code=400, detail="min_alt must be >= 0")
+
+    # Build update set only for provided values
+    updates = {}
+    diffs = {}
+    if cov_new is not None and (cur["coverage"] is None or float(cur["coverage"]) != cov_new):
+        updates["coverage"] = cov_new
+        diffs["coverage"] = {"from": cur["coverage"], "to": cov_new}
+    if mf_new is not None and (cur["min_freq"] is None or float(cur["min_freq"]) != mf_new):
+        updates["min_freq"] = mf_new
+        diffs["min_freq"] = {"from": cur["min_freq"], "to": mf_new}
+    if ma_new is not None and (cur["min_alt"] is None or int(cur["min_alt"]) != ma_new):
+        updates["min_alt"] = ma_new
+        diffs["min_alt"] = {"from": cur["min_alt"], "to": ma_new}
+
+    if updates:
+        sets = ", ".join([f"{k} = :{k}" for k in updates.keys()])
+        params = {**updates, "sid": sample_id}
+        db.execute(text(f"UPDATE mdx.samples SET {sets} WHERE id=:sid"), params)
+        # Audit
+        det = _json.dumps({"by": user.get("email") or "user", **diffs})
+        db.execute(
+            text(
+                "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'sample', :sid, 'update_thresholds', CAST(:det AS jsonb))"
+            ),
+            {"uid": user.get("id"), "sid": sample_id, "det": det},
+        )
+        db.commit()
+
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url=f"/pools/{pool_id}", status_code=303)
+
+
 @router.get("/samples/{sample_id}")
 def sample_detail(sample_id: int, request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
     # Load sample detail from the view
@@ -321,32 +537,18 @@ def sample_detail(sample_id: int, request: Request, user = Depends(require_auth)
         # Keep keys/values as-is; template renders key/value rows
         mqc_stats = gs
 
-    # QC coverage for coverage pct and fallback QC outcome
+    # QC coverage retained for display; do not auto-set 'query' from metrics
     qc_cov = _load_qc_cov(db, sample_id)
-    # If there is no explicit QC event, derive outcome from coverage metric (default PASS)
     if not qc_row:
         from datetime import datetime, timezone
         now_iso = datetime.now(timezone.utc).isoformat()
-        try:
-            cov_pct = float(qc_cov.get("aligned_reads_pct")) if (qc_cov and qc_cov.get("aligned_reads_pct") is not None) else None
-        except Exception:
-            cov_pct = None
-        if cov_pct is not None and cov_pct < 60:
-            qc_row = {
-                "qc_outcome": "inconclusive",
-                "role": "checker",
-                "qc_at": now_iso,
-                "qc_by_name": "Auto rule",
-                "notes": "Derived from coverage < 60%",
-            }
-        else:
-            qc_row = {
-                "qc_outcome": "pass",
-                "role": "checker",
-                "qc_at": now_iso,
-                "qc_by_name": "Auto default",
-                "notes": None,
-            }
+        qc_row = {
+            "qc_outcome": "pass",
+            "role": "checker",
+            "qc_at": now_iso,
+            "qc_by_name": "Auto default",
+            "notes": None,
+        }
 
     # Ensure CSRF available for inline forms on this page
     csrf_token = ensure_csrf_cookie(request)
@@ -715,6 +917,50 @@ async def upload_samplesheet_root(
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Samplesheet is empty or unreadable")
 
+    # 1) Validate with package validator (manual upload only)
+    from ..validators.validate_samplesheet import SamplesheetValidator  # type: ignore
+    error_lines: list[str] = []
+    validator = SamplesheetValidator()
+    # Line numbers start at 2 (header is line 1)
+    for i, rr in enumerate(rows, start=2):
+        try:
+            errs = validator.validate_row(rr)
+        except Exception as e:
+            errs = [f"validator_exception: {e}"]
+        if errs:
+            error_lines.append(f"Line {i}: {', '.join(errs)}")
+
+    if error_lines:
+        # Re-render home with an error popup and keep Upload tab selected
+        sql = (
+            """
+            SELECT p.id, p.pool_code, p.name, p.status, p.pipeline, p.run_folder_id,
+                   COALESCE(v.sample_count, 0) AS sample_count, v.last_run_at
+            FROM mdx.pools p
+            LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
+            ORDER BY p.pool_code
+            LIMIT 50
+            """
+        )
+        p_rows = db.execute(text(sql))
+        pools = [dict(r._mapping) for r in p_rows]
+        csrf = ensure_csrf_cookie(request)
+        resp = templates.TemplateResponse(
+            "home.html",
+            {
+                "request": request,
+                "user": user,
+                "pools": pools,
+                "csrf_token": csrf,
+                "message": None,
+                "error_popup": "\n".join(error_lines),
+                "select_tab": "upload",
+            },
+        )
+        from ..security.csrf import CSRF_COOKIE_NAME as _CN
+        resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+        return resp
+
     # Determine runs present
     run_names = sorted({r.get("run_id") for r in rows if r.get("run_id")})
     if not run_names:
@@ -722,7 +968,7 @@ async def upload_samplesheet_root(
         cols = sorted({k for r in rows for k in r.keys()})
         raise HTTPException(status_code=400, detail=f"No run_id values found; columns seen: {cols}")
 
-    # Upsert pool by effective code and record pipeline selection on the current pool row
+    # 2) Upsert pool by effective code and record pipeline selection on the current pool row
     pid = db.execute(
         text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
         {"c": effective_pool_code, "n": effective_pool_code},
@@ -731,8 +977,11 @@ async def upload_samplesheet_root(
         pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": effective_pool_code}).scalar_one()
     target_pool_id = int(pid)
 
-    # Update pipeline label on this pool
-    db.execute(text("UPDATE mdx.pools SET pipeline=:p WHERE id=:pid"), {"p": pipeline_type, "pid": target_pool_id})
+    # Update pipeline label on this pool and ensure status is 'sequencing'
+    db.execute(
+        text("UPDATE mdx.pools SET pipeline=:p, status='sequencing'::mdx.pool_status WHERE id=:pid"),
+        {"p": pipeline_type, "pid": target_pool_id},
+    )
 
     # Panels
     panels: dict[str, int] = {}
@@ -801,11 +1050,11 @@ async def upload_samplesheet_root(
                 """
                 INSERT INTO mdx.samples (
                   run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                  tumour_type, tumour_content, external, status, analysed, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, '{}'::jsonb)
+                  tumour_type, tumour_content, external, status, analysed, vpanel, metadata
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, '{}'::jsonb)
                 """
             ),
-            {"run": rid, "pool": target_pool_id, "msid": msid, "ngs": ngs, "tt": tumour_type, "tc": tc, "external": is_external},
+            {"run": rid, "pool": target_pool_id, "msid": msid, "ngs": ngs, "tt": tumour_type, "tc": tc, "external": is_external, "vpanel": r.get("vpanel") or None},
         )
         inserted += 1
 

@@ -123,15 +123,14 @@ CREATE TABLE IF NOT EXISTS samples (
   sample_name_n         VARCHAR(100),
   tumour_type           VARCHAR(100),
   tumour_content        NUMERIC(5,2),      -- 0..100 (%), adjust as needed
-  coverage              NUMERIC(10,2),
-  min_freq              NUMERIC(6,4),
-  min_alt               INTEGER,
-  cnv_threshold         NUMERIC(6,3),
+  coverage              NUMERIC(10,2) DEFAULT 0.85,
+  min_freq              NUMERIC(6,4) DEFAULT 0.05,
+  min_alt               INTEGER       DEFAULT 5,
   amp                   NUMERIC(10,3),
   del                   NUMERIC(10,3),
   status                sample_status NOT NULL DEFAULT 'queued',
   analysed              BOOLEAN NOT NULL DEFAULT FALSE,
-  trial_id              BIGINT,
+  vpanel                VARCHAR(100),
   metadata              JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -187,6 +186,34 @@ CREATE TABLE IF NOT EXISTS panel_fail_reports (
 );
 CREATE INDEX IF NOT EXISTS panel_fail_reports_panel_idx ON panel_fail_reports(panel_id);
 
+-- === Variant Panels (vpanels) ==============================================
+-- Teaching note:
+-- - A "vpanel" is a named set of genes with an associated VAF threshold
+--   that can be referenced by samples (samples.vpanel stores the code/name).
+-- - We keep the gene list normalized in vpanel_genes for easy joins.
+CREATE TABLE IF NOT EXISTS vpanels (
+  id           BIGSERIAL PRIMARY KEY,
+  code         VARCHAR(100) UNIQUE NOT NULL,  -- short identifier, e.g. "BRCA_GERMLINE"
+  name         VARCHAR(200),                  -- human-friendly name
+  vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,  -- expressed as 0..1
+  active       BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_vpanels_updated_at ON vpanels;
+CREATE TRIGGER trg_vpanels_updated_at
+BEFORE UPDATE ON vpanels
+FOR EACH ROW EXECUTE FUNCTION mdx.set_updated_at();
+
+CREATE TABLE IF NOT EXISTS vpanel_genes (
+  id         BIGSERIAL PRIMARY KEY,
+  vpanel_id  BIGINT NOT NULL REFERENCES vpanels(id) ON DELETE CASCADE,
+  gene       VARCHAR(100) NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS vpanel_genes_uniq ON vpanel_genes(vpanel_id, gene);
+CREATE INDEX IF NOT EXISTS vpanel_genes_gene_idx ON vpanel_genes(gene);
+
 -- === Audit logs ============================================================
 CREATE TABLE IF NOT EXISTS audit_logs (
   id            BIGSERIAL PRIMARY KEY,
@@ -224,6 +251,9 @@ SELECT
   s.tumour_type,
   s.tumour_content,
   s.coverage,
+  s.min_freq,
+  s.min_alt,
+  s.vpanel,
   s.updated_at
 FROM pools p
 JOIN samples s ON s.pool_id = p.id;
@@ -232,7 +262,6 @@ CREATE OR REPLACE VIEW v_sample_detail AS
 SELECT
   s.*,
   r.run_name,
-  r.set_up_date,
   pn.name      AS panel_name,
   pn.ngs_panel AS panel_short
 FROM samples s
