@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..config import get_settings
+from pydantic import BaseModel, Field
+import re
 
 
 router = APIRouter(prefix="/api/vpanels", tags=["vpanels"])
@@ -36,12 +38,10 @@ def list_vpanels(
         text(
             f"""
             SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
-                   COALESCE(array_agg(g.gene ORDER BY g.gene) FILTER (WHERE g.id IS NOT NULL), '{{}}') AS genes,
+                   v.genes, v.allowed_panels,
                    v.updated_at
             FROM mdx.vpanels v
-            LEFT JOIN mdx.vpanel_genes g ON g.vpanel_id = v.id
             {wsql}
-            GROUP BY v.id
             ORDER BY v.active DESC, v.code
             LIMIT 500
             """
@@ -58,12 +58,10 @@ def get_vpanel(code: str, db: Session = Depends(get_db), x_api_key: Optional[str
         text(
             """
             SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
-                   COALESCE(array_agg(g.gene ORDER BY g.gene) FILTER (WHERE g.id IS NOT NULL), '{}') AS genes,
+                   v.genes, v.allowed_panels,
                    v.updated_at
             FROM mdx.vpanels v
-            LEFT JOIN mdx.vpanel_genes g ON g.vpanel_id = v.id
             WHERE v.code = :code
-            GROUP BY v.id
             LIMIT 1
             """
         ),
@@ -73,3 +71,161 @@ def get_vpanel(code: str, db: Session = Depends(get_db), x_api_key: Optional[str
         raise HTTPException(status_code=404, detail="VPanel not found")
     return dict(row)
 
+
+class VPanelCreate(BaseModel):
+    code: str
+    name: Optional[str] = None
+    vaf: float = Field(ge=0.0, le=1.0)
+    active: Optional[bool] = True
+    genes: list[str]
+    allowed_panels: Optional[list[str]] = None
+
+
+@router.post("")
+def create_vpanel(
+    body: VPanelCreate,
+    db: Session = Depends(get_db),
+    x_api_key: Optional[str] = Header(None),
+):
+    _require_api_key(x_api_key)
+
+    code = (body.code or "").strip()
+    if not code:
+        raise HTTPException(status_code=422, detail="code is required")
+    name = (body.name or "").strip() or None
+    vaf = float(body.vaf)
+    active = bool(body.active) if body.active is not None else True
+
+    # Normalize genes: uppercase, simple pattern, dedupe
+    if not body.genes:
+        raise HTTPException(status_code=422, detail="genes list cannot be empty")
+    norm_genes: list[str] = []
+    seen = set()
+    for g in body.genes:
+        gg = (g or "").strip().upper()
+        if not gg:
+            continue
+        if not re.fullmatch(r"[A-Z0-9_.-]+", gg):
+            raise HTTPException(status_code=422, detail=f"invalid gene symbol: {g}")
+        if gg not in seen:
+            seen.add(gg)
+            norm_genes.append(gg)
+    if not norm_genes:
+        raise HTTPException(status_code=422, detail="no valid genes after normalization")
+
+    exists = db.execute(text("SELECT 1 FROM mdx.vpanels WHERE code=:c"), {"c": code}).scalar()
+    if exists:
+        raise HTTPException(status_code=409, detail="vpanel code already exists")
+
+    vp_id = db.execute(
+        text(
+            """
+            INSERT INTO mdx.vpanels (code, name, vaf, active)
+            VALUES (:code, :name, :vaf, :active)
+            RETURNING id
+            """
+        ),
+        {"code": code, "name": name, "vaf": vaf, "active": active},
+    ).scalar_one()
+
+    # Update genes array for this vpanel
+    db.execute(text("UPDATE mdx.vpanels SET genes = :genes WHERE id = :id"), {"genes": norm_genes, "id": vp_id})
+    # Optional: allowed_panels
+    if body.allowed_panels is not None:
+        allowed_map = {"rmh200solid": "RMH200Solid", "rmh200": "RMH200Solid", "haemonc": "Haemonc"}
+        aps: list[str] = []
+        for ap in body.allowed_panels:
+            key = (ap or "").strip().lower()
+            if key not in allowed_map:
+                raise HTTPException(status_code=422, detail=f"invalid allowed_panels entry: {ap}")
+            canon = allowed_map[key]
+            if canon not in aps:
+                aps.append(canon)
+        db.execute(text("UPDATE mdx.vpanels SET allowed_panels = :aps WHERE id = :id"), {"aps": aps, "id": vp_id})
+
+    # Optional audit log (mirrors page route approach)
+    try:
+        import json as _json
+        det = _json.dumps({
+            "code": code,
+            "name": name,
+            "vaf": vaf,
+            "active": active,
+            "genes": norm_genes,
+        })
+        db.execute(
+            text(
+                "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (NULL, 'panel', :eid, 'create_vpanel_api', CAST(:det AS jsonb))"
+            ),
+            {"eid": vp_id, "det": det},
+        )
+    except Exception:
+        # Audit is best-effort; don't fail creation if audit insert fails
+        pass
+
+    # Persist transaction so created vpanel is visible outside this request
+    db.commit()
+
+    # Return the created vpanel
+    row = db.execute(
+        text(
+            """
+            SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
+                   v.genes, v.allowed_panels,
+                   v.updated_at
+            FROM mdx.vpanels v
+            WHERE v.id = :id
+            """
+        ),
+        {"id": vp_id},
+    ).mappings().first()
+    return dict(row)
+
+
+class VPanelActiveUpdate(BaseModel):
+    active: bool
+
+
+@router.patch("/{code}/active")
+def set_active_by_code(
+    code: str,
+    body: VPanelActiveUpdate,
+    db: Session = Depends(get_db),
+    x_api_key: Optional[str] = Header(None),
+):
+    _require_api_key(x_api_key)
+    res = db.execute(text("UPDATE mdx.vpanels SET active = :a WHERE code = :c"), {"a": body.active, "c": code})
+    if res.rowcount == 0:
+        raise HTTPException(status_code=404, detail="VPanel not found")
+    db.commit()
+    row = db.execute(
+        text(
+            "SELECT id, code, COALESCE(name, code) AS name, vaf, active, genes, updated_at FROM mdx.vpanels WHERE code = :c"
+        ),
+        {"c": code},
+    ).mappings().first()
+    return dict(row)
+
+
+@router.patch("/by-name/{name}/active")
+def set_active_by_name(
+    name: str,
+    body: VPanelActiveUpdate,
+    db: Session = Depends(get_db),
+    x_api_key: Optional[str] = Header(None),
+):
+    _require_api_key(x_api_key)
+    # Guard against ambiguous names
+    ids = db.execute(text("SELECT id FROM mdx.vpanels WHERE name = :n"), {"n": name}).scalars().all()
+    if not ids:
+        raise HTTPException(status_code=404, detail="VPanel name not found")
+    if len(ids) > 1:
+        raise HTTPException(status_code=409, detail="Multiple vpanels share this name; use code endpoint")
+    vid = ids[0]
+    db.execute(text("UPDATE mdx.vpanels SET active = :a WHERE id = :id"), {"a": body.active, "id": vid})
+    db.commit()
+    row = db.execute(
+        text("SELECT id, code, COALESCE(name, code) AS name, vaf, active, genes, updated_at FROM mdx.vpanels WHERE id = :id"),
+        {"id": vid},
+    ).mappings().first()
+    return dict(row)

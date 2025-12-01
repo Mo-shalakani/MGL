@@ -94,6 +94,7 @@
                       <th>Name</th>
                       <th>VAF</th>
                       <th>Genes</th>
+                      <th>Allowed Panels</th>
                       <th>Status</th>
                       <th>Updated</th>
                     </tr>
@@ -105,6 +106,7 @@
                       <td>{{ vp.name }}</td>
                       <td class="mono">{{ '%.3f'|format(vp.vaf) }}</td>
                       <td>{{ vp.gene_count }}</td>
+                      <td class="mono">{{ (vp.allowed_panels or []) | join(', ') }}</td>
                       <td>{% if vp.active %}<span class="badge badge--ok">active</span>{% else %}<span class="badge badge--muted">inactive</span>{% endif %}</td>
                       <td class="muted">{{ (vp.updated_at | fmt_dt) if vp.updated_at else '-' }}</td>
                     </tr>
@@ -139,13 +141,26 @@
                       <label class="label" for="vp_genes">Genes (comma or newline-separated)</label>
                       <textarea class="input" id="vp_genes" name="genes" rows="6" placeholder="TP53, BRCA1, EGFR" required></textarea>
                     </div>
+                    <div>
+                      <label class="label">Allowed Panels</label>
+                      <div style="display:flex; gap:12px; align-items:center; padding-top:6px;">
+                        <label style="display:flex; gap:6px; align-items:center;">
+                          <input type="checkbox" name="allowed_panels" value="RMH200Solid" />
+                          <span>RMH200Solid</span>
+                        </label>
+                        <label style="display:flex; gap:6px; align-items:center;">
+                          <input type="checkbox" name="allowed_panels" value="Haemonc" />
+                          <span>Haemonc</span>
+                        </label>
+                      </div>
+                    </div>
                     <div style="grid-column: 1 / -1; display:flex; gap:8px; align-items:center;">
                       <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                       <button class="btn" type="submit">Create VPanel</button>
                     </div>
                   </div>
                 </form>
-                <p class="muted" style="margin-top:8px">Teaching note: we store vpanels in normalized tables (vpanels, vpanel_genes). VAF is stored as 0..1 to match thresholds elsewhere.</p>
+                <p class="muted" style="margin-top:8px">Teaching note: vpanels store genes as a single array. VAF is 0..1.</p>
               </div>
             </div>
           </div>

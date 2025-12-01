@@ -197,6 +197,8 @@ CREATE TABLE IF NOT EXISTS vpanels (
   name         VARCHAR(200),                  -- human-friendly name
   vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,  -- expressed as 0..1
   active       BOOLEAN NOT NULL DEFAULT TRUE,
+  genes        TEXT[] NOT NULL DEFAULT '{}'::text[],  -- single array of genes per vpanel
+  allowed_panels TEXT[] NOT NULL DEFAULT '{}'::text[], -- subset of {RMH200Solid, Haemonc}
   created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -206,13 +208,39 @@ CREATE TRIGGER trg_vpanels_updated_at
 BEFORE UPDATE ON vpanels
 FOR EACH ROW EXECUTE FUNCTION mdx.set_updated_at();
 
-CREATE TABLE IF NOT EXISTS vpanel_genes (
-  id         BIGSERIAL PRIMARY KEY,
-  vpanel_id  BIGINT NOT NULL REFERENCES vpanels(id) ON DELETE CASCADE,
-  gene       VARCHAR(100) NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS vpanel_genes_uniq ON vpanel_genes(vpanel_id, gene);
-CREATE INDEX IF NOT EXISTS vpanel_genes_gene_idx ON vpanel_genes(gene);
+-- Ensure genes array is non-empty
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'vpanels_genes_presence'
+  ) THEN
+    EXECUTE 'ALTER TABLE vpanels ADD CONSTRAINT vpanels_genes_presence CHECK (cardinality(genes) >= 1)';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'vpanels_allowed_subset'
+  ) THEN
+    EXECUTE 'ALTER TABLE vpanels ADD CONSTRAINT vpanels_allowed_subset ' ||
+            'CHECK (allowed_panels <@ ARRAY[''RMH200Solid'',''Haemonc'']::text[])';
+  END IF;
+END$$;
+
+-- Deprecated normalized table (kept for legacy data migration if present)
+-- Remove deprecated table if present (fresh schema installs won't have it)
+DROP TABLE IF EXISTS vpanel_genes CASCADE;
+
+-- Convenience view: one row per vpanel (genes already stored as array)
+CREATE OR REPLACE VIEW vpanels_agg AS
+SELECT
+  v.id,
+  v.code,
+  v.name,
+  v.vaf,
+  v.active,
+  v.allowed_panels,
+  v.created_at,
+  v.updated_at,
+  v.genes
+FROM vpanels v;
 
 -- === Audit logs ============================================================
 CREATE TABLE IF NOT EXISTS audit_logs (

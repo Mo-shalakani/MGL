@@ -151,12 +151,14 @@ Teaching note
 Variant Panels (vpanels)
 - Purpose: store named gene sets with a VAF threshold and active flag for downstream logic.
 - Data model:
-  - `mdx.vpanels(id, code, name, vaf, active, created_at, updated_at)` – VAF is stored 0..1 (e.g., 0.05 for 5%).
-  - `mdx.vpanel_genes(id, vpanel_id, gene)` – uppercase gene symbols, unique per vpanel.
+  - `mdx.vpanels(id, code, name, vaf, active, genes, allowed_panels, created_at, updated_at)` – VAF is 0..1; `genes` is a non-empty text[]; `allowed_panels` is a subset of `{"RMH200Solid","Haemonc"}`.
 - UI: homepage → Variant Panels tab → create a vpanel by entering code, name, VAF, and genes (comma/newline separated).
 - API:
   - `GET /api/vpanels?active=true|false` (requires `X-API-Key`)
   - `GET /api/vpanels/{code}`
+  - `POST /api/vpanels` – create (code, name, vaf, active, genes[], allowed_panels[])
+  - `PATCH /api/vpanels/{code}/active` – set active by code
+  - `PATCH /api/vpanels/by-name/{name}/active` – set active by display name (errors if not unique)
 
 CLI: manage vpanels
 - Script: `python scripts/vpanel_cli.py <command>`

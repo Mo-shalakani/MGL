@@ -30,11 +30,10 @@ def cmd_list(active: Optional[bool]) -> int:
             text(
                 f"""
                 SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
-                       COUNT(g.id) AS gene_count
+                       COALESCE(cardinality(v.genes),0) AS gene_count,
+                       v.allowed_panels
                 FROM mdx.vpanels v
-                LEFT JOIN mdx.vpanel_genes g ON g.vpanel_id = v.id
                 {wsql}
-                GROUP BY v.id
                 ORDER BY v.active DESC, v.code
                 """
             ),
@@ -42,7 +41,8 @@ def cmd_list(active: Optional[bool]) -> int:
         ).mappings().all()
         for r in rows:
             status = "active" if r["active"] else "inactive"
-            print(f"{r['code']:20}  vaf={r['vaf']:.3f}  genes={r['gene_count']:3}  {status}")
+            ap = ",".join(r.get("allowed_panels") or [])
+            print(f"{r['code']:20}  vaf={r['vaf']:.3f}  genes={r['gene_count']:3}  ap=[{ap}]  {status}")
     return 0
 
 
@@ -107,4 +107,3 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

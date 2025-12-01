@@ -357,6 +357,92 @@ CREATE TABLE IF NOT EXISTS mdx.panel_fail_reports (
 );
 CREATE INDEX IF NOT EXISTS panel_fail_reports_panel_idx ON mdx.panel_fail_reports(panel_id);
 
+-- Variant Panels (vpanels)
+CREATE TABLE IF NOT EXISTS mdx.vpanels (
+  id           BIGSERIAL PRIMARY KEY,
+  code         VARCHAR(100) UNIQUE NOT NULL,
+  name         VARCHAR(200),
+  vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,
+  active       BOOLEAN NOT NULL DEFAULT TRUE,
+  genes        TEXT[] NOT NULL DEFAULT '{}'::text[],
+  allowed_panels TEXT[] NOT NULL DEFAULT '{}'::text[],
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_vpanels_updated_at ON mdx.vpanels;
+CREATE TRIGGER trg_vpanels_updated_at
+BEFORE UPDATE ON mdx.vpanels
+FOR EACH ROW EXECUTE FUNCTION mdx.set_updated_at();
+
+-- Backfill: add genes array on existing deployments and migrate from legacy vpanel_genes if present
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='genes'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD COLUMN genes TEXT[] NOT NULL DEFAULT ''{}''::text[]';
+  END IF;
+  -- Migrate from legacy mdx.vpanel_genes if table exists and any rows present
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema='mdx' AND table_name='vpanel_genes'
+  ) THEN
+    -- For each vpanel, set genes to aggregated array if currently empty
+    UPDATE mdx.vpanels v
+    SET genes = sub.genes
+    FROM (
+      SELECT vg.vpanel_id AS id, COALESCE(array_agg(vg.gene ORDER BY vg.gene), '{}') AS genes
+      FROM mdx.vpanel_genes vg
+      GROUP BY vg.vpanel_id
+    ) sub
+    WHERE v.id = sub.id AND (v.genes IS NULL OR cardinality(v.genes) = 0);
+    -- Drop legacy table now that data is migrated
+    EXECUTE 'DROP TABLE IF EXISTS mdx.vpanel_genes CASCADE';
+  END IF;
+END$$;
+
+-- Drop deprecated 'kind' column if present
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='kind'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels DROP COLUMN kind';
+  END IF;
+END$$;
+
+-- Enforce presence of genes (non-empty array)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace
+    WHERE c.conname = 'vpanels_genes_presence' AND n.nspname='mdx'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD CONSTRAINT vpanels_genes_presence CHECK (cardinality(genes) >= 1)';
+  END IF;
+END$$;
+
+-- Ensure allowed_panels column and subset constraint exist
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='allowed_panels'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD COLUMN allowed_panels TEXT[] NOT NULL DEFAULT ''{}''::text[]';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace
+    WHERE c.conname = 'vpanels_allowed_subset' AND n.nspname='mdx'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD CONSTRAINT vpanels_allowed_subset ' ||
+            'CHECK (allowed_panels <@ ARRAY[''RMH200Solid'',''Haemonc'']::text[])';
+  END IF;
+END$$;
+
 -- Audit logs
 CREATE TABLE IF NOT EXISTS mdx.audit_logs (
   id            BIGSERIAL PRIMARY KEY,
@@ -373,6 +459,7 @@ CREATE INDEX IF NOT EXISTS audit_logs_entity_idx ON mdx.audit_logs(entity_type, 
 DROP VIEW IF EXISTS mdx.v_sample_detail;
 DROP VIEW IF EXISTS mdx.v_pool_samples;
 DROP VIEW IF EXISTS mdx.v_pool_summary;
+DROP VIEW IF EXISTS mdx.vpanels_agg;
 
 -- Views
 CREATE VIEW mdx.v_pool_summary AS
@@ -437,6 +524,20 @@ SELECT
 FROM mdx.samples s
 LEFT JOIN mdx.runs   r  ON r.id  = s.run_id
 LEFT JOIN mdx.panels pn ON pn.id = r.panel_id;
+
+-- Aggregated vpanels view (genes column already stores array)
+CREATE VIEW mdx.vpanels_agg AS
+SELECT
+  v.id,
+  v.code,
+  v.name,
+  v.vaf,
+  v.active,
+  v.allowed_panels,
+  v.created_at,
+  v.updated_at,
+  v.genes
+FROM mdx.vpanels v;
 
 -- === MultiQC ingestion table ==============================================
 -- We store the full MultiQC JSON as a single JSONB document per import.

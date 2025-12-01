@@ -39,21 +39,24 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
     pools = [dict(r._mapping) for r in rows]
 
     # Load Variant Panels (vpanels) for management tab
-    vp_rows = db.execute(
-        text(
-            """
-            SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
-                   COUNT(g.id) AS gene_count,
-                   v.updated_at
-            FROM mdx.vpanels v
-            LEFT JOIN mdx.vpanel_genes g ON g.vpanel_id = v.id
-            GROUP BY v.id
-            ORDER BY v.active DESC, v.code
-            LIMIT 200
-            """
-        )
-    ).mappings().all()
-    vpanels = [dict(r) for r in vp_rows]
+    try:
+        vp_rows = db.execute(
+            text(
+                """
+                SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
+                       COALESCE(cardinality(v.genes), 0) AS gene_count,
+                       v.allowed_panels,
+                       v.updated_at
+                FROM mdx.vpanels v
+                ORDER BY v.active DESC, v.code
+                LIMIT 200
+                """
+            )
+        ).mappings().all()
+        vpanels = [dict(r) for r in vp_rows]
+    except Exception:
+        # If tables not yet created (older DB), degrade gracefully
+        vpanels = []
     # Ensure CSRF for upload form on this page
     csrf_token = ensure_csrf_cookie(request)
     msg = request.query_params.get("msg")
@@ -80,6 +83,7 @@ def create_vpanel(
     vaf: str = Form(...),
     genes: str = Form(...),  # comma/newline separated
     active: str | None = Form("1"),
+    allowed_panels: list[str] | None = Form(None),
     csrf_token: str | None = Form(None),
     db: Session = Depends(get_db),
     user = Depends(require_auth),
@@ -128,7 +132,6 @@ def create_vpanel(
         if gg not in seen:
             seen.add(gg)
             gene_list.append(gg)
-
     if not gene_list:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="At least one gene is required")
@@ -140,22 +143,25 @@ def create_vpanel(
         from fastapi import HTTPException
         raise HTTPException(status_code=409, detail="A vpanel with this code already exists")
 
+    # Normalize allowed_panels values (subset of RMH200Solid, Haemonc)
+    ap_norm: list[str] = []
+    if allowed_panels:
+        amap = {"rmh200solid": "RMH200Solid", "haemonc": "Haemonc"}
+        for ap in allowed_panels:
+            ap0 = (ap or "").strip().lower()
+            if ap0 in amap and amap[ap0] not in ap_norm:
+                ap_norm.append(amap[ap0])
+
     vp_id = db.execute(
         text(
             """
-            INSERT INTO mdx.vpanels (code, name, vaf, active)
-            VALUES (:code, :name, :vaf, :active)
+            INSERT INTO mdx.vpanels (code, name, vaf, active, genes, allowed_panels)
+            VALUES (:code, :name, :vaf, :active, :genes, :allowed_panels)
             RETURNING id
             """
         ),
-        {"code": code_n, "name": name_n, "vaf": vaf_f, "active": active_b},
+        {"code": code_n, "name": name_n, "vaf": vaf_f, "active": active_b, "genes": gene_list, "allowed_panels": ap_norm},
     ).scalar_one()
-
-    for g in gene_list:
-        db.execute(
-            text("INSERT INTO mdx.vpanel_genes (vpanel_id, gene) VALUES (:vp, :gene) ON CONFLICT DO NOTHING"),
-            {"vp": vp_id, "gene": g},
-        )
 
     # Audit
     import json as _json
