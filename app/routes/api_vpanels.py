@@ -117,23 +117,10 @@ def create_vpanel(
     if exists:
         raise HTTPException(status_code=409, detail="vpanel code already exists")
 
-    vp_id = db.execute(
-        text(
-            """
-            INSERT INTO mdx.vpanels (code, name, vaf, active)
-            VALUES (:code, :name, :vaf, :active)
-            RETURNING id
-            """
-        ),
-        {"code": code, "name": name, "vaf": vaf, "active": active},
-    ).scalar_one()
-
-    # Update genes array for this vpanel
-    db.execute(text("UPDATE mdx.vpanels SET genes = :genes WHERE id = :id"), {"genes": norm_genes, "id": vp_id})
-    # Optional: allowed_panels
+    # Normalize allowed_panels up-front (optional)
+    aps: list[str] = []
     if body.allowed_panels is not None:
         allowed_map = {"rmh200solid": "RMH200Solid", "rmh200": "RMH200Solid", "haemonc": "Haemonc"}
-        aps: list[str] = []
         for ap in body.allowed_panels:
             key = (ap or "").strip().lower()
             if key not in allowed_map:
@@ -141,7 +128,18 @@ def create_vpanel(
             canon = allowed_map[key]
             if canon not in aps:
                 aps.append(canon)
-        db.execute(text("UPDATE mdx.vpanels SET allowed_panels = :aps WHERE id = :id"), {"aps": aps, "id": vp_id})
+
+    # Insert row atomically with genes and allowed_panels to satisfy CHECK constraints
+    vp_id = db.execute(
+        text(
+            """
+            INSERT INTO mdx.vpanels (code, name, vaf, active, genes, allowed_panels)
+            VALUES (:code, :name, :vaf, :active, :genes, :allowed_panels)
+            RETURNING id
+            """
+        ),
+        {"code": code, "name": name, "vaf": vaf, "active": active, "genes": norm_genes, "allowed_panels": aps},
+    ).scalar_one()
 
     # Optional audit log (mirrors page route approach)
     try:
