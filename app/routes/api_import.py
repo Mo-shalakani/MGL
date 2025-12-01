@@ -275,6 +275,11 @@ def import_samplesheet(
         cols = sorted({k for r in rows for k in r.keys()})
         raise HTTPException(status_code=400, detail=f"No run_id values found in samplesheet; columns seen: {cols}")
 
+    # Block if pool already exists (prevent accidental re-import via API)
+    exists = db.execute(text("SELECT 1 FROM mdx.pools WHERE pool_code=:c"), {"c": pool_code}).scalar()
+    if exists:
+        raise HTTPException(status_code=409, detail=f"Pool '{pool_code}' already exists; choose a new pool_code or clear it first")
+
     # Upserts
     pool_id = db.execute(
         text("INSERT INTO pools (pool_code, name) VALUES (:c, :n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
@@ -805,6 +810,11 @@ def import_full(
     rows = _parse_samplesheet_csv(ss_path)
     if not rows:
         raise HTTPException(status_code=400, detail="Samplesheet is empty or unreadable")
+
+    # Block if pool already exists (prevent accidental re-import via API)
+    exists = db.execute(text("SELECT 1 FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).scalar()
+    if exists:
+        raise HTTPException(status_code=409, detail=f"Pool '{req.pool_code}' already exists; choose a new pool_code or clear it first")
 
     # Ensure pool
     pid = db.execute(

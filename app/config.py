@@ -63,6 +63,18 @@ class Settings:
     # Default lowered to 10s to ease local testing; set env to override in prod
     runs_watch_interval_seconds: int = int(os.getenv("RUNS_WATCH_INTERVAL_SECONDS", "10"))
 
+    # Remote submission (optional)
+    remote_enabled: bool = os.getenv("REMOTE_SUBMIT_ENABLED", "false").lower() == "true"
+    remote_host: str = os.getenv("REMOTE_SSH_HOST", "")
+    remote_port: int = int(os.getenv("REMOTE_SSH_PORT", "22"))
+    remote_user: str = os.getenv("REMOTE_SSH_USER", "")
+    remote_password: str = os.getenv("REMOTE_SSH_PASSWORD", "")
+    # Absolute path of the script to sbatch on the remote host
+    remote_script_path: str = os.getenv(
+        "REMOTE_SCRIPT_PATH",
+        "/mnt/software/9.scripts/9.StandAloneScripts/ljohnson04/MarsGenTesting/hello_liam.sh",
+    )
+
 
 def get_settings() -> Settings:
     return Settings()

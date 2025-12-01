@@ -24,10 +24,12 @@
               </form>
             </td>
           </tr>
-          <tr><th>Status</th><td>{{ sample.status }}</td></tr>
           <tr><th>VPanel</th><td>{{ sample.vpanel or sample.panel_short or sample.panel_name or '-' }}</td></tr>
           <tr><th>Tumour Type</th><td>{{ sample.tumour_type or '-' }}</td></tr>
           <tr><th>Tumour Content</th><td>{{ sample.tumour_content or '-' }}</td></tr>
+          <tr><th>Coverage Threshold</th><td>{{ sample.coverage if sample.coverage is not none else '-' }}</td></tr>
+          <tr><th>Min Frequency</th><td>{{ sample.min_freq if sample.min_freq is not none else '-' }}</td></tr>
+          <tr><th>Min Alt</th><td>{{ sample.min_alt if sample.min_alt is not none else '-' }}</td></tr>
           <tr><th>Updated</th><td class="muted">{{ sample.updated_at | fmt_dt }}</td></tr>
         </tbody>
       </table>

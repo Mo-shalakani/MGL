@@ -152,7 +152,7 @@
             <th><a href="/pools/{{ pool.id }}?sort=ngs_sample_name&dir={{ 'asc' if sort_key!='ngs_sample_name' or sort_dir=='desc' else 'desc' }}">NGS Sample</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=vpanel&dir={{ 'asc' if sort_key!='vpanel' or sort_dir=='desc' else 'desc' }}">VPanel</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=origin&dir={{ 'asc' if sort_key!='origin' or sort_dir=='desc' else 'desc' }}">Origin</a></th>
-            <th><a href="/pools/{{ pool.id }}?sort=status&dir={{ 'asc' if sort_key!='status' or sort_dir=='desc' else 'desc' }}">Status</a></th>
+            {# Status column intentionally hidden for now #}
             <th>Tumour</th>
             <th><a href="/pools/{{ pool.id }}?sort=tumour_content&dir={{ 'asc' if sort_key!='tumour_content' or sort_dir=='desc' else 'desc' }}">% Content</a></th>
             
@@ -170,7 +170,7 @@
             <td class="mono">{{ s.ngs_sample_name or '-' }}</td>
             <td>{{ s.vpanel or '-' }}</td>
             <td>{{ 'External' if s.external else 'Internal' }}</td>
-            <td>{{ ui.status_badge(s.status) }}</td>
+            {# Status cell hidden #}
             <td>{{ s.tumour_type or '-' }}</td>
             <td>{{ s.tumour_content or '-' }}</td>
             

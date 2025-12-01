@@ -6,7 +6,7 @@ Only exposes SamplesheetValidator with validate_row() and helpers.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 class SamplesheetValidator:
@@ -17,7 +17,7 @@ class SamplesheetValidator:
     - validate_row() should not depend on file context.
     """
 
-    def __init__(self):
+    def __init__(self, vpanel_allowed_map: Optional[Dict[str, List[str]]] = None):
         self.allowed_seq = [
             "capture",
             "wes",
@@ -40,6 +40,9 @@ class SamplesheetValidator:
             "sv",
             "report",
         ]
+        # Map: vpanel code -> list of allowed panel labels (e.g., ["RMH200Solid","Haemonc"]).
+        # If None, special checks against vpanel table are skipped.
+        self.vpanel_allowed_map = vpanel_allowed_map or {}
 
     def validate_pool_id(self, pool_id: str) -> bool:
         """Validate pool_id format: Pool_XXXX where XXXX are 4 digits."""
@@ -81,11 +84,44 @@ class SamplesheetValidator:
             errors.append("index")
         if not row.get("index2", "").strip():
             errors.append("index2")
-        if (row.get("seq_type", "").lower() or "") not in [x.lower() for x in self.allowed_seq]:
+        # seq_type validation (standard list)
+        seq_raw = (row.get("seq_type", "") or "").strip()
+        seq_lc = seq_raw.lower()
+        if seq_lc not in [x.lower() for x in self.allowed_seq]:
             errors.append("seq_type")
         # Temporarily skip bed_file validation (to be reintroduced later)
-        if not row.get("vpanel", "").strip():
+        vpanel_val = (row.get("vpanel", "") or "").strip()
+        if not vpanel_val:
             errors.append("vpanel")
+        else:
+            # If DB mapping provided, ensure vpanel exists
+            # Exceptions: these vpannels are accepted without DB existence check
+            special_vp = vpanel_val.lower() in ("rmh200", "rmh200solid", "haemonc", "wgs")
+            if self.vpanel_allowed_map and (not special_vp) and vpanel_val not in self.vpanel_allowed_map:
+                errors.append("vpanel_not_found")
+
+        # target_bed evaluation against vpanel.allowed_panels for special labels
+        bed_raw = (row.get("target_bed", "") or "").strip()
+        bed_lc = bed_raw.lower()
+        bed_canon = None
+        if bed_lc in ("rmh200", "rmh200solid"):
+            bed_canon = "RMH200Solid"
+        elif bed_lc == "haemonc":
+            bed_canon = "Haemonc"
+        elif bed_lc == "wgs":
+            # WGS is allowed as a free-form special and should not be enforced against allowed_panels
+            bed_canon = "WGS"
+        if bed_canon:
+            # Skip enforcement if vpanel itself is one of the special labels (exception)
+            is_special_vp = vpanel_val.lower() in ("rmh200", "rmh200solid", "haemonc", "wgs")
+            # If target_bed is WGS, do not enforce allowed_panels regardless of vpanel
+            if bed_canon == "WGS":
+                pass
+            elif not is_special_vp:
+                vp = vpanel_val
+                allowed = set(self.vpanel_allowed_map.get(vp, []) if vp else [])
+                if bed_canon not in allowed:
+                    errors.append("target_bed_not_allowed")
 
         if not self.validate_numeric(row.get("tumour_content", "")):
             errors.append("tumour_content")

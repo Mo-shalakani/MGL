@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..config import get_settings
+from ..services.remote_runner import submit_pool_script, RemoteSubmitError
 
 
 router = APIRouter(prefix="/api/pools", tags=["pools"])
@@ -67,6 +68,7 @@ def update_pool_status(
     pool_id = int(row["id"])
     current = (row["status"] or "").lower()
 
+    remote_submission: dict | None = None
     if new_status != current:
         allowed = ALLOWED_TRANSITIONS.get(current, set())
         if new_status not in allowed:
@@ -79,6 +81,12 @@ def update_pool_status(
             text("UPDATE mdx.pools SET status = CAST(:s AS mdx.pool_status) WHERE id=:pid"),
             {"s": new_status, "pid": pool_id},
         )
+        # If transitioning sequencing -> pipeline, attempt remote submission
+        if current == "sequencing" and new_status == "pipeline":
+            try:
+                remote_submission = submit_pool_script(pool_code)
+            except RemoteSubmitError as e:
+                remote_submission = {"ok": False, "error": str(e)}
 
     # Audit log (record even if idempotent)
     details = {
@@ -98,7 +106,7 @@ def update_pool_status(
     )
 
     db.commit()
-    return {"ok": True, "pool_code": pool_code, "status": new_status}
+    return {"ok": True, "pool_code": pool_code, "status": new_status, "remote_submission": remote_submission}
 
 
 def _json_dumps(obj):
@@ -114,4 +122,3 @@ def _json_dumps(obj):
             return None
         return x
     return json.dumps(san(obj), separators=(",", ":"), allow_nan=False)
-

@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+"""
+Remote job submission helper.
+
+Teaching note:
+- Keep side-effects behind a small service API so callers (routes) stay clean.
+- Uses Paramiko (SSH) to run `sbatch <script> <pool_code>` on a remote host.
+- Reads connection + script path from app settings.
+"""
+
+from typing import Optional
+
+import paramiko
+
+from ..config import get_settings
+
+
+class RemoteSubmitError(Exception):
+    pass
+
+
+def submit_pool_script(pool_code: str) -> dict:
+    """Submit the configured script on the remote host via sbatch.
+
+    Returns a dict with keys: ok, job_id (optional), stdout, stderr.
+    Raises RemoteSubmitError on connection issues when enabled.
+    If remote submission is disabled, returns ok=False with reason.
+    """
+    settings = get_settings()
+    if not settings.remote_enabled:
+        return {"ok": False, "reason": "remote_disabled"}
+
+    host = settings.remote_host
+    user = settings.remote_user
+    password = settings.remote_password
+    port = settings.remote_port
+    script = settings.remote_script_path
+    if not host or not user or not script:
+        return {"ok": False, "reason": "remote_not_configured"}
+
+    ssh = paramiko.SSHClient()
+    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    try:
+        ssh.connect(hostname=host, port=port, username=user, password=password, timeout=15)
+    except Exception as e:
+        raise RemoteSubmitError(f"SSH connect failed: {e}")
+
+    try:
+        # Include pool_code as an argument so the script can act on it if needed
+        cmd = f"sbatch {script} {pool_code}"
+        stdin, stdout, stderr = ssh.exec_command(cmd, timeout=30)
+        out = stdout.read().decode("utf-8", errors="replace").strip()
+        err = stderr.read().decode("utf-8", errors="replace").strip()
+        job_id: Optional[str] = None
+        # Typical sbatch output: "Submitted batch job 123456"
+        if out:
+            import re
+            m = re.search(r"Submitted batch job (\d+)", out)
+            if m:
+                job_id = m.group(1)
+        return {"ok": True, "job_id": job_id, "stdout": out, "stderr": err}
+    finally:
+        ssh.close()
+

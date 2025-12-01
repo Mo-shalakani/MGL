@@ -105,7 +105,10 @@
                       <td class="mono">{{ vp.code }}</td>
                       <td>{{ vp.name }}</td>
                       <td class="mono">{{ '%.3f'|format(vp.vaf) }}</td>
-                      <td>{{ vp.gene_count }}</td>
+                      <td>
+                        {% set genes_text = (vp.genes or []) | join(', ') %}
+                        <a href="#" class="link js-gene-link" data-genes="{{ genes_text }}" data-title="{{ vp.code }} genes" title="View genes">{{ vp.gene_count }}</a>
+                      </td>
                       <td class="mono">{{ (vp.allowed_panels or []) | join(', ') }}</td>
                       <td>{% if vp.active %}<span class="badge badge--ok">active</span>{% else %}<span class="badge badge--muted">inactive</span>{% endif %}</td>
                       <td class="muted">{{ (vp.updated_at | fmt_dt) if vp.updated_at else '-' }}</td>
@@ -164,7 +167,7 @@
               </div>
             </div>
           </div>
-        </div>
+      </div>
       {% if error_popup %}
         <div id="modal" style="position:fixed; inset:0; background:rgba(0,0,0,0.45); display:flex; align-items:center; justify-content:center; z-index:1000;">
           <div class="card" style="max-width: 800px; width: 90%;">
@@ -198,6 +201,41 @@
           }
           btns.forEach(b=> b.addEventListener('click', ()=> sel(b.getAttribute('data-tab'))));
           sel('{{ select_tab or request.query_params.get("select_tab") or "list" }}');
+        })();
+      </script>
+      <script>
+        (function(){
+          const panel = document.getElementById('panel-vpanels');
+          if (!panel) return;
+          panel.addEventListener('click', function(ev){
+            const a = ev.target.closest('.js-gene-link');
+            if (!a) return;
+            ev.preventDefault();
+            const genes = a.getAttribute('data-genes') || '';
+            const title = a.getAttribute('data-title') || 'Genes';
+            const wrap = document.createElement('div');
+            wrap.id = 'gene-modal';
+            wrap.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; z-index:1000; backdrop-filter:saturate(120%) blur(1px);';
+            const card = document.createElement('div');
+            card.className = 'card';
+            card.style.cssText = 'max-width: 900px; width: 90%; background:#111; color:#f5f5f5; border:1px solid #2a2a2a; box-shadow: 0 10px 30px rgba(0,0,0,0.6);';
+            card.innerHTML = `
+              <div class="card__header"><h3 class="card__title" style="color:#fff;">${title}</h3></div>
+              <div class="card__body">
+                <div style="max-height: 50vh; overflow:auto; white-space:normal; line-height:1.5;">
+                  ${genes ? genes.split(',').map(g=>g.trim()).filter(Boolean).map(g=>`<span class="badge" style="margin:3px; display:inline-block; background:#2b2b2b; color:#f0f0f0; border:1px solid #444;">${g}</span>`).join(' ') : '<em class="muted" style="color:#ccc;">No genes</em>'}
+                </div>
+              </div>
+              <div class="card__footer" style="display:flex; justify-content:flex-end; gap:8px;">
+                <button class="btn btn--small js-close" type="button">Close</button>
+              </div>
+            `;
+            wrap.appendChild(card);
+            function close(){ document.body.removeChild(wrap); }
+            wrap.addEventListener('click', (e)=>{ if(e.target===wrap) close(); });
+            card.querySelector('.js-close').addEventListener('click', close);
+            document.body.appendChild(wrap);
+          });
         })();
       </script>
     </div>

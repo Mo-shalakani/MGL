@@ -46,6 +46,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
                 SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
                        COALESCE(cardinality(v.genes), 0) AS gene_count,
                        v.allowed_panels,
+                       v.genes,
                        v.updated_at
                 FROM mdx.vpanels v
                 ORDER BY v.active DESC, v.code
@@ -926,7 +927,10 @@ async def upload_samplesheet_root(
     # 1) Validate with package validator (manual upload only)
     from ..validators.validate_samplesheet import SamplesheetValidator  # type: ignore
     error_lines: list[str] = []
-    validator = SamplesheetValidator()
+    # Build vpanel -> allowed_panels mapping once for validator checks
+    vp_map_rows = db.execute(text("SELECT code, allowed_panels FROM mdx.vpanels")).mappings().all()
+    vp_allowed_map = {r["code"]: (r["allowed_panels"] or []) for r in vp_map_rows}
+    validator = SamplesheetValidator(vp_allowed_map)
     # Line numbers start at 2 (header is line 1)
     for i, rr in enumerate(rows, start=2):
         try:
@@ -974,7 +978,40 @@ async def upload_samplesheet_root(
         cols = sorted({k for r in rows for k in r.keys()})
         raise HTTPException(status_code=400, detail=f"No run_id values found; columns seen: {cols}")
 
-    # 2) Upsert pool by effective code and record pipeline selection on the current pool row
+    # 2) If pool already exists, block UI upload with a friendly error
+    exists = db.execute(text("SELECT 1 FROM mdx.pools WHERE pool_code = :c"), {"c": effective_pool_code}).scalar()
+    if exists:
+        # Re-render home with an error popup and keep Upload tab selected
+        sql = (
+            """
+            SELECT p.id, p.pool_code, p.name, p.status, p.pipeline, p.run_folder_id,
+                   COALESCE(v.sample_count, 0) AS sample_count, v.last_run_at
+            FROM mdx.pools p
+            LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
+            ORDER BY p.pool_code
+            LIMIT 50
+            """
+        )
+        p_rows = db.execute(text(sql))
+        pools = [dict(r._mapping) for r in p_rows]
+        csrf = ensure_csrf_cookie(request)
+        resp = templates.TemplateResponse(
+            "home.html",
+            {
+                "request": request,
+                "user": user,
+                "pools": pools,
+                "csrf_token": csrf,
+                "message": None,
+                "error_popup": f"Pool '{effective_pool_code}' already exists. Choose a new Pool_ID.",
+                "select_tab": "upload",
+            },
+        )
+        from ..security.csrf import CSRF_COOKIE_NAME as _CN
+        resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+        return resp
+
+    # 3) Upsert pool by effective code and record pipeline selection on the current pool row
     pid = db.execute(
         text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
         {"c": effective_pool_code, "n": effective_pool_code},
