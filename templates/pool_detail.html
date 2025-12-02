@@ -145,6 +145,25 @@
         {% endif %}
       </div>
 
+      {% if pool.status and pool.status|lower == 'sequencing' %}
+      <div class="card card--danger" style="margin-bottom:12px;">
+        <div class="card__header">
+          <h3 class="card__title">Danger Zone</h3>
+          <p class="muted">Delete this pool and all associated samples. This action cannot be undone.</p>
+        </div>
+        <div class="card__body">
+          <form method="post" action="/pools/{{ pool.id }}/delete" onsubmit="return confirm('This will permanently delete the pool and its samples. Continue?');">
+            <label class="label">Type "DELETE" to confirm</label>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input class="input" type="text" name="confirm_text" placeholder="DELETE" required />
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <button class="btn btn--danger" type="submit">Delete Pool</button>
+            </div>
+          </form>
+        </div>
+      </div>
+      {% endif %}
+
       {% if pool.status and pool.status|lower == 'completed' %}
       <div id="confirm-box" style="display:none; margin-bottom: 12px;">
         <form method="post" action="/pools/{{ pool.id }}/process" onsubmit="/*no-op*/">

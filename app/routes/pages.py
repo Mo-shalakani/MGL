@@ -439,6 +439,61 @@ def process_pool(
     return RedirectResponse(url=f"/pools/{pool_id}?msg=processed", status_code=303)
 
 
+@router.post("/pools/{pool_id}/delete")
+def delete_pool(
+    pool_id: int,
+    request: Request,
+    confirm_text: str = Form(...),
+    csrf_token: str | None = Form(None),
+    db: Session = Depends(get_db),
+    user = Depends(require_auth),
+):
+    # CSRF validation
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    if not cookie_token or not candidate or cookie_token != candidate:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+    # Require explicit confirmation
+    if (confirm_text or "").strip().upper() != "DELETE":
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Type 'DELETE' to confirm")
+
+    # Load pool and ensure status is sequencing
+    prow = db.execute(
+        text("SELECT id, pool_code, status::text AS status FROM mdx.pools WHERE id=:pid"),
+        {"pid": pool_id},
+    ).mappings().first()
+    if not prow:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Pool not found")
+    if (prow["status"] or "").lower() != "sequencing":
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail="Only pools in 'sequencing' can be deleted")
+
+    # Delete associated samples for this pool
+    db.execute(text("DELETE FROM mdx.samples WHERE pool_id = :pid"), {"pid": pool_id})
+    # Delete the pool itself
+    db.execute(text("DELETE FROM mdx.pools WHERE id = :pid"), {"pid": pool_id})
+
+    # Audit log
+    import json as _json
+    det = _json.dumps({"by": user.get("email") or "user", "pool_code": prow["pool_code"]})
+    db.execute(
+        text(
+            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'delete_pool', CAST(:det AS jsonb))"
+        ),
+        {"uid": user.get("id"), "pid": pool_id, "det": det},
+    )
+    db.commit()
+
+    # Redirect to home with a message
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url=f"/?msg=pool_deleted", status_code=303)
+
+
 @router.post("/pools/{pool_id}/samples/{sample_id}/thresholds")
 def update_sample_thresholds(
     pool_id: int,

@@ -183,6 +183,11 @@
           </div>
         </div>
       {% endif %}
+      {% if message == 'pool_deleted' %}
+        <div class="card" style="margin-top:12px;">
+          <div class="card__body"><p style="color: var(--ok); font-weight:600;">Pool deleted.</p></div>
+        </div>
+      {% endif %}
       <script>
         (function(){
           const nav = document.getElementById('home-tabs-nav');
