@@ -4,8 +4,10 @@ from fastapi import APIRouter, Depends, Request, Form
 from fastapi import UploadFile, File
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from pathlib import Path
 
 from ..db import get_db
+from ..config import get_settings
 from ..security.auth import require_auth
 from ..templates import templates
 from ..security.csrf import CSRF_COOKIE_NAME, ensure_csrf_cookie
@@ -296,6 +298,18 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         ).mappings().all()
         run_lanes = [dict(x) for x in lr] if lr else []
 
+    # MultiQC report (if present on disk)
+    multiqc_url: str | None = None
+    try:
+        settings = get_settings()
+        pool_code = pool_row.get("pool_code") if pool_row else None
+        if pool_code:
+            report_path = Path(settings.multiqc_root) / str(pool_code) / f"{pool_code}.multiqc.report.html"
+            if report_path.exists():
+                multiqc_url = f"/pools/{pool_id}/multiqc"
+    except Exception:
+        multiqc_url = None
+
     # Ensure CSRF cookie is available for inline forms on page
     csrf_token = ensure_csrf_cookie(request)
     # Optional message
@@ -309,6 +323,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "samples": samples,
             "run_summary": run_summary,
             "run_lanes": run_lanes,
+            "multiqc_url": multiqc_url,
             "sort_key": sort_key,
             "sort_dir": sort_dir,
             "csrf_token": csrf_token,
@@ -317,6 +332,22 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     )
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return resp
+
+
+@router.get("/pools/{pool_id}/multiqc")
+def pool_multiqc_report(pool_id: int, user = Depends(require_auth), db: Session = Depends(get_db)):
+    row = db.execute(text("SELECT pool_code FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).mappings().first()
+    if not row:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Pool not found")
+    pool_code = row["pool_code"]
+    settings = get_settings()
+    report_path = Path(settings.multiqc_root) / str(pool_code) / f"{pool_code}.multiqc.report.html"
+    if not report_path.exists():
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="MultiQC report not found for this pool")
+    from fastapi.responses import FileResponse
+    return FileResponse(str(report_path), media_type="text/html")
 
 
 @router.post("/pools/{pool_id}/samples/{sample_id}/origin")
