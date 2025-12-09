@@ -1179,11 +1179,21 @@ async def upload_samplesheet_root(
                 """
                 INSERT INTO mdx.samples (
                   run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                  tumour_type, tumour_content, external, status, analysed, vpanel, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, '{}'::jsonb)
+                  tumour_type, tumour_content, external, status, analysed, vpanel, target_bed, metadata
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, :tbed, '{}'::jsonb)
                 """
             ),
-            {"run": rid, "pool": target_pool_id, "msid": msid, "ngs": ngs, "tt": tumour_type, "tc": tc, "external": is_external, "vpanel": r.get("vpanel") or None},
+            {
+                "run": rid,
+                "pool": target_pool_id,
+                "msid": msid,
+                "ngs": ngs,
+                "tt": tumour_type,
+                "tc": tc,
+                "external": is_external,
+                "vpanel": r.get("vpanel") or None,
+                "tbed": r.get("target_bed") or None,
+            },
         )
         inserted += 1
 

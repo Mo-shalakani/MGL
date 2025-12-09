@@ -122,6 +122,8 @@ CREATE TABLE IF NOT EXISTS samples (
   sample_name_t         VARCHAR(100),
   sample_name_n         VARCHAR(100),
   tumour_type           VARCHAR(100),
+  -- Teaching note: target_bed captures the target/assay label from samplesheets (e.g., RMH200Solid/Haemonc/WGS)
+  target_bed            VARCHAR(100),
   tumour_content        NUMERIC(5,2),      -- 0..100 (%), adjust as needed
   coverage              NUMERIC(10,2) DEFAULT 0.85,
   min_freq              NUMERIC(6,4) DEFAULT 0.05,
@@ -277,6 +279,7 @@ SELECT
   s.sample_name_n,
   s.status,
   s.tumour_type,
+  s.target_bed,
   s.tumour_content,
   s.coverage,
   s.min_freq,

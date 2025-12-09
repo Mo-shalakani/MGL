@@ -225,6 +225,8 @@ CREATE TABLE IF NOT EXISTS mdx.samples (
   sample_name_t         VARCHAR(100),
   sample_name_n         VARCHAR(100),
   tumour_type           VARCHAR(100),
+  -- target_bed: target/assay label from samplesheets (e.g., RMH200Solid/Haemonc/WGS)
+  target_bed            VARCHAR(100),
   tumour_content        NUMERIC(5,2),
   coverage              NUMERIC(10,2) DEFAULT 0.85,
   min_freq              NUMERIC(6,4) DEFAULT 0.05,
@@ -258,6 +260,17 @@ BEGIN
     WHERE table_schema='mdx' AND table_name='samples' AND column_name='external'
   ) THEN
     EXECUTE 'ALTER TABLE mdx.samples ADD COLUMN external BOOLEAN NOT NULL DEFAULT FALSE';
+  END IF;
+END$$;
+
+-- Backfill: add 'target_bed' to samples if missing
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='target_bed'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ADD COLUMN target_bed VARCHAR(100)';
   END IF;
 END$$;
 
@@ -485,6 +498,7 @@ SELECT
   s.sample_name_n,
   s.status,
   s.tumour_type,
+  s.target_bed,
   s.tumour_content,
   s.coverage,
   s.min_freq,
@@ -505,6 +519,7 @@ SELECT
   s.sample_name_t,
   s.sample_name_n,
   s.tumour_type,
+  s.target_bed,
   s.tumour_content,
   s.coverage,
   s.min_freq,
