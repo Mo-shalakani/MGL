@@ -51,7 +51,6 @@ def login(
     ).mappings().first()
     if not row or not verify_password(password, row["password_hash"]):
         from ..templates import templates
-        from ..security.csrf import ensure_csrf_cookie
         csrf_token = ensure_csrf_cookie(request)
         resp = templates.TemplateResponse(
             "login.html",

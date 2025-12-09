@@ -20,7 +20,7 @@ RUN apt-get update \
 
 # Install Python deps first to leverage layer caching
 COPY requirements.txt ./
-RUN pip docker compose exec app python -m scripts.init_dbinstall --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy source
 COPY app ./app
