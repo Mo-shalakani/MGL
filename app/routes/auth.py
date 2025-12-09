@@ -51,6 +51,7 @@ def login(
     ).mappings().first()
     if not row or not verify_password(password, row["password_hash"]):
         from ..templates import templates
+        from ..security.csrf import ensure_csrf_cookie
         csrf_token = ensure_csrf_cookie(request)
         resp = templates.TemplateResponse(
             "login.html",
@@ -62,7 +63,7 @@ def login(
 
     set_user_session(request, user_id=row["id"])
     # After login, rotate CSRF
-    from ..security.csrf import ensure_csrf_cookie
+    
     new_token = ensure_csrf_cookie(request)
     response = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
     response.set_cookie(CSRF_COOKIE_NAME, new_token, httponly=False, samesite="Lax")
