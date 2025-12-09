@@ -75,6 +75,12 @@ class Settings:
         "/mnt/software/9.scripts/9.StandAloneScripts/ljohnson04/MarsGenTesting/hello_liam.sh",
     )
 
+    # Pipeline completion watcher (remote SLURM queue)
+    # Teaching note: checks the remote queue for jobs matching a pattern and
+    # advances pools in 'pipeline' to 'completed' when no matching jobs remain.
+    pipeline_watch_enabled: bool = os.getenv("PIPELINE_WATCH_ENABLED", "true").lower() == "true"
+    pipeline_watch_interval_seconds: int = int(os.getenv("PIPELINE_WATCH_INTERVAL_SECONDS", "60"))
+
 
 def get_settings() -> Settings:
     return Settings()

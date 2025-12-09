@@ -147,6 +147,15 @@ Run completion watcher
 Teaching note
 - The watcher is simple and idempotent; it reuses the `/api/import/interop` logic which upserts metrics.
 
+Pipeline completion watcher
+- Polls a remote Slurm head node over SSH every 60s (configurable) to determine when to advance pools from `pipeline` to `completed`.
+- Current placeholder behavior: checks `sq | grep -i hello`; if no matches, advances all pools in `pipeline` to `completed`.
+- Configure via env vars:
+  - `PIPELINE_WATCH_ENABLED` (default `true`)
+  - `PIPELINE_WATCH_INTERVAL_SECONDS` (default `60`)
+  - `REMOTE_SUBMIT_ENABLED`, `REMOTE_SSH_HOST`, `REMOTE_SSH_USER`, `REMOTE_SSH_PASSWORD` (for SSH connection)
+- Future: adjust the matching pattern to use the pool code (e.g., `Pool_XXXX`) for per-pool checks.
+
 Variant Panels (vpanels)
 - Purpose: store named gene sets with a VAF threshold and active flag for downstream logic.
 - Data model:

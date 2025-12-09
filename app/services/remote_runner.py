@@ -63,3 +63,34 @@ def submit_pool_script(pool_code: str) -> dict:
     finally:
         ssh.close()
 
+
+def remote_exec(cmd: str) -> dict:
+    """Execute a command on the configured remote host via SSH.
+
+    Returns a dict: {ok, code, stdout, stderr} or {ok: False, reason} if disabled/misconfigured.
+    Raises RemoteSubmitError on connection failures when enabled.
+    """
+    settings = get_settings()
+    if not settings.remote_enabled:
+        return {"ok": False, "reason": "remote_disabled"}
+    host = settings.remote_host
+    user = settings.remote_user
+    password = settings.remote_password
+    port = settings.remote_port
+    if not host or not user:
+        return {"ok": False, "reason": "remote_not_configured"}
+
+    ssh = paramiko.SSHClient()
+    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    try:
+        ssh.connect(hostname=host, port=port, username=user, password=password, timeout=15)
+    except Exception as e:
+        raise RemoteSubmitError(f"SSH connect failed: {e}")
+    try:
+        stdin, stdout, stderr = ssh.exec_command(cmd, timeout=30)
+        out = stdout.read().decode("utf-8", errors="replace").strip()
+        err = stderr.read().decode("utf-8", errors="replace").strip()
+        code = stdout.channel.recv_exit_status()
+        return {"ok": True, "code": code, "stdout": out, "stderr": err}
+    finally:
+        ssh.close()

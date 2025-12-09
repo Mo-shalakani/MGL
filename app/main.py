@@ -22,6 +22,7 @@ from .routes import api_pools
 from .routes import api_vpanels
 from .routes import api_runs
 from .services.runs_watcher import start_runs_watcher, stop_runs_watcher
+from .services.pipeline_watcher import start_pipeline_watcher, stop_pipeline_watcher
 
 
 settings = get_settings()
@@ -53,8 +54,10 @@ def healthcheck():
 async def _on_startup():
     # Teaching note: kick off background watchers and other async initializers here.
     await start_runs_watcher(app)
+    await start_pipeline_watcher(app)
 
 
 @app.on_event("shutdown")
 async def _on_shutdown():
     await stop_runs_watcher(app)
+    await stop_pipeline_watcher(app)
