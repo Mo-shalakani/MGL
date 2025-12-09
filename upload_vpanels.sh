@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-API_URL="http://localhost:8000"   # <-- set this
+API_URL="http://localhost:8787"   # <-- set this
 API_KEY="dev-api-key"       # <-- set this
 
 
