@@ -37,12 +37,12 @@ services:
       - ./samplesheets:/data/samplesheets:ro
       - ./runs:/data/runs:ro
     ports:
-      - "8000:8000"
+      - "8787:8787"
     # Production-style server with gunicorn managing Uvicorn workers
     command: [
       "gunicorn",
       "-k","uvicorn.workers.UvicornWorker",
-      "-b","0.0.0.0:8000",
+      "-b","0.0.0.0:8787",
       "app.main:app",
       "--access-logfile","-",
       "--error-logfile","-",

@@ -33,10 +33,10 @@ RUN useradd -ms /bin/bash appuser \
     && chown -R appuser:appuser /app
 USER appuser
 
-EXPOSE 8000
+EXPOSE 8787
 
 # Defaults; override envs in docker-compose.yml
-ENV PORT=8000
+ENV PORT=8787
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8787"]
 
