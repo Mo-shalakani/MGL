@@ -7,34 +7,33 @@ Overview
 Start the app
 - Dev (Uvicorn):
   - `docker compose up -d --build`
-  - App: http://localhost:8000/login
-- Prod-like (Gunicorn):
+  - App: http://localhost:8787/login
+- Prod (Gunicorn):
   - `cp docker/app.env.example docker/app.env` and set a strong `SECRET_KEY` (e.g., `openssl rand -hex 32`).
-  - `docker compose -f docker-compose.yml -f docker-compose.prod.yml build app && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`
-  - App: http://localhost:8000/login
+  - Use a single compose file (do not combine dev and prod):
+    - `docker compose -f docker-compose.prod.yml build app && docker compose -f docker-compose.prod.yml up -d`
+  - App: http://localhost:8787/login
 
 Seed or reset the database
 - Create schema and admin user:
   - Dev: `docker compose exec app python -m scripts.init_db`
-  - Prod: `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec app python -m scripts.init_db`
+  - Prod: `docker compose -f docker-compose.prod.yml exec app python -m scripts.init_db`
 - Drop and recreate `mdx` schema (destructive, safe in dev):
   - Add `--reset` to the above command.
 - Seed from a samplesheet CSV (optional):
   - Place your CSVs under `./Samplesheets` (mounted to `/data/samplesheets` in the container).
   - Dev: `docker compose exec app python -m scripts.init_db --reset --seed-samplesheet /data/samplesheets/Pool_3846.hpc.csv`
-  - Prod: `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec app python -m scripts.init_db --reset --seed-samplesheet /data/samplesheets/Pool_3846.hpc.csv`
+  - Prod: `docker compose -f docker-compose.prod.yml exec app python -m scripts.init_db --reset --seed-samplesheet /data/samplesheets/Pool_3846.hpc.csv`
 - Defaults: admin `admin@example.com` / `admin123` unless overridden via env.
 
 Environment variables
-- Dev compose (inline on service `app`):
-  - `DATABASE_URL=postgresql+psycopg://mdx:mdx@db:5432/mdx`
-  - `SECRET_KEY=change-me` (use a strong value for any non-local usage)
-  - `API_KEY=dev-api-key`
-  - `MULTIQC_ROOT=/data/MultiQC_data`
-  - `QC_COVERAGE_ROOT=/data/qc-coverage-data`
-- Prod overlay (`env_file:`):
-  - `docker/app.env` (copy from `docker/app.env.example` and edit)
-  - At minimum set `SECRET_KEY` to a strong secret and review the other values.
+- Dev compose (`env_file`):
+  - `docker/app.env.dev` is used by `docker-compose.yml`.
+  - Edit it if you need to change defaults for local containers.
+- Prod compose (`env_file`):
+  - `docker/app.env` is used by `docker-compose.prod.yml`.
+  - Copy from `docker/app.env.example` and edit. At minimum set `SECRET_KEY` to a strong secret and review the other values.
+  - Tip: keep real secrets out of git; use a non-committed file or secret store.
 
 Security envs
 - SECRET_KEY: used by Starlette `SessionMiddleware` to sign/encrypt the browser session cookie.
@@ -48,14 +47,14 @@ Security envs
 
 API workflow
 - Prereqs:
-  - Start the stack (dev or prod overlay) and ensure the app is reachable on `http://localhost:8000`.
+  - Start the stack (dev or prod) and ensure the app is reachable on `http://localhost:8787`.
   - Place files on the host so they are visible in the container mounts:
     - Samplesheets → `./Samplesheets` (inside container: `/data/samplesheets`)
     - MultiQC JSON → `./MultiQC_data/<POOL>/multiqc_data.json`
     - Coverage CSVs → `./qc-coverage-data/<POOL>/*.csv`
   - Know your API key (`API_KEY` env; defaults to `dev-api-key` in dev compose).
 - Recommended shell envs for brevity:
-  - `export API_URL=http://localhost:8000`
+  - `export API_URL=http://localhost:8787`
   - `export API_KEY=dev-api-key`  (or the value from `docker/app.env`)
 - End-to-end (single-call) flow (preferred):
   - `curl -X POST "$API_URL/api/import/full" \
@@ -86,11 +85,11 @@ Run imports
   - Generate with Python on host (example):
     - `from interop import read, summary; rm=read('/path/to/run'); import pandas as pd; pd.DataFrame(summary(rm, level='lane')).to_csv('runfolder.csv', index=False); pd.DataFrame(summary(rm, level='total')).to_csv('runfolder_total_summary.csv', index=False)`
   - Dev CLI: `docker compose exec app python -m scripts.import_interop_csv --run-folder 20251114_LH00575_0126_A22FYHKLT1 --lane-file /app/runfolder.csv --total-file /app/runfolder_total_summary.csv`
-  - Prod CLI: `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec app python -m scripts.import_interop_csv --run-folder 20251114_LH00575_0126_A22FYHKLT1 --lane-file /app/runfolder.csv --total-file /app/runfolder_total_summary.csv`
+  - Prod CLI: `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_interop_csv --run-folder 20251114_LH00575_0126_A22FYHKLT1 --lane-file /app/runfolder.csv --total-file /app/runfolder_total_summary.csv`
   - Notes: unique key is `run_folder`; one row in `mdx.interop_run_summary`, N lane rows in `mdx.interop_lane_metrics`.
 - InterOp (Illumina run folder metrics):
   - CLI (dev): `docker compose exec app python -m scripts.import_interop --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1 --pool-code Pool_3846`
-  - CLI (prod): `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec app python -m scripts.import_interop --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1`
+  - CLI (prod): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_interop --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1`
   - API: `curl -X POST "$API_URL/api/import/interop" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'`
   - Lane overall aggregates (mean/max per spec):
     - CLI (dev): `docker compose exec app python -m scripts.import_interop_lane_overall --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1 --pool-code Pool_3846`
@@ -106,16 +105,16 @@ Run imports
   - Place CSVs under `./Samplesheets` (mounted to `/data/samplesheets`).
   - Dev (explicit pool): `docker compose exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv --pool Pool_3846`
   - Dev (derive pool from CSV): `docker compose exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv`
-  - Prod (explicit pool): `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv --pool Pool_3846`
+  - Prod (explicit pool): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv --pool Pool_3846`
   - CSV headers expected at minimum: `run_id`, `samp_id`, `samp_name`; optional: `pool_id`/`proj_id`, `vpanel`, `tumour_type`, `tumour_content`.
 - MultiQC (general stats):
   - Dev (single pool): `docker compose exec app python -m scripts.import_multiqc --pool Pool_3846`
   - Dev (all pools): `docker compose exec app python -m scripts.import_multiqc`
-  - Prod (single pool): `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec app python -m scripts.import_multiqc --pool Pool_3846`
+  - Prod (single pool): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_multiqc --pool Pool_3846`
 - QC coverage metrics (CSV):
   - Dev (single pool): `docker compose exec app python -m scripts.import_qc_coverage --pool Pool_3846`
   - Dev (all pools): `docker compose exec app python -m scripts.import_qc_coverage`
-  - Prod (single pool): `docker compose -f docker-compose.yml -f docker-compose.prod.yml exec app python -m scripts.import_qc_coverage --pool Pool_3846`
+  - Prod (single pool): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_qc_coverage --pool Pool_3846`
 
 Volumes and paths
 - PostgreSQL data: `./docker/db/data` → `/var/lib/postgresql/data` (cluster at `/var/lib/postgresql/data/pgdata`)
@@ -128,7 +127,7 @@ Useful commands
 - View app logs: `docker compose logs -f app`
 - Stop services: `docker compose down`
 - Remove services and data (destructive): `docker compose down -v` and remove `./docker/db/data/pgdata`
-- Health endpoint: http://localhost:8000/healthz
+- Health endpoint: http://localhost:8787/healthz
 
 Notes
 - The database schema is created by `scripts/init_db.py` (no Alembic yet).
