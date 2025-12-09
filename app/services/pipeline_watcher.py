@@ -20,6 +20,7 @@ from sqlalchemy import text
 from ..config import get_settings
 from ..db import SessionLocal
 from ..routes.api_pools import update_pool_status, PoolStatusUpdate
+from ..routes.api_import import import_pool, PoolImportRequest
 from .remote_runner import remote_exec, RemoteSubmitError
 
 
@@ -83,7 +84,8 @@ def _scan_once() -> None:
         log.debug("Pipeline watcher: matching jobs present; deferring completion")
         return
 
-    # 3) No matching jobs: advance all pools currently in 'pipeline' to 'completed'.
+    # 3) No matching jobs: for each pool in 'pipeline', import MultiQC/coverage
+    #    and advance to 'completed' (handled by the import API).
     db = SessionLocal()
     try:
         rows = db.execute(
@@ -95,13 +97,17 @@ def _scan_once() -> None:
         for r in rows:
             pool_code = r["pool_code"]
             try:
-                upd = PoolStatusUpdate(status="completed", reason="pipeline complete: no matching remote jobs")
-                update_pool_status(pool_code, upd, db=db, x_api_key=settings.api_key)
+                req = PoolImportRequest(
+                    pool_code=pool_code,
+                    import_multiqc=True,
+                    import_coverage=True,
+                    advance_status=True,
+                )
+                import_pool(req, db=db, x_api_key=settings.api_key)
                 db.commit()
-                log.info("Pool %s advanced to completed", pool_code)
+                log.info("Pool %s: imported MultiQC/coverage and advanced to completed", pool_code)
             except Exception:
                 db.rollback()
-                log.exception("Failed to advance pool %s to completed", pool_code)
+                log.exception("Pool %s: import/advance failed", pool_code)
     finally:
         db.close()
-
