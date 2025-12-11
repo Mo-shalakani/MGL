@@ -292,12 +292,9 @@ JOIN samples s ON s.pool_id = p.id;
 CREATE OR REPLACE VIEW v_sample_detail AS
 SELECT
   s.*,
-  r.run_name,
-  pn.name      AS panel_name,
-  pn.ngs_panel AS panel_short
+  r.run_name
 FROM samples s
-LEFT JOIN runs   r  ON r.id  = s.run_id
-LEFT JOIN panels pn ON pn.id = r.panel_id;
+LEFT JOIN runs r ON r.id = s.run_id;
 
 -- ===========================================================================
 -- End of schema

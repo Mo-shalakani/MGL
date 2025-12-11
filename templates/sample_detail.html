@@ -6,7 +6,7 @@
   <section class="card" style="margin-top: 10px;">
     <div class="card__header">
       <h2 class="card__title">Sample {{ sample.id }} — {{ sample.ngs_sample_name or sample.molecular_sample_id or 'Unnamed' }}</h2>
-      <p class="muted">Run: {{ sample.run_name or '-' }} · VPanel: {{ sample.vpanel or sample.panel_short or sample.panel_name or '-' }}</p>
+      <p class="muted">Run: {{ sample.run_name or '-' }} · VPanel: {{ sample.vpanel or '-' }} · Target Bed: {{ sample.target_bed or '-' }}</p>
     </div>
     <div class="card__body">
       <table class="table">
@@ -24,7 +24,8 @@
               </form>
             </td>
           </tr>
-          <tr><th>VPanel</th><td>{{ sample.vpanel or sample.panel_short or sample.panel_name or '-' }}</td></tr>
+          <tr><th>VPanel</th><td>{{ sample.vpanel or '-' }}</td></tr>
+          <tr><th>Target Bed</th><td>{{ sample.target_bed or '-' }}</td></tr>
           <tr><th>Tumour Type</th><td>{{ sample.tumour_type or '-' }}</td></tr>
           <tr><th>Tumour Content</th><td>{{ sample.tumour_content or '-' }}</td></tr>
           <tr><th>Coverage Threshold</th><td>{{ sample.coverage if sample.coverage is not none else '-' }}</td></tr>

@@ -533,12 +533,9 @@ SELECT
   s.metadata,
   s.created_at,
   s.updated_at,
-  r.run_name,
-  pn.name      AS panel_name,
-  pn.ngs_panel AS panel_short
+  r.run_name
 FROM mdx.samples s
-LEFT JOIN mdx.runs   r  ON r.id  = s.run_id
-LEFT JOIN mdx.panels pn ON pn.id = r.panel_id;
+LEFT JOIN mdx.runs r ON r.id = s.run_id;
 
 -- Aggregated vpanels view (genes column already stores array)
 CREATE VIEW mdx.vpanels_agg AS

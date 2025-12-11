@@ -181,6 +181,7 @@
             <th><a href="/pools/{{ pool.id }}?sort=sample_id&dir={{ 'asc' if sort_key!='sample_id' or sort_dir=='desc' else 'desc' }}">Sample ID</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=ngs_sample_name&dir={{ 'asc' if sort_key!='ngs_sample_name' or sort_dir=='desc' else 'desc' }}">NGS Sample</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=vpanel&dir={{ 'asc' if sort_key!='vpanel' or sort_dir=='desc' else 'desc' }}">VPanel</a></th>
+            <th>Target Bed</th>
             <th><a href="/pools/{{ pool.id }}?sort=origin&dir={{ 'asc' if sort_key!='origin' or sort_dir=='desc' else 'desc' }}">Origin</a></th>
             {# Status column intentionally hidden for now #}
             <th>Tumour</th>
@@ -199,6 +200,7 @@
             <td><a href="/samples/{{ s.sample_id }}">{{ s.sample_id }}</a></td>
             <td class="mono">{{ s.ngs_sample_name or '-' }}</td>
             <td>{{ s.vpanel or '-' }}</td>
+            <td>{{ s.target_bed or '-' }}</td>
             <td>{{ 'External' if s.external else 'Internal' }}</td>
             {# Status cell hidden #}
             <td>{{ s.tumour_type or '-' }}</td>

@@ -230,11 +230,10 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
           s.external,
           s.status,
           s.tumour_type,
+          s.target_bed,
           s.tumour_content,
           COALESCE(q.qc_outcome::text, 'pass') AS qc_outcome,
-          COALESCE(s.vpanel, (
-            SELECT sd.panel_short FROM mdx.v_sample_detail sd WHERE sd.id = s.sample_id LIMIT 1
-          )) AS vpanel,
+          COALESCE(s.vpanel, s.target_bed) AS vpanel,
           s.coverage AS cov_threshold,
           s.min_freq,
           s.min_alt,
