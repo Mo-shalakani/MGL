@@ -253,6 +253,12 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     rows = db.execute(text(sql), {"pid": pool_id})
     samples = [dict(r._mapping) for r in rows]
 
+    # Load active vpanels for inline editing; pass map of code -> allowed_panels
+    vp_rows = db.execute(text("SELECT code, allowed_panels FROM mdx.vpanels WHERE active = TRUE ORDER BY code"))
+    vp_rows = [dict(r._mapping) for r in vp_rows]
+    vp_codes = [r["code"] for r in vp_rows]
+    vp_allowed_map = {r["code"]: (r.get("allowed_panels") or []) for r in vp_rows}
+
     # InterOp run summary for this pool's canonical run folder (if any)
     run_summary = None
     run_lanes: list[dict] | None = None
@@ -313,22 +319,24 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     csrf_token = ensure_csrf_cookie(request)
     # Optional message
     msg = request.query_params.get("msg")
-    resp = templates.TemplateResponse(
-        "pool_detail.html",
-        {
-            "request": request,
-            "user": user,
-            "pool": dict(pool_row),
-            "samples": samples,
-            "run_summary": run_summary,
-            "run_lanes": run_lanes,
-            "multiqc_url": multiqc_url,
-            "sort_key": sort_key,
-            "sort_dir": sort_dir,
-            "csrf_token": csrf_token,
-            "message": msg,
-        },
-    )
+        resp = templates.TemplateResponse(
+            "pool_detail.html",
+            {
+                "request": request,
+                "user": user,
+                "pool": dict(pool_row),
+                "samples": samples,
+                "vp_codes": vp_codes,
+                "vp_allowed_map": vp_allowed_map,
+                "run_summary": run_summary,
+                "run_lanes": run_lanes,
+                "multiqc_url": multiqc_url,
+                "sort_key": sort_key,
+                "sort_dir": sort_dir,
+                "csrf_token": csrf_token,
+                "message": msg,
+            },
+        )
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return resp
 
@@ -501,6 +509,7 @@ def update_sample_thresholds(
     coverage: str | None = Form(None),
     min_freq: str | None = Form(None),
     min_alt: str | None = Form(None),
+    vpanel: str | None = Form(None),
     csrf_token: str | None = Form(None),
     db: Session = Depends(get_db),
     user = Depends(require_auth),
@@ -515,7 +524,7 @@ def update_sample_thresholds(
 
     # Load current values and ensure sample belongs to pool
     cur = db.execute(
-        text("SELECT id, pool_id, coverage, min_freq, min_alt FROM mdx.samples WHERE id=:sid AND pool_id=:pid"),
+        text("SELECT id, pool_id, coverage, min_freq, min_alt, vpanel, target_bed FROM mdx.samples WHERE id=:sid AND pool_id=:pid"),
         {"sid": sample_id, "pid": pool_id},
     ).mappings().first()
     if not cur:
@@ -544,6 +553,9 @@ def update_sample_thresholds(
     cov_new = _parse_float(coverage)
     mf_new = _parse_float(min_freq)
     ma_new = _parse_int(min_alt)
+    vp_new = (vpanel or "").strip()
+    if vp_new == "":
+        vp_new = None
 
     # Validate ranges if provided
     from fastapi import HTTPException
@@ -566,6 +578,31 @@ def update_sample_thresholds(
     if ma_new is not None and (cur["min_alt"] is None or int(cur["min_alt"]) != ma_new):
         updates["min_alt"] = ma_new
         diffs["min_alt"] = {"from": cur["min_alt"], "to": ma_new}
+
+    # Optional: update vpanel with constraint check against target_bed
+    if (vp_new is None and cur["vpanel"] is not None) or (vp_new is not None and vp_new != (cur["vpanel"] or None)):
+        # If setting a non-null vpanel, validate code exists and allowed for target_bed
+        if vp_new is not None:
+            row = db.execute(text("SELECT allowed_panels FROM mdx.vpanels WHERE code=:c AND active=TRUE"), {"c": vp_new}).mappings().first()
+            if not row:
+                from fastapi import HTTPException
+                raise HTTPException(status_code=400, detail=f"Unknown or inactive vpanel: {vp_new}")
+            allowed = set(row.get("allowed_panels") or [])
+            # Canonicalize target_bed to RMH200Solid/Haemonc/WGS
+            tb_raw = (cur.get("target_bed") or "").strip().lower()
+            bed_canon = None
+            if tb_raw in ("rmh200", "rmh200solid"):
+                bed_canon = "RMH200Solid"
+            elif tb_raw == "haemonc":
+                bed_canon = "Haemonc"
+            elif tb_raw == "wgs":
+                bed_canon = "WGS"
+            # Enforce only when target_bed is one of the special enforced labels
+            if bed_canon in ("RMH200Solid", "Haemonc") and bed_canon not in allowed:
+                from fastapi import HTTPException
+                raise HTTPException(status_code=422, detail=f"Selected vpanel '{vp_new}' not allowed for target_bed '{bed_canon}'")
+        updates["vpanel"] = vp_new
+        diffs["vpanel"] = {"from": cur["vpanel"], "to": vp_new}
 
     if updates:
         sets = ", ".join([f"{k} = :{k}" for k in updates.keys()])
