@@ -319,24 +319,24 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     csrf_token = ensure_csrf_cookie(request)
     # Optional message
     msg = request.query_params.get("msg")
-        resp = templates.TemplateResponse(
-            "pool_detail.html",
-            {
-                "request": request,
-                "user": user,
-                "pool": dict(pool_row),
-                "samples": samples,
-                "vp_codes": vp_codes,
-                "vp_allowed_map": vp_allowed_map,
-                "run_summary": run_summary,
-                "run_lanes": run_lanes,
-                "multiqc_url": multiqc_url,
-                "sort_key": sort_key,
-                "sort_dir": sort_dir,
-                "csrf_token": csrf_token,
-                "message": msg,
-            },
-        )
+    resp = templates.TemplateResponse(
+        "pool_detail.html",
+        {
+            "request": request,
+            "user": user,
+            "pool": dict(pool_row),
+            "samples": samples,
+            "vp_codes": vp_codes,
+            "vp_allowed_map": vp_allowed_map,
+            "run_summary": run_summary,
+            "run_lanes": run_lanes,
+            "multiqc_url": multiqc_url,
+            "sort_key": sort_key,
+            "sort_dir": sort_dir,
+            "csrf_token": csrf_token,
+            "message": msg,
+        },
+    )
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return resp
 
