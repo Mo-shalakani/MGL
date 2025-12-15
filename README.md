@@ -133,7 +133,30 @@ Notes
 - The database schema is created by `scripts/init_db.py` (no Alembic yet).
 - `--reset` does not auto-seed `Pool_3846.hpc.csv` unless you pass `--seed-samplesheet` or set `SAMPLESHEET`.
 - For production hardening: tune Gunicorn workers/timeouts, move secrets to a secure store, and enable backups for the database volume.
- - Pools now include a denormalized `run_folder_id` column to show/track the canonical run folder ID for that pool. Imports update this field when a run is associated to the pool.
+- Pools now include a denormalized `run_folder_id` column to show/track the canonical run folder ID for that pool. Imports update this field when a run is associated to the pool.
+
+External report formatter (per-sample)
+- Goal: after a pool reaches `Completed` and you click Process on the pool page, run your external formatter for each sample:
+  - Command invoked inside the container: `python3 /ext/report_generator/bin/format_reports.py -p <POOL> -s <SAMPLE>`
+- Configure and mount:
+  - Ensure the host path to your script (e.g., `/mnt/sulley/other/4.testing/ljohnson04/Report_generator`) is accessible to the Docker host.
+  - Dev compose: we mount it by default to `/ext/report_generator` (read-only). Adjust the host path in `docker-compose.yml` if needed.
+  - Prod compose: same mount in `docker-compose.prod.yml`.
+  - Env in `docker/app.env.dev` or `docker/app.env`:
+    - `REPORT_GENERATOR_ENABLED=true`
+    - `REPORT_GENERATOR_ROOT=/ext/report_generator`
+    - `REPORT_GENERATOR_TIMEOUT_SECONDS=300`
+    - `REPORT_FORMATTER_ROOT=/data` (script uses this; effective output dir is `<REPORT_FORMATTER_ROOT>/001.reports`)
+  - Compose mounts only the reports directory `./001.reports` to `/data/001.reports` for cleaner, immutable deployments.
+- Execution details:
+  - Trigger: POST `/pools/{pool_id}/process` (button on Pool page), requires pool status `Completed` + CSRF.
+  - The app schedules a background task so the UI returns immediately.
+  - For each sample in the pool marked `external = true`, it calls the script with `-p <POOL_CODE>` and `-s <SAMPLE_ID>`.
+  - It also passes `--gene-method <BED>` based on `samples.target_bed` (canonicalized to `RMH200Solid`, `Haemonc`, or `WGS` when applicable). If `target_bed` is blank, the flag is omitted.
+  - Sample ID selection: prefers `molecular_sample_id`, then `ngs_sample_name`, then internal numeric ID.
+  - Results are summarized into an `audit_logs` entry with action `format_reports` under the pool entity.
+  - Check results via DB query or add a simple admin view if needed.
+
 
 Run completion watcher
 - The app polls a runs directory for `<RUN_ID>/RTAComplete.txt` every 5 minutes.

@@ -403,6 +403,9 @@ def update_sample_origin(
     return RedirectResponse(url=f"/pools/{pool_id}", status_code=303)
 
 
+from fastapi import BackgroundTasks
+
+
 @router.post("/pools/{pool_id}/process")
 def process_pool(
     pool_id: int,
@@ -411,6 +414,7 @@ def process_pool(
     csrf_token: str | None = Form(None),
     db: Session = Depends(get_db),
     user = Depends(require_auth),
+    background_tasks: BackgroundTasks = None,
 ):
     # CSRF validation
     cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
@@ -442,8 +446,150 @@ def process_pool(
     )
     db.commit()
 
+    # Kick off external report formatter per-sample in the background
+    # Teaching note:
+    # - Keep the HTTP request fast: schedule a background task so user is redirected immediately.
+    # - The task iterates samples in this pool and executes the configured formatter script.
+    # - Results (per-sample return code/stdout/stderr) are summarized into audit_logs.
+    try:
+        settings = get_settings()
+        if settings.report_generator_enabled:
+            # Fetch pool_code now while we still have this session
+            prow = db.execute(
+                text("SELECT pool_code FROM mdx.pools WHERE id=:pid"),
+                {"pid": pool_id},
+            ).mappings().first()
+            pool_code = (prow or {}).get("pool_code")
+
+            if pool_code and background_tasks is not None:
+                background_tasks.add_task(_run_report_formatter_for_pool, pool_id, pool_code)
+    except Exception:
+        # Never fail the user-facing redirect because of a background scheduling error
+        pass
+
     from fastapi.responses import RedirectResponse
     return RedirectResponse(url=f"/pools/{pool_id}?msg=processed", status_code=303)
+
+
+def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:
+    """
+    Background task: iterate all samples in the pool and call the external
+    report formatter script for each sample.
+
+    Teaching note:
+    - Runs in a separate task after the user clicks Process.
+    - Opens its own short-lived DB session to avoid sharing connections across threads.
+    - Only samples marked as `external = true` are processed.
+    - Executes sequentially to keep resource usage predictable; you can parallelize
+      later if needed.
+    """
+    import subprocess
+    from ..db import SessionLocal
+
+    settings = get_settings()
+    script_root = settings.report_generator_root.rstrip("/")
+    script_path = f"{script_root}/bin/format_reports.py"
+    timeout = max(10, int(settings.report_generator_timeout_seconds or 300))
+
+    # Collect samples for this pool
+    db = SessionLocal()
+    try:
+        sample_rows = db.execute(
+            text(
+                """
+                SELECT id, molecular_sample_id, ngs_sample_name, target_bed
+                FROM mdx.samples
+                WHERE pool_id = :pid AND external = TRUE
+                ORDER BY id
+                """
+            ),
+            {"pid": pool_id},
+        ).mappings().all()
+
+        results = []
+        for s in sample_rows:
+            # Choose best sample identifier to pass to the script
+            sid = (
+                (s.get("molecular_sample_id") or "").strip()
+                or (s.get("ngs_sample_name") or "").strip()
+                or str(s.get("id"))
+            )
+            # Derive gene-method argument from target_bed (canonicalize to expected labels)
+            tb_raw = (s.get("target_bed") or "").strip().lower()
+            bed_canon = None
+            if tb_raw in ("rmh200", "rmh200solid"):
+                bed_canon = "RMH200Solid"
+            elif tb_raw == "haemonc":
+                bed_canon = "Haemonc"
+            elif tb_raw == "wgs":
+                bed_canon = "WGS"
+            # Prefer canonical, else raw non-empty target_bed; else omit the flag
+            gene_method = bed_canon or ((s.get("target_bed") or "").strip() or None)
+
+            cmd = [
+                "python3",
+                script_path,
+                "-p", str(pool_code),
+                "-s", str(sid),
+            ]
+            if gene_method:
+                cmd.extend(["--gene-method", gene_method])
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                    check=False,
+                )
+                results.append(
+                    {
+                        "sample": sid,
+                        "gene_method": gene_method,
+                        "returncode": proc.returncode,
+                        "stdout": (proc.stdout or "")[-4000:],  # keep payloads small
+                        "stderr": (proc.stderr or "")[-4000:],
+                    }
+                )
+            except subprocess.TimeoutExpired as te:
+                results.append(
+                    {
+                        "sample": sid,
+                        "returncode": None,
+                        "stdout": (te.stdout or "")[-1000:] if hasattr(te, "stdout") else "",
+                        "stderr": f"Timeout after {timeout}s",
+                    }
+                )
+            except Exception as e:
+                results.append(
+                    {
+                        "sample": sid,
+                        "returncode": None,
+                        "stdout": "",
+                        "stderr": f"Exception: {e}",
+                    }
+                )
+
+        # Write a single audit log entry summarizing all invocations
+        det = _json.dumps(
+            {
+                "action": "format_reports",
+                "pool_code": pool_code,
+                "script": script_path,
+                "only_external": True,
+                "results": results,
+            }
+        )
+        db.execute(
+            text(
+                "INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) "
+                "VALUES ('pool', :pid, 'format_reports', CAST(:det AS jsonb))"
+            ),
+            {"pid": pool_id, "det": det},
+        )
+        db.commit()
+    finally:
+        db.close()
 
 
 @router.post("/pools/{pool_id}/delete")

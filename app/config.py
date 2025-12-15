@@ -81,6 +81,15 @@ class Settings:
     pipeline_watch_enabled: bool = os.getenv("PIPELINE_WATCH_ENABLED", "true").lower() == "true"
     pipeline_watch_interval_seconds: int = int(os.getenv("PIPELINE_WATCH_INTERVAL_SECONDS", "60"))
 
+    # External report formatter integration
+    # Teaching note:
+    # - The path should be mounted into the container via docker-compose volumes.
+    # - We call `python3 <root>/bin/format_reports.py -p <POOL> -s <SAMPLE>` per sample
+    #   when the user presses the "Process" button on a Completed pool.
+    report_generator_enabled: bool = os.getenv("REPORT_GENERATOR_ENABLED", "true").lower() == "true"
+    report_generator_root: str = os.getenv("REPORT_GENERATOR_ROOT", "/ext/report_generator")
+    report_generator_timeout_seconds: int = int(os.getenv("REPORT_GENERATOR_TIMEOUT_SECONDS", "300"))
+
 
 def get_settings() -> Settings:
     return Settings()
