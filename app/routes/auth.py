@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..security.passwords import verify_password
+from ..security.passwords import verify_password, hash_password
 from ..security.csrf import ensure_csrf_cookie, CSRF_COOKIE_NAME
 from ..security.auth import set_user_session, clear_user_session, get_current_user
 
@@ -73,3 +73,71 @@ def login(
 def logout(request: Request):
     clear_user_session(request)
     return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
+
+
+@router.post("/signup")
+def signup(
+    request: Request,
+    email: str = Form(...),
+    password: str = Form(...),
+    csrf_token: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    # CSRF validation (header or form)
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    if not cookie_token or not candidate or cookie_token != candidate:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+    # Basic normalization/validation
+    email = (email or "").strip().lower()
+    if not email or "@" not in email:
+        from ..templates import templates
+        csrf_token = ensure_csrf_cookie(request)
+        resp = templates.TemplateResponse(
+            "login.html",
+            {"request": request, "csrf_token": csrf_token, "signup_error": "Enter a valid email"},
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+        resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
+        return resp
+    if not password or len(password) < 6:
+        from ..templates import templates
+        csrf_token = ensure_csrf_cookie(request)
+        resp = templates.TemplateResponse(
+            "login.html",
+            {"request": request, "csrf_token": csrf_token, "signup_error": "Password must be at least 6 characters"},
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+        resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
+        return resp
+
+    # Check existing
+    exists = db.execute(text("SELECT 1 FROM users WHERE email=:e"), {"e": email}).scalar()
+    if exists:
+        from ..templates import templates
+        csrf_token = ensure_csrf_cookie(request)
+        resp = templates.TemplateResponse(
+            "login.html",
+            {"request": request, "csrf_token": csrf_token, "signup_error": "Email already registered"},
+            status_code=status.HTTP_409_CONFLICT,
+        )
+        resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
+        return resp
+
+    # Create user (non-admin)
+    ph = hash_password(password)
+    user_id = db.execute(
+        text("INSERT INTO users (email, password_hash, is_admin, is_anonymous) VALUES (:e, :p, FALSE, FALSE) RETURNING id"),
+        {"e": email, "p": ph},
+    ).scalar_one()
+    db.commit()
+
+    # Log them in
+    set_user_session(request, user_id=user_id)
+    token = ensure_csrf_cookie(request)
+    resp = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
+    resp.set_cookie(CSRF_COOKIE_NAME, token, httponly=False, samesite="Lax")
+    return resp
