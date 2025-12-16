@@ -51,12 +51,21 @@ REPORTS_DEST_ROOT = PROJECT_ROOT / "001.reports"
 
 
 def read_samplesheet(path: Path) -> List[Dict[str, str]]:
+    """Read CSV into list of dicts, skipping comment lines starting with '#'"""
     rows: List[Dict[str, str]] = []
     with path.open("r", encoding="utf-8", newline="") as fh:
-        reader = csv.DictReader(fh)
+        # Skip comment lines
+        def _no_comment_lines(f):
+            for line in f:
+                if line.lstrip().startswith('#'):
+                    continue
+                yield line
+        reader = csv.DictReader(_no_comment_lines(fh))
         for r in reader:
+            if not r:
+                continue
             # Normalize keys
-            row = {k.strip().lower(): (v.strip() if isinstance(v, str) else v) for k, v in r.items()}
+            row = { (k.strip().lower() if isinstance(k, str) else k): (v.strip() if isinstance(v, str) else v) for k, v in r.items() }
             rows.append(row)
     return rows
 
@@ -97,6 +106,20 @@ def glob_copy(src_dir: Path, pattern: str, dst_dir: Path, errors: List[str], dry
     return n
 
 
+def copy_nonrecursive(src_dir: Path, pattern: str, dst_dir: Path, errors: List[str], dry_run: bool = False) -> int:
+    """Copy only files in src_dir matching pattern (no recursion)."""
+    n = 0
+    if not src_dir.exists():
+        errors.append(f"missing dir: {src_dir}")
+        return 0
+    for entry in src_dir.iterdir():
+        if entry.is_file() and fnmatch.fnmatch(entry.name, pattern):
+            dst = dst_dir / entry.name
+            if copy_if_exists(entry, dst, errors, dry_run=dry_run):
+                n += 1
+    return n
+
+
 def main():
     p = argparse.ArgumentParser(description="Sync pool data for testing")
     p.add_argument("--samplesheet", required=True, help="CSV with pool_id, samp_id, run_id")
@@ -125,14 +148,14 @@ def main():
     for run_id in runs:
         if not run_id:
             continue
-        # InterOp bins (*.bin) under InterOp
+        # InterOp bins (*.bin) directly under InterOp (no recursion)
         src_interop = runs_src / run_id / "Interop"
         dst_interop = RUNS_DEST_ROOT / run_id / "Interop"
-        n = glob_copy(src_interop, "*.bin", dst_interop, errors, dry_run=args.dry_run)
+        n = copy_nonrecursive(src_interop, "*.bin", dst_interop, errors, dry_run=args.dry_run)
         if n:
             copied.append(f"runs {run_id}: InterOp *.bin x{n}")
         # top-level XMLs for the run
-        n2 = glob_copy(runs_src / run_id, "*.xml", RUNS_DEST_ROOT / run_id, errors, dry_run=args.dry_run)
+        n2 = copy_nonrecursive(runs_src / run_id, "*.xml", RUNS_DEST_ROOT / run_id, errors, dry_run=args.dry_run)
         if n2:
             copied.append(f"runs {run_id}: *.xml x{n2}")
 
@@ -195,4 +218,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
