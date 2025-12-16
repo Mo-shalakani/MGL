@@ -517,7 +517,7 @@ def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:
 
     settings = get_settings()
     script_root = settings.report_generator_root.rstrip("/")
-    script_path = f"{script_root}/bin/format_reports.py"
+    script_rel = "bin/format_reports.py"
     timeout = max(10, int(settings.report_generator_timeout_seconds or 300))
 
     # Collect samples for this pool
@@ -557,7 +557,7 @@ def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:
 
             cmd = [
                 "python3",
-                script_path,
+                script_rel,
                 "-p", str(pool_code),
                 "-s", str(sid),
             ]
@@ -570,6 +570,7 @@ def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:
                     text=True,
                     timeout=timeout,
                     check=False,
+                    cwd=script_root if script_root else None,
                 )
                 results.append(
                     {
@@ -604,7 +605,8 @@ def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:
             {
                 "action": "format_reports",
                 "pool_code": pool_code,
-                "script": script_path,
+                "script_cwd": script_root,
+                "script": script_rel,
                 "only_external": True,
                 "results": results,
             }
