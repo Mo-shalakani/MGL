@@ -205,8 +205,6 @@ def main():
 
     # Summary
     print("\n=== Sync Summary ===")
-    for c in copied:
-        print("+", c)
     if errors:
         print("\nErrors:")
         for e in errors:
