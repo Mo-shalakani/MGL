@@ -129,6 +129,21 @@ Useful commands
 - Remove services and data (destructive): `docker compose down -v` and remove `./docker/db/data/pgdata`
 - Health endpoint: http://localhost:8787/healthz
 
+Panels CLI (API-backed)
+- Manage assay panels (versioned) and BEDs via API (no UI):
+  - List panels:
+    - `docker compose exec app python -m scripts.panels_cli list`
+  - Add a panel (explicit version):
+    - `docker compose exec app python -m scripts.panels_cli add --ngs-panel SOLID_CORE --bed targets/solid_core_v1.bed --version 1.0`
+  - Add a panel (auto-increment version for the same `ngs_panel`):
+    - `docker compose exec app python -m scripts.panels_cli add --ngs-panel SOLID_CORE --bed targets/solid_core_v2.bed`
+- Environment variables used by the CLI:
+  - `API_URL` (default `http://127.0.0.1:8787`)
+  - `API_KEY` (must match the app's `API_KEY`)
+- BED path resolution:
+  - If the `--bed` path is relative, it is resolved against `RESOURCES_LOCATION` (default `/app/7.resources` inside the container).
+  - Ensure your BEDs exist under `./7.resources` (mounted read-only into the container).
+
 Notes
 - The database schema is created by `scripts/init_db.py` (no Alembic yet).
 - `--reset` does not auto-seed `Pool_3846.hpc.csv` unless you pass `--seed-samplesheet` or set `SAMPLESHEET`.
