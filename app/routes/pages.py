@@ -1331,16 +1331,25 @@ async def upload_samplesheet_root(
         {"p": pipeline_type, "pid": target_pool_id},
     )
 
-    # Panels
+    # Panels (parse base name + version from vpanel string; default version 1.0)
+    import re as _pre
     panels: dict[str, int] = {}
     distinct_panels = sorted({r.get("vpanel") for r in rows if r.get("vpanel")})
     for vp in distinct_panels:
+        raw = (vp or "").strip()
+        base = raw
+        ver = None
+        m = _pre.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base)
+        if m:
+            ver = m.group(1)
+            base = _pre.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base).strip()
+        ver = ver or "1.0"
         p = db.execute(
-            text("INSERT INTO mdx.panels (ngs_panel, name) VALUES (:p,:p) ON CONFLICT (ngs_panel) DO NOTHING RETURNING id"),
-            {"p": vp},
+            text("INSERT INTO mdx.panels (ngs_panel, name, version) VALUES (:p,:p,:v) ON CONFLICT (ngs_panel, version) DO NOTHING RETURNING id"),
+            {"p": base or raw, "v": ver},
         ).scalar()
         if p is None:
-            p = db.execute(text("SELECT id FROM mdx.panels WHERE ngs_panel=:p"), {"p": vp}).scalar_one()
+            p = db.execute(text("SELECT id FROM mdx.panels WHERE ngs_panel=:p AND version=:v"), {"p": base or raw, "v": ver}).scalar_one()
         panels[vp] = int(p)
 
     # Runs (tag with chosen pipeline)
