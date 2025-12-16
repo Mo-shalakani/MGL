@@ -542,7 +542,7 @@ BEGIN
 
   -- 2) Backfill using name+version parsed from samples.vpanel (supports "Namev1.0" or just "Name")
   -- 2a) Exact version present
-  EXECUTE $$
+  EXECUTE $bv$
     WITH parsed AS (
       SELECT s.id AS sid,
              btrim(regexp_replace(s.vpanel, '(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$', '')) AS base,
@@ -554,10 +554,11 @@ BEGIN
     SET vpanel_id = v.id
     FROM parsed p
     JOIN mdx.vpanels v ON v.name = p.base AND v.version = p.ver
-    WHERE s.id = p.sid AND p.ver IS NOT NULL$$;
+    WHERE s.id = p.sid AND p.ver IS NOT NULL
+  $bv$;
 
   -- 2b) No version present: pick latest major version for the name
-  EXECUTE $$
+  EXECUTE $bnv$
     WITH parsed AS (
       SELECT s.id AS sid,
              btrim(s.vpanel) AS base
@@ -576,7 +577,8 @@ BEGIN
     SET vpanel_id = l.id
     FROM parsed p
     JOIN latest l ON l.name = p.base
-    WHERE s.id = p.sid$$;
+    WHERE s.id = p.sid
+  $bnv$;
 END$$;
 
 CREATE VIEW mdx.v_pool_summary AS
