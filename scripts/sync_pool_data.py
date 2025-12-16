@@ -185,23 +185,23 @@ def main():
         if n3:
             copied.append(f"multiqc {pool}: data files x{n3}")
 
-    # 3) Per-sample reports into flattened 001.reports subfolders
+    # 3) Per-sample reports under 001.reports/<POOL>/...
     for pool, samp_list in per_pool_samples.items():
         for sample in sorted(set(samp_list)):
             # CNVs
             src_cnv_dir = reports_src / pool / "CNVs" / sample
-            ncnv = glob_copy(src_cnv_dir, "*cnv.table", REPORTS_DEST_ROOT / "CNVs", errors, dry_run=args.dry_run)
+            ncnv = glob_copy(src_cnv_dir, "*cnv.table", REPORTS_DEST_ROOT / pool / "CNVs" / sample, errors, dry_run=args.dry_run)
             if ncnv:
                 copied.append(f"CNVs {pool}/{sample}: {ncnv}")
             # Stats (gene-report)
             src_stats = reports_src / pool / "Stats" / f"{sample}.gene-report.tsv"
-            copy_if_exists(src_stats, REPORTS_DEST_ROOT / "Stats" / src_stats.name, errors, dry_run=args.dry_run)
+            copy_if_exists(src_stats, REPORTS_DEST_ROOT / pool / "Stats" / src_stats.name, errors, dry_run=args.dry_run)
             # SVs
-            src_svs = reports_src / pool / "SVs" / sample / f"{sample}.SV.vcf.filtered.report"
-            copy_if_exists(src_svs, REPORTS_DEST_ROOT / "SVs" / src_svs.name, errors, dry_run=args.dry_run)
+            src_svs = reports_src / pool / "SVs" / f"{sample}.SV.vcf.filtered.report"
+            copy_if_exists(src_svs, REPORTS_DEST_ROOT / pool / "SVs" / sample / src_svs.name, errors, dry_run=args.dry_run)
             # Variants (nested sample dir)
             src_var = reports_src / pool / "Variants" / sample / f"{sample}.vcf.vaf.report.pass"
-            copy_if_exists(src_var, REPORTS_DEST_ROOT / "Variants" / src_var.name, errors, dry_run=args.dry_run)
+            copy_if_exists(src_var, REPORTS_DEST_ROOT / pool / "Variants" / sample / src_var.name, errors, dry_run=args.dry_run)
 
     # Summary
     print("\n=== Sync Summary ===")
