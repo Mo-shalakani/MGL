@@ -7,6 +7,7 @@ Only exposes SamplesheetValidator with validate_row() and helpers.
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
+import re
 
 
 class SamplesheetValidator:
@@ -97,7 +98,32 @@ class SamplesheetValidator:
             # If DB mapping provided, ensure vpanel exists
             # Exceptions: these vpannels are accepted without DB existence check
             special_vp = vpanel_val.lower() in ("rmh200", "rmh200solid", "haemonc", "wgs")
-            if self.vpanel_allowed_map and (not special_vp) and vpanel_val not in self.vpanel_allowed_map:
+            def _resolve_key(val: str) -> Optional[str]:
+                if val in self.vpanel_allowed_map:
+                    return val
+                up = val.upper()
+                if up in self.vpanel_allowed_map:
+                    return up
+                # Split optional version suffix (case-insensitive 'v')
+                m = re.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", val)
+                base = re.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", val).strip()
+                ver = m.group(1) if m else None
+                candidates: List[str] = []
+                if base:
+                    candidates.extend([base, base.upper()])
+                    if ver:
+                        candidates.extend([
+                            f"{base}v{ver}",
+                            f"{base}V{ver}",
+                            f"{base.upper()}v{ver}",
+                            f"{base.upper()}V{ver}",
+                        ])
+                for c in candidates:
+                    if c in self.vpanel_allowed_map:
+                        return c
+                return None
+
+            if self.vpanel_allowed_map and (not special_vp) and (_resolve_key(vpanel_val) is None):
                 errors.append("vpanel_not_found")
 
         # target_bed evaluation against vpanel.allowed_panels for special labels
@@ -118,8 +144,8 @@ class SamplesheetValidator:
             if bed_canon == "WGS":
                 pass
             elif not is_special_vp:
-                vp = vpanel_val
-                allowed = set(self.vpanel_allowed_map.get(vp, []) if vp else [])
+                key = _resolve_key(vpanel_val)
+                allowed = set(self.vpanel_allowed_map.get(key or "", []))
                 if bed_canon not in allowed:
                     errors.append("target_bed_not_allowed")
 
