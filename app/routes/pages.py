@@ -283,6 +283,28 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     rows = db.execute(text(sql), {"pid": pool_id})
     samples = [dict(r._mapping) for r in rows]
 
+    # Load last processing audit for this pool to annotate genelist/report status
+    proc_status: dict[str, dict] = {}
+    try:
+        audit = db.execute(
+            text("SELECT details FROM mdx.audit_logs WHERE entity_type='pool' AND entity_id=:pid AND action='format_reports' ORDER BY created_at DESC LIMIT 1"),
+            {"pid": pool_id},
+        ).scalar()
+        if audit:
+            if not isinstance(audit, dict):
+                import json as _j
+                audit = _j.loads(audit)
+            for item in (audit.get('results') or []):
+                sid = str(item.get('sample') or '')
+                if not sid:
+                    continue
+                proc_status[sid] = {
+                    'genelist_ok': bool(item.get('genelist_ok')),
+                    'report_ok': (item.get('returncode') == 0),
+                }
+    except Exception:
+        proc_status = {}
+
     # Load active vpanels for inline editing; pass list of {id, name, version} and map id->allowed_panels
     vp_rows = db.execute(text("SELECT id, name, version, allowed_panels FROM mdx.vpanels WHERE active = TRUE ORDER BY name, version")).mappings().all()
     vp_list = [dict(r) for r in vp_rows]
@@ -348,20 +370,21 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     csrf_token = ensure_csrf_cookie(request)
     # Optional message
     msg = request.query_params.get("msg")
-    resp = templates.TemplateResponse(
-        "pool_detail.html",
-        {
-            "request": request,
-            "user": user,
-            "pool": dict(pool_row),
-            "samples": samples,
-            "vp_list": vp_list,
-            "vp_allowed_map": vp_allowed_map,
-            "run_summary": run_summary,
-            "run_lanes": run_lanes,
-            "multiqc_url": multiqc_url,
-            "sort_key": sort_key,
-            "sort_dir": sort_dir,
+        resp = templates.TemplateResponse(
+            "pool_detail.html",
+            {
+                "request": request,
+                "user": user,
+                "pool": dict(pool_row),
+                "samples": samples,
+                "vp_list": vp_list,
+                "vp_allowed_map": vp_allowed_map,
+                "proc_status": proc_status,
+                "run_summary": run_summary,
+                "run_lanes": run_lanes,
+                "multiqc_url": multiqc_url,
+                "sort_key": sort_key,
+                "sort_dir": sort_dir,
             "csrf_token": csrf_token,
             "message": msg,
         },
@@ -526,16 +549,20 @@ def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:
         sample_rows = db.execute(
             text(
                 """
-                SELECT id, molecular_sample_id, ngs_sample_name, target_bed
-                FROM mdx.samples
-                WHERE pool_id = :pid AND external = TRUE
-                ORDER BY id
+                SELECT s.id, s.molecular_sample_id, s.ngs_sample_name, s.target_bed,
+                       s.vpanel_id, vp.name AS vp_name, vp.version AS vp_version, vp.genes AS vp_genes
+                FROM mdx.samples s
+                LEFT JOIN mdx.vpanels vp ON vp.id = s.vpanel_id
+                WHERE s.pool_id = :pid AND s.external = TRUE
+                ORDER BY s.id
                 """
             ),
             {"pid": pool_id},
         ).mappings().all()
 
         results = []
+        import os
+        base_out = settings.report_formatter_root.rstrip("/") + "/001.reports"
         for s in sample_rows:
             # Choose best sample identifier to pass to the script
             sid = (
@@ -543,6 +570,29 @@ def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:
                 or (s.get("ngs_sample_name") or "").strip()
                 or str(s.get("id"))
             )
+            # Export genelist based on vpanel genes
+            vp_name = (s.get("vp_name") or "").strip()
+            vp_ver = (s.get("vp_version") or "").strip()
+            vpanel_label = f"{vp_name}v{vp_ver}" if vp_name and vp_ver else (vp_name or "unknown")
+            gene_list = s.get("vp_genes") or []
+            genelist_ok = False
+            genelist_err = None
+            genelist_path = None
+            try:
+                if gene_list and vp_name:
+                    out_dir = os.path.join(base_out, str(pool_code), "vPanels")
+                    os.makedirs(out_dir, exist_ok=True)
+                    genelist_path = os.path.join(out_dir, f"{sid}.{vpanel_label}.genelist")
+                    with open(genelist_path, "w", encoding="utf-8") as fh:
+                        for g in gene_list:
+                            if g:
+                                fh.write(str(g).strip() + "\n")
+                    genelist_ok = True
+                else:
+                    genelist_err = "No vpanel or empty genes"
+            except Exception as e:
+                genelist_err = f"Genelist error: {e}"
+
             # Derive gene-method argument from target_bed (canonicalize to expected labels)
             tb_raw = (s.get("target_bed") or "").strip().lower()
             bed_canon = None
@@ -563,42 +613,40 @@ def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:
             ]
             if gene_method:
                 cmd.extend(["--gene-method", gene_method])
-            try:
-                proc = subprocess.run(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout,
-                    check=False,
-                    cwd=script_root if script_root else None,
-                )
-                results.append(
-                    {
-                        "sample": sid,
-                        "gene_method": gene_method,
-                        "returncode": proc.returncode,
-                        "stdout": (proc.stdout or "")[-4000:],  # keep payloads small
-                        "stderr": (proc.stderr or "")[-4000:],
-                    }
-                )
-            except subprocess.TimeoutExpired as te:
-                results.append(
-                    {
-                        "sample": sid,
-                        "returncode": None,
-                        "stdout": (te.stdout or "")[-1000:] if hasattr(te, "stdout") else "",
-                        "stderr": f"Timeout after {timeout}s",
-                    }
-                )
-            except Exception as e:
-                results.append(
-                    {
-                        "sample": sid,
-                        "returncode": None,
-                        "stdout": "",
-                        "stderr": f"Exception: {e}",
-                    }
-                )
+            report_rc = None
+            report_stdout = ""
+            report_stderr = ""
+            if genelist_ok:
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout,
+                        check=False,
+                        cwd=script_root if script_root else None,
+                    )
+                    report_rc = proc.returncode
+                    report_stdout = (proc.stdout or "")[-4000:]
+                    report_stderr = (proc.stderr or "")[-4000:]
+                except subprocess.TimeoutExpired as te:
+                    report_stdout = (getattr(te, "stdout", "") or "")[-1000:]
+                    report_stderr = f"Timeout after {timeout}s"
+                except Exception as e:
+                    report_stderr = f"Exception: {e}"
+
+            results.append(
+                {
+                    "sample": sid,
+                    "gene_method": gene_method,
+                    "genelist_ok": genelist_ok,
+                    "genelist_path": genelist_path,
+                    "genelist_err": genelist_err,
+                    "returncode": report_rc,
+                    "stdout": report_stdout,
+                    "stderr": report_stderr,
+                }
+            )
 
         # Write a single audit log entry summarizing all invocations
         det = _json.dumps(
