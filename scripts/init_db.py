@@ -375,6 +375,7 @@ CREATE TABLE IF NOT EXISTS mdx.vpanels (
   id           BIGSERIAL PRIMARY KEY,
   code         VARCHAR(100) UNIQUE NOT NULL,
   name         VARCHAR(200),
+  version      VARCHAR(20) NOT NULL DEFAULT '1.0',
   vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,
   active       BOOLEAN NOT NULL DEFAULT TRUE,
   genes        TEXT[] NOT NULL DEFAULT '{}'::text[],
@@ -414,6 +415,42 @@ BEGIN
     -- Drop legacy table now that data is migrated
     EXECUTE 'DROP TABLE IF EXISTS mdx.vpanel_genes CASCADE';
   END IF;
+END$$;
+
+-- Ensure version column and uniqueness over (name, version)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='version'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD COLUMN version VARCHAR(20) NOT NULL DEFAULT ''1.0''';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE schemaname='mdx' AND indexname='vpanels_name_version_uniq'
+  ) THEN
+    EXECUTE 'CREATE UNIQUE INDEX vpanels_name_version_uniq ON mdx.vpanels(name, version)';
+  END IF;
+END$$;
+
+-- Backfill version from name suffix like "... v1.0" or "... V2"
+DO $$
+DECLARE r RECORD;
+BEGIN
+  FOR r IN SELECT id, name FROM mdx.vpanels LOOP
+    -- Extract version if present at end; case-insensitive 'v'
+    PERFORM 1;
+    BEGIN
+      -- Extract version part
+      UPDATE mdx.vpanels SET
+        version = COALESCE((regexp_match(name, '(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$'))[1], version),
+        name    = btrim(regexp_replace(name, '(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$', ''))
+      WHERE id = r.id;
+    EXCEPTION WHEN others THEN
+      -- Ignore regex failures; leave as-is
+      CONTINUE;
+    END;
+  END LOOP;
 END$$;
 
 -- Drop deprecated 'kind' column if present
@@ -543,6 +580,7 @@ SELECT
   v.id,
   v.code,
   v.name,
+  v.version,
   v.vaf,
   v.active,
   v.allowed_panels,

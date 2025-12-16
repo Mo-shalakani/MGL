@@ -59,7 +59,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
         vp_rows = db.execute(
             text(
                 f"""
-                SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
+                SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.version, v.vaf, v.active,
                        COALESCE(cardinality(v.genes), 0) AS gene_count,
                        v.allowed_panels,
                        v.genes,
@@ -121,7 +121,7 @@ def create_vpanel(
     if not code_n:
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Code is required")
-    name_n = (name or "").strip() or None
+    raw_name = (name or "").strip() or None
 
     # Parse VAF (0..1)
     try:
@@ -172,22 +172,45 @@ def create_vpanel(
             if ap0 in amap and amap[ap0] not in ap_norm:
                 ap_norm.append(amap[ap0])
 
+    # Determine base name and version
+    import re as _re
+    base_name = raw_name or code_n
+    version = None
+    m = _re.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base_name or "")
+    if m:
+        version = m.group(1)
+        base_name = _re.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base_name).strip()
+    if not version and base_name:
+        vers = [r[0] for r in db.execute(text("SELECT version FROM mdx.vpanels WHERE name=:n"), {"n": base_name}).all()]
+        if vers:
+            def _to_major(v: str) -> int:
+                try:
+                    return int(float(v))
+                except Exception:
+                    return 0
+            max_major = max([_to_major(v[0] if isinstance(v, (list, tuple)) else v) for v in vers])
+            version = f"{max_major + 1}.0"
+        else:
+            version = "1.0"
+    version = version or "1.0"
+
     vp_id = db.execute(
         text(
             """
-            INSERT INTO mdx.vpanels (code, name, vaf, active, genes, allowed_panels)
-            VALUES (:code, :name, :vaf, :active, :genes, :allowed_panels)
+            INSERT INTO mdx.vpanels (code, name, version, vaf, active, genes, allowed_panels)
+            VALUES (:code, :name, :version, :vaf, :active, :genes, :allowed_panels)
             RETURNING id
             """
         ),
-        {"code": code_n, "name": name_n, "vaf": vaf_f, "active": active_b, "genes": gene_list, "allowed_panels": ap_norm},
+        {"code": code_n, "name": base_name, "version": version, "vaf": vaf_f, "active": active_b, "genes": gene_list, "allowed_panels": ap_norm},
     ).scalar_one()
 
     # Audit
     import json as _json
     det = _json.dumps({
         "code": code_n,
-        "name": name_n,
+        "name": base_name,
+        "version": version,
         "vaf": vaf_f,
         "active": active_b,
         "genes": gene_list,

@@ -101,6 +101,7 @@
                     <tr>
                       <th>Code</th>
                       <th>Name</th>
+                      <th>Version</th>
                       <th>VAF</th>
                       <th>Genes</th>
                       <th>Allowed Panels</th>
@@ -113,6 +114,7 @@
                     <tr>
                       <td class="mono">{{ vp.code }}</td>
                       <td>{{ vp.name }}</td>
+                      <td class="mono">{{ vp.version }}</td>
                       <td class="mono">{{ '%.3f'|format(vp.vaf) }}</td>
                       <td>
                         {% set genes_text = (vp.genes or []) | join(', ') %}
@@ -127,7 +129,7 @@
                 </table>
               </div>
               <div>
-                <form method="post" action="/vpanels">
+                <form method="post" action="/vpanels" id="form-create-vpanel">
                   <h4 style="margin-top:0">Add VPanel</h4>
                   <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
                     <div>
@@ -136,7 +138,7 @@
                     </div>
                     <div>
                       <label class="label" for="vp_name">Name</label>
-                      <input class="input" type="text" id="vp_name" name="name" placeholder="Human-friendly name" />
+                      <input class="input" type="text" id="vp_name" name="name" placeholder="Human-friendly name (e.g., SOLID Core)" />
                     </div>
                     <div>
                       <label class="label" for="vp_vaf">VAF (0..1)</label>
@@ -221,6 +223,22 @@
         (function(){
           const panel = document.getElementById('panel-vpanels');
           if (!panel) return;
+          // Confirm when creating a vpanel whose base name already exists: implies new version
+          const form = document.getElementById('form-create-vpanel');
+          if (form){
+            // Build a Set of existing base names from the table rows
+            const existing = new Set(Array.from(panel.querySelectorAll('tbody tr')).map(tr => (tr.children[1]?.textContent || '').trim()).filter(Boolean));
+            form.addEventListener('submit', function(ev){
+              const nameEl = document.getElementById('vp_name');
+              const raw = (nameEl?.value || '').trim();
+              if (!raw) return; // name optional; skip
+              const base = raw.replace(/\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$/i, '').trim();
+              if (base && existing.has(base)){
+                const ok = confirm(`A panel named "${base}" exists. Submitting will create a new version. Continue?`);
+                if (!ok){ ev.preventDefault(); return false; }
+              }
+            });
+          }
           panel.addEventListener('click', function(ev){
             const a = ev.target.closest('.js-gene-link');
             if (!a) return;

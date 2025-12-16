@@ -196,7 +196,8 @@ CREATE INDEX IF NOT EXISTS panel_fail_reports_panel_idx ON panel_fail_reports(pa
 CREATE TABLE IF NOT EXISTS vpanels (
   id           BIGSERIAL PRIMARY KEY,
   code         VARCHAR(100) UNIQUE NOT NULL,  -- short identifier, e.g. "BRCA_GERMLINE"
-  name         VARCHAR(200),                  -- human-friendly name
+  name         VARCHAR(200),                  -- human-friendly name (without version suffix)
+  version      VARCHAR(20) NOT NULL DEFAULT '1.0', -- semantic version like 1.0, 2.0
   vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,  -- expressed as 0..1
   active       BOOLEAN NOT NULL DEFAULT TRUE,
   genes        TEXT[] NOT NULL DEFAULT '{}'::text[],  -- single array of genes per vpanel
@@ -226,6 +227,16 @@ BEGIN
   END IF;
 END$$;
 
+-- Ensure unique (name, version)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE indexname = 'vpanels_name_version_uniq'
+  ) THEN
+    EXECUTE 'CREATE UNIQUE INDEX vpanels_name_version_uniq ON vpanels(name, version)';
+  END IF;
+END$$;
+
 -- Deprecated normalized table (kept for legacy data migration if present)
 -- Remove deprecated table if present (fresh schema installs won't have it)
 DROP TABLE IF EXISTS vpanel_genes CASCADE;
@@ -236,6 +247,7 @@ SELECT
   v.id,
   v.code,
   v.name,
+  v.version,
   v.vaf,
   v.active,
   v.allowed_panels,

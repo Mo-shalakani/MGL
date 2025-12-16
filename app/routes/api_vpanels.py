@@ -37,7 +37,7 @@ def list_vpanels(
     rows = db.execute(
         text(
             f"""
-            SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
+            SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.version, v.vaf, v.active,
                    v.genes, v.allowed_panels,
                    v.updated_at
             FROM mdx.vpanels v
@@ -57,7 +57,7 @@ def get_vpanel(code: str, db: Session = Depends(get_db), x_api_key: Optional[str
     row = db.execute(
         text(
             """
-            SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
+            SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.version, v.vaf, v.active,
                    v.genes, v.allowed_panels,
                    v.updated_at
             FROM mdx.vpanels v
@@ -92,7 +92,7 @@ def create_vpanel(
     code = (body.code or "").strip()
     if not code:
         raise HTTPException(status_code=422, detail="code is required")
-    name = (body.name or "").strip() or None
+    raw_name = (body.name or "").strip() or None
     vaf = float(body.vaf)
     active = bool(body.active) if body.active is not None else True
 
@@ -129,16 +129,39 @@ def create_vpanel(
             if canon not in aps:
                 aps.append(canon)
 
+    # Derive version and base name
+    import re as _re
+    base_name = raw_name or code
+    version = None
+    m = _re.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base_name or "")
+    if m:
+        version = m.group(1)
+        base_name = _re.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base_name).strip()
+    # Auto-increment version if none supplied and same base name exists
+    if not version and base_name:
+        vers = [r[0] for r in db.execute(text("SELECT version FROM mdx.vpanels WHERE name=:n"), {"n": base_name}).all()]
+        if vers:
+            def _to_major(v: str) -> int:
+                try:
+                    return int(float(v))
+                except Exception:
+                    return 0
+            max_major = max([_to_major(v[0] if isinstance(v, (list, tuple)) else v) for v in vers])
+            version = f"{max_major + 1}.0"
+        else:
+            version = "1.0"
+    version = version or "1.0"
+
     # Insert row atomically with genes and allowed_panels to satisfy CHECK constraints
     vp_id = db.execute(
         text(
             """
-            INSERT INTO mdx.vpanels (code, name, vaf, active, genes, allowed_panels)
-            VALUES (:code, :name, :vaf, :active, :genes, :allowed_panels)
+            INSERT INTO mdx.vpanels (code, name, version, vaf, active, genes, allowed_panels)
+            VALUES (:code, :name, :version, :vaf, :active, :genes, :allowed_panels)
             RETURNING id
             """
         ),
-        {"code": code, "name": name, "vaf": vaf, "active": active, "genes": norm_genes, "allowed_panels": aps},
+        {"code": code, "name": base_name, "version": version, "vaf": vaf, "active": active, "genes": norm_genes, "allowed_panels": aps},
     ).scalar_one()
 
     # Optional audit log (mirrors page route approach)
@@ -146,7 +169,8 @@ def create_vpanel(
         import json as _json
         det = _json.dumps({
             "code": code,
-            "name": name,
+            "name": base_name,
+            "version": version,
             "vaf": vaf,
             "active": active,
             "genes": norm_genes,
@@ -198,7 +222,7 @@ def set_active_by_code(
     db.commit()
     row = db.execute(
         text(
-            "SELECT id, code, COALESCE(name, code) AS name, vaf, active, genes, updated_at FROM mdx.vpanels WHERE code = :c"
+            "SELECT id, code, COALESCE(name, code) AS name, version, vaf, active, genes, updated_at FROM mdx.vpanels WHERE code = :c"
         ),
         {"c": code},
     ).mappings().first()
@@ -223,7 +247,7 @@ def set_active_by_name(
     db.execute(text("UPDATE mdx.vpanels SET active = :a WHERE id = :id"), {"a": body.active, "id": vid})
     db.commit()
     row = db.execute(
-        text("SELECT id, code, COALESCE(name, code) AS name, vaf, active, genes, updated_at FROM mdx.vpanels WHERE id = :id"),
+        text("SELECT id, code, COALESCE(name, code) AS name, version, vaf, active, genes, updated_at FROM mdx.vpanels WHERE id = :id"),
         {"id": vid},
     ).mappings().first()
     return dict(row)
