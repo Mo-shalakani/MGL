@@ -16,8 +16,8 @@
             <td>
               <form method="post" action="/samples/{{ sample.id }}/origin" style="display:inline;">
                 <select name="origin" class="input" style="min-width: 7.5rem;">
-                  <option value="internal" {% if not sample.external %}selected{% endif %}>Internal</option>
-                  <option value="external" {% if sample.external %}selected{% endif %}>External</option>
+                  <option value="clinical" {% if not sample.external %}selected{% endif %}>Clinical</option>
+                  <option value="technical" {% if sample.external %}selected{% endif %}>Technical</option>
                 </select>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                 <button class="btn btn--small" type="submit">Update</button>

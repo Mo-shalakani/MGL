@@ -405,10 +405,10 @@ def update_sample_origin(
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
     origin = (origin or "").strip().lower()
-    if origin not in ("external", "internal"):
+    if origin not in ("technical", "clinical"):
         from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail="Origin must be 'External' or 'Internal'")
-    new_val = True if origin == "external" else False
+        raise HTTPException(status_code=400, detail="Origin must be 'Technical' or 'Clinical'")
+    new_val = True if origin == "technical" else False
 
     # Load current value
     cur = db.execute(text("SELECT external FROM mdx.samples WHERE id=:sid AND pool_id=:pid"), {"sid": sample_id, "pid": pool_id}).scalar()
@@ -971,10 +971,10 @@ def sample_origin_update(
 
     # Validate origin
     origin = (origin or "").strip().lower()
-    if origin not in ("external", "internal"):
+    if origin not in ("technical", "clinical"):
         from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail="Origin must be 'External' or 'Internal'")
-    new_val = True if origin == "external" else False
+        raise HTTPException(status_code=400, detail="Origin must be 'Technical' or 'Clinical'")
+    new_val = True if origin == "technical" else False
 
     # Fetch and update
     row = db.execute(text("SELECT external FROM mdx.samples WHERE id=:sid"), {"sid": sample_id}).mappings().first()

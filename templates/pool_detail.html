@@ -198,7 +198,7 @@
           <tr>
             <td><a href="/samples/{{ s.sample_id }}">{{ s.sample_id }}</a></td>
             <td class="mono">{{ s.ngs_sample_name or '-' }}</td>
-            <td>{{ 'External' if s.external else 'Internal' }}</td>
+            <td>{{ 'Technical' if s.external else 'Clinical' }}</td>
             {# Status cell hidden #}
             <td>{{ s.tumour_type or '-' }}</td>
             <td>{{ s.tumour_content or '-' }}</td>
