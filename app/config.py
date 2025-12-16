@@ -90,6 +90,9 @@ class Settings:
     report_generator_root: str = os.getenv("REPORT_GENERATOR_ROOT", "/ext/report_generator")
     report_generator_timeout_seconds: int = int(os.getenv("REPORT_GENERATOR_TIMEOUT_SECONDS", "300"))
 
+    # Resources root (BEDs and other static assay files)
+    resources_root: str = os.getenv("RESOURCES_LOCATION", "/app/7.resources")
+
 
 def get_settings() -> Settings:
     return Settings()

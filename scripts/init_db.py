@@ -195,12 +195,44 @@ END$$;
 
 CREATE TABLE IF NOT EXISTS mdx.panels (
   id                    BIGSERIAL PRIMARY KEY,
-  ngs_panel             VARCHAR(50) UNIQUE,
+  ngs_panel             VARCHAR(50),
   name                  VARCHAR(200),
   ngs_panel_full_name   VARCHAR(300),
-  ngs_bed_file          VARCHAR(300)
+  ngs_bed_file          VARCHAR(300),
+  version               VARCHAR(20) NOT NULL DEFAULT '1.0'
 );
 CREATE INDEX IF NOT EXISTS panels_ngs_bed_idx ON mdx.panels(ngs_bed_file);
+
+-- Ensure version column and unique (ngs_panel, version)
+DO $$
+DECLARE ctext text;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='panels' AND column_name='version'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.panels ADD COLUMN version VARCHAR(20) NOT NULL DEFAULT ''1.0''';
+  END IF;
+  -- Drop any unique constraint solely on ngs_panel
+  FOR ctext IN
+    SELECT conname FROM pg_constraint c
+    JOIN pg_class t ON t.oid=c.conrelid
+    JOIN pg_namespace n ON n.oid=t.relnamespace
+    WHERE n.nspname='mdx' AND t.relname='panels' AND c.contype='u'
+  LOOP
+    BEGIN
+      EXECUTE format('ALTER TABLE mdx.panels DROP CONSTRAINT %I', ctext);
+    EXCEPTION WHEN undefined_object THEN
+      CONTINUE;
+    END;
+  END LOOP;
+  -- Create unique index on (ngs_panel, version)
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE schemaname='mdx' AND indexname='panels_panel_version_uniq'
+  ) THEN
+    EXECUTE 'CREATE UNIQUE INDEX panels_panel_version_uniq ON mdx.panels(ngs_panel, version)';
+  END IF;
+END$$;
 
 CREATE TABLE IF NOT EXISTS mdx.runs (
   id           BIGSERIAL PRIMARY KEY,

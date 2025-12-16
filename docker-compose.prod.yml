@@ -36,6 +36,7 @@ services:
       - ./qc-coverage-data:/data/qc-coverage-data:ro
       - ./samplesheets:/data/samplesheets:ro
       - ./runs:/data/runs:ro
+      - ./7.resources:/app/7.resources:ro
       # Mount only the reports output directory for immutability
       - ./001.reports:/data/001.reports
       # External report generator (host path -> container)

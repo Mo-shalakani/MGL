@@ -92,12 +92,21 @@ CREATE INDEX IF NOT EXISTS pools_name_idx ON pools(name);
 
 CREATE TABLE IF NOT EXISTS panels (
   id                    BIGSERIAL PRIMARY KEY,
-  ngs_panel             VARCHAR(50) UNIQUE,   -- widened from 10
+  ngs_panel             VARCHAR(50),   -- widened from 10
   name                  VARCHAR(200),
   ngs_panel_full_name   VARCHAR(300),
-  ngs_bed_file          VARCHAR(300)
+  ngs_bed_file          VARCHAR(300),
+  version               VARCHAR(20) NOT NULL DEFAULT '1.0'
 );
 CREATE INDEX IF NOT EXISTS panels_ngs_bed_idx ON panels(ngs_bed_file);
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE indexname = 'panels_panel_version_uniq'
+  ) THEN
+    EXECUTE 'CREATE UNIQUE INDEX panels_panel_version_uniq ON panels(ngs_panel, version)';
+  END IF;
+END$$;
 
 CREATE TABLE IF NOT EXISTS runs (
   id           BIGSERIAL PRIMARY KEY,

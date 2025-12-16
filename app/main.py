@@ -21,6 +21,7 @@ from .routes import api_import
 from .routes import api_pools
 from .routes import api_vpanels
 from .routes import api_runs
+from .routes import api_panels
 from .services.runs_watcher import start_runs_watcher, stop_runs_watcher
 from .services.pipeline_watcher import start_pipeline_watcher, stop_pipeline_watcher
 
@@ -40,6 +41,7 @@ app.include_router(api_import.router)
 app.include_router(api_pools.router)
 app.include_router(api_runs.router)
 app.include_router(api_vpanels.router)
+app.include_router(api_panels.router)
 
 # Static files (CSS, images)
 app.mount("/static", StaticFiles(directory="static"), name="static")
