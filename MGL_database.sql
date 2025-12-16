@@ -245,7 +245,6 @@ DROP TABLE IF EXISTS vpanel_genes CASCADE;
 CREATE OR REPLACE VIEW vpanels_agg AS
 SELECT
   v.id,
-  v.code,
   v.name,
   v.version,
   v.vaf,

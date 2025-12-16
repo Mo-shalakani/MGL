@@ -522,7 +522,7 @@ DROP VIEW IF EXISTS mdx.v_pool_summary;
 DROP VIEW IF EXISTS mdx.vpanels_agg;
 
 -- Views
--- Add vpanel_id to samples if missing and backfill from legacy code
+-- Add vpanel_id to samples if missing and backfill from legacy values
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -530,9 +530,53 @@ BEGIN
     WHERE table_schema='mdx' AND table_name='samples' AND column_name='vpanel_id'
   ) THEN
     EXECUTE 'ALTER TABLE mdx.samples ADD COLUMN vpanel_id BIGINT NULL REFERENCES mdx.vpanels(id) ON DELETE SET NULL';
-    -- Backfill from legacy code column if present
-    EXECUTE 'UPDATE mdx.samples s SET vpanel_id = v.id FROM mdx.vpanels v WHERE s.vpanel IS NOT NULL AND s.vpanel = v.code';
   END IF;
+
+  -- 1) Backfill via legacy vpanels.code if the column still exists
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='code'
+  ) THEN
+    EXECUTE 'UPDATE mdx.samples s SET vpanel_id = v.id FROM mdx.vpanels v WHERE s.vpanel_id IS NULL AND s.vpanel IS NOT NULL AND s.vpanel = v.code';
+  END IF;
+
+  -- 2) Backfill using name+version parsed from samples.vpanel (supports "Namev1.0" or just "Name")
+  -- 2a) Exact version present
+  EXECUTE $$
+    WITH parsed AS (
+      SELECT s.id AS sid,
+             btrim(regexp_replace(s.vpanel, '(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$', '')) AS base,
+             (regexp_match(s.vpanel, '(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$'))[1] AS ver
+      FROM mdx.samples s
+      WHERE s.vpanel_id IS NULL AND s.vpanel IS NOT NULL
+    )
+    UPDATE mdx.samples s
+    SET vpanel_id = v.id
+    FROM parsed p
+    JOIN mdx.vpanels v ON v.name = p.base AND v.version = p.ver
+    WHERE s.id = p.sid AND p.ver IS NOT NULL$$;
+
+  -- 2b) No version present: pick latest major version for the name
+  EXECUTE $$
+    WITH parsed AS (
+      SELECT s.id AS sid,
+             btrim(s.vpanel) AS base
+      FROM mdx.samples s
+      WHERE s.vpanel_id IS NULL AND s.vpanel IS NOT NULL AND NOT (s.vpanel ~* '\\bv\\s*[0-9]+(\\.[0-9]+)?\\s*$')
+    ), latest AS (
+      SELECT v1.id, v1.name
+      FROM mdx.vpanels v1
+      JOIN (
+        SELECT name, MAX(COALESCE(NULLIF(split_part(version, '.', 1), '')::int, 0)) AS maj
+        FROM mdx.vpanels
+        GROUP BY name
+      ) m ON m.name = v1.name AND COALESCE(NULLIF(split_part(v1.version, '.', 1), '')::int, 0) = m.maj
+    )
+    UPDATE mdx.samples s
+    SET vpanel_id = l.id
+    FROM parsed p
+    JOIN latest l ON l.name = p.base
+    WHERE s.id = p.sid$$;
 END$$;
 
 CREATE VIEW mdx.v_pool_summary AS
@@ -603,7 +647,6 @@ LEFT JOIN mdx.runs r ON r.id = s.run_id;
 CREATE VIEW mdx.vpanels_agg AS
 SELECT
   v.id,
-  v.code,
   v.name,
   v.version,
   v.vaf,
