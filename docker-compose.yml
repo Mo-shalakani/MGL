@@ -22,6 +22,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    user: "1000:17657"
     env_file:
       - docker/app.env.dev
     depends_on:
