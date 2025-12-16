@@ -197,7 +197,7 @@ def main():
             src_stats = reports_src / pool / "Stats" / f"{sample}.gene-report.tsv"
             copy_if_exists(src_stats, REPORTS_DEST_ROOT / pool / "Stats" / src_stats.name, errors, dry_run=args.dry_run)
             # SVs
-            src_svs = reports_src / pool / "SVs" / f"{sample}.SV.vcf.filtered.report"
+            src_svs = reports_src / pool / "SVs" / sample / f"{sample}.SV.vcf.filtered.report"
             copy_if_exists(src_svs, REPORTS_DEST_ROOT / pool / "SVs" / sample / src_svs.name, errors, dry_run=args.dry_run)
             # Variants (nested sample dir)
             src_var = reports_src / pool / "Variants" / sample / f"{sample}.vcf.vaf.report.pass"
