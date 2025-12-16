@@ -803,7 +803,9 @@ def update_sample_thresholds(
         diffs["min_alt"] = {"from": cur["min_alt"], "to": ma_new}
 
     # Optional: update vpanel with constraint check against target_bed
-    if (vp_id_new is None and cur.get("vpanel_id") is not None) or (vp_id_new is not None and vp_id_new != (cur.get("vpanel_id") or None)):
+    pool_status = db.execute(text("SELECT status::text FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).scalar()
+    allow_vpanel_edit = (str(pool_status or '').lower() == 'sequencing')
+    if allow_vpanel_edit and ((vp_id_new is None and cur.get("vpanel_id") is not None) or (vp_id_new is not None and vp_id_new != (cur.get("vpanel_id") or None))):
         # If setting a non-null vpanel, validate exists and allowed for target_bed
         if vp_id_new is not None:
             row = db.execute(text("SELECT allowed_panels FROM mdx.vpanels WHERE id=:id AND active=TRUE"), {"id": vp_id_new}).mappings().first()

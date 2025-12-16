@@ -217,7 +217,8 @@
                 {% elif tb == 'wgs' %}
                   {% set bed_canon = 'WGS' %}
                 {% endif %}
-                <select name="vpanel_id" class="input" style="min-width:12rem;">
+                {% set can_edit_vpanel = pool.status and pool.status|lower == 'sequencing' %}
+                <select name="vpanel_id" class="input" style="min-width:12rem;" {% if not can_edit_vpanel %}disabled title="Locked after sequencing"{% endif %}>
                   <option value="" {% if not s.vpanel_id %}selected{% endif %}>— None —</option>
                   {% for vp in vp_list %}
                     {% set allow = (vp_allowed_map.get(vp.id) or []) %}
@@ -231,6 +232,9 @@
                     {% endif %}
                   {% endfor %}
                 </select>
+                {% if not can_edit_vpanel %}
+                  <div class="muted" style="font-size: 0.85em;">(VPanel locked; pool not in Sequencing)</div>
+                {% endif %}
               </td>
               <td>{{ s.target_bed or '-' }}</td>
               <td>
