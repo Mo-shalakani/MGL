@@ -99,7 +99,6 @@
                 <table class="table">
                   <thead>
                     <tr>
-                      <th>Code</th>
                       <th>Name</th>
                       <th>Version</th>
                       <th>VAF</th>
@@ -112,13 +111,12 @@
                   <tbody>
                   {% for vp in vpanels or [] %}
                     <tr>
-                      <td class="mono">{{ vp.code }}</td>
                       <td>{{ vp.name }}</td>
                       <td class="mono">{{ vp.version }}</td>
                       <td class="mono">{{ '%.3f'|format(vp.vaf) }}</td>
                       <td>
                         {% set genes_text = (vp.genes or []) | join(', ') %}
-                        <a href="#" class="link js-gene-link" data-genes="{{ genes_text }}" data-title="{{ vp.code }} genes" title="View genes">{{ vp.gene_count }}</a>
+                        <a href="#" class="link js-gene-link" data-genes="{{ genes_text }}" data-title="{{ vp.name }} genes" title="View genes">{{ vp.gene_count }}</a>
                       </td>
                       <td class="mono">{{ (vp.allowed_panels or []) | join(', ') }}</td>
                       <td>{% if vp.active %}<span class="badge badge--ok">active</span>{% else %}<span class="badge badge--muted">inactive</span>{% endif %}</td>
@@ -132,10 +130,6 @@
                 <form method="post" action="/vpanels" id="form-create-vpanel">
                   <h4 style="margin-top:0">Add VPanel</h4>
                   <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
-                    <div>
-                      <label class="label" for="vp_code">Code</label>
-                      <input class="input" type="text" id="vp_code" name="code" placeholder="e.g., SOLID_50" required />
-                    </div>
                     <div>
                       <label class="label" for="vp_name">Name</label>
                       <input class="input" type="text" id="vp_name" name="name" placeholder="Human-friendly name (e.g., SOLID Core)" />

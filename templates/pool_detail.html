@@ -214,16 +214,17 @@
                 {% elif tb == 'wgs' %}
                   {% set bed_canon = 'WGS' %}
                 {% endif %}
-                <select name="vpanel" class="input" style="min-width:10rem;">
-                  <option value="" {% if not s.vpanel %}selected{% endif %}>— None —</option>
-                  {% for code in vp_codes %}
-                    {% set allow = (vp_allowed_map.get(code) or []) %}
+                <select name="vpanel_id" class="input" style="min-width:12rem;">
+                  <option value="" {% if not s.vpanel_id %}selected{% endif %}>— None —</option>
+                  {% for vp in vp_list %}
+                    {% set allow = (vp_allowed_map.get(vp.id) or []) %}
+                    {% set label = vp.name ~ ' v' ~ vp.version %}
                     {% if bed_canon in ['RMH200Solid','Haemonc'] %}
                       {% if bed_canon in allow %}
-                        <option value="{{ code }}" {% if s.vpanel == code %}selected{% endif %}>{{ code }}</option>
+                        <option value="{{ vp.id }}" {% if s.vpanel_id == vp.id %}selected{% endif %}>{{ label }}</option>
                       {% endif %}
                     {% else %}
-                      <option value="{{ code }}" {% if s.vpanel == code %}selected{% endif %}>{{ code }}</option>
+                      <option value="{{ vp.id }}" {% if s.vpanel_id == vp.id %}selected{% endif %}>{{ label }}</option>
                     {% endif %}
                   {% endfor %}
                 </select>

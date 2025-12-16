@@ -133,6 +133,7 @@ CREATE TABLE IF NOT EXISTS samples (
   status                sample_status NOT NULL DEFAULT 'queued',
   analysed              BOOLEAN NOT NULL DEFAULT FALSE,
   vpanel                VARCHAR(100),
+  vpanel_id            BIGINT REFERENCES vpanels(id) ON DELETE SET NULL,
   metadata              JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -195,7 +196,6 @@ CREATE INDEX IF NOT EXISTS panel_fail_reports_panel_idx ON panel_fail_reports(pa
 -- - We keep the gene list normalized in vpanel_genes for easy joins.
 CREATE TABLE IF NOT EXISTS vpanels (
   id           BIGSERIAL PRIMARY KEY,
-  code         VARCHAR(100) UNIQUE NOT NULL,  -- short identifier, e.g. "BRCA_GERMLINE"
   name         VARCHAR(200),                  -- human-friendly name (without version suffix)
   version      VARCHAR(20) NOT NULL DEFAULT '1.0', -- semantic version like 1.0, 2.0
   vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,  -- expressed as 0..1
@@ -297,13 +297,14 @@ SELECT
   s.min_freq,
   s.min_alt,
   s.vpanel,
+  s.vpanel_id,
   s.updated_at
 FROM pools p
 JOIN samples s ON s.pool_id = p.id;
 
 CREATE OR REPLACE VIEW v_sample_detail AS
 SELECT
-  s.*,
+  s.*, s.vpanel_id,
   r.run_name
 FROM samples s
 LEFT JOIN runs r ON r.id = s.run_id;

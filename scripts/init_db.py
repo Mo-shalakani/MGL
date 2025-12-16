@@ -373,7 +373,6 @@ CREATE INDEX IF NOT EXISTS panel_fail_reports_panel_idx ON mdx.panel_fail_report
 -- Variant Panels (vpanels)
 CREATE TABLE IF NOT EXISTS mdx.vpanels (
   id           BIGSERIAL PRIMARY KEY,
-  code         VARCHAR(100) UNIQUE NOT NULL,
   name         VARCHAR(200),
   version      VARCHAR(20) NOT NULL DEFAULT '1.0',
   vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,
@@ -414,6 +413,17 @@ BEGIN
     WHERE v.id = sub.id AND (v.genes IS NULL OR cardinality(v.genes) = 0);
     -- Drop legacy table now that data is migrated
     EXECUTE 'DROP TABLE IF EXISTS mdx.vpanel_genes CASCADE';
+  END IF;
+END$$;
+
+-- Drop legacy code column if present (full migration to name+version)
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='code'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels DROP COLUMN code';
   END IF;
 END$$;
 
@@ -512,6 +522,19 @@ DROP VIEW IF EXISTS mdx.v_pool_summary;
 DROP VIEW IF EXISTS mdx.vpanels_agg;
 
 -- Views
+-- Add vpanel_id to samples if missing and backfill from legacy code
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='vpanel_id'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ADD COLUMN vpanel_id BIGINT NULL REFERENCES mdx.vpanels(id) ON DELETE SET NULL';
+    -- Backfill from legacy code column if present
+    EXECUTE 'UPDATE mdx.samples s SET vpanel_id = v.id FROM mdx.vpanels v WHERE s.vpanel IS NOT NULL AND s.vpanel = v.code';
+  END IF;
+END$$;
+
 CREATE VIEW mdx.v_pool_summary AS
 SELECT
   p.id,
@@ -541,6 +564,7 @@ SELECT
   s.min_freq,
   s.min_alt,
   s.vpanel,
+  s.vpanel_id,
   s.updated_at,
   s.external
 FROM mdx.pools p
@@ -564,6 +588,7 @@ SELECT
   s.amp,
   s.del,
   s.vpanel,
+  s.vpanel_id,
   s.external,
   s.status,
   s.analysed,

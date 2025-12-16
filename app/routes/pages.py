@@ -59,14 +59,14 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
         vp_rows = db.execute(
             text(
                 f"""
-                SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.version, v.vaf, v.active,
-                       COALESCE(cardinality(v.genes), 0) AS gene_count,
-                       v.allowed_panels,
-                       v.genes,
-                       v.updated_at
+                SELECT v.id, v.name AS name, v.version, v.vaf, v.active,
+                        COALESCE(cardinality(v.genes), 0) AS gene_count,
+                        v.allowed_panels,
+                        v.genes,
+                        v.updated_at
                 FROM mdx.vpanels v
                 {where_sql}
-                ORDER BY v.active DESC, v.code
+                ORDER BY v.active DESC, v.name, v.version
                 LIMIT 200
                 """
             ),
@@ -98,7 +98,6 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
 @router.post("/vpanels")
 def create_vpanel(
     request: Request,
-    code: str = Form(...),
     name: str | None = Form(None),
     vaf: str = Form(...),
     genes: str = Form(...),  # comma/newline separated
@@ -117,10 +116,6 @@ def create_vpanel(
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
     # Normalize inputs
-    code_n = (code or "").strip()
-    if not code_n:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail="Code is required")
     raw_name = (name or "").strip() or None
 
     # Parse VAF (0..1)
@@ -157,11 +152,6 @@ def create_vpanel(
         raise HTTPException(status_code=400, detail="At least one gene is required")
 
     # Insert vpanel + genes within a transaction
-    # Guard against duplicate code
-    exists = db.execute(text("SELECT 1 FROM mdx.vpanels WHERE code=:c"), {"c": code_n}).scalar()
-    if exists:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=409, detail="A vpanel with this code already exists")
 
     # Normalize allowed_panels values (subset of RMH200Solid, Haemonc)
     ap_norm: list[str] = []
@@ -174,7 +164,7 @@ def create_vpanel(
 
     # Determine base name and version
     import re as _re
-    base_name = raw_name or code_n
+    base_name = raw_name or ""
     version = None
     m = _re.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base_name or "")
     if m:
@@ -197,18 +187,17 @@ def create_vpanel(
     vp_id = db.execute(
         text(
             """
-            INSERT INTO mdx.vpanels (code, name, version, vaf, active, genes, allowed_panels)
-            VALUES (:code, :name, :version, :vaf, :active, :genes, :allowed_panels)
+            INSERT INTO mdx.vpanels (name, version, vaf, active, genes, allowed_panels)
+            VALUES (:name, :version, :vaf, :active, :genes, :allowed_panels)
             RETURNING id
             """
         ),
-        {"code": code_n, "name": base_name, "version": version, "vaf": vaf_f, "active": active_b, "genes": gene_list, "allowed_panels": ap_norm},
+        {"name": base_name, "version": version, "vaf": vaf_f, "active": active_b, "genes": gene_list, "allowed_panels": ap_norm},
     ).scalar_one()
 
     # Audit
     import json as _json
     det = _json.dumps({
-        "code": code_n,
         "name": base_name,
         "version": version,
         "vaf": vaf_f,
@@ -274,6 +263,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
           s.tumour_content,
           COALESCE(q.qc_outcome::text, 'pass') AS qc_outcome,
           COALESCE(s.vpanel, s.target_bed) AS vpanel,
+          s.vpanel_id,
           s.coverage AS cov_threshold,
           s.min_freq,
           s.min_alt,
@@ -293,11 +283,10 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     rows = db.execute(text(sql), {"pid": pool_id})
     samples = [dict(r._mapping) for r in rows]
 
-    # Load active vpanels for inline editing; pass map of code -> allowed_panels
-    vp_rows = db.execute(text("SELECT code, allowed_panels FROM mdx.vpanels WHERE active = TRUE ORDER BY code"))
-    vp_rows = [dict(r._mapping) for r in vp_rows]
-    vp_codes = [r["code"] for r in vp_rows]
-    vp_allowed_map = {r["code"]: (r.get("allowed_panels") or []) for r in vp_rows}
+    # Load active vpanels for inline editing; pass list of {id, name, version} and map id->allowed_panels
+    vp_rows = db.execute(text("SELECT id, name, version, allowed_panels FROM mdx.vpanels WHERE active = TRUE ORDER BY name, version")).mappings().all()
+    vp_list = [dict(r) for r in vp_rows]
+    vp_allowed_map = {int(r["id"]): (r.get("allowed_panels") or []) for r in vp_rows}
 
     # InterOp run summary for this pool's canonical run folder (if any)
     run_summary = None
@@ -366,7 +355,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "user": user,
             "pool": dict(pool_row),
             "samples": samples,
-            "vp_codes": vp_codes,
+            "vp_list": vp_list,
             "vp_allowed_map": vp_allowed_map,
             "run_summary": run_summary,
             "run_lanes": run_lanes,
@@ -695,7 +684,7 @@ def update_sample_thresholds(
     coverage: str | None = Form(None),
     min_freq: str | None = Form(None),
     min_alt: str | None = Form(None),
-    vpanel: str | None = Form(None),
+    vpanel_id: int | None = Form(None),
     csrf_token: str | None = Form(None),
     db: Session = Depends(get_db),
     user = Depends(require_auth),
@@ -710,7 +699,7 @@ def update_sample_thresholds(
 
     # Load current values and ensure sample belongs to pool
     cur = db.execute(
-        text("SELECT id, pool_id, coverage, min_freq, min_alt, vpanel, target_bed FROM mdx.samples WHERE id=:sid AND pool_id=:pid"),
+        text("SELECT id, pool_id, coverage, min_freq, min_alt, vpanel, vpanel_id, target_bed FROM mdx.samples WHERE id=:sid AND pool_id=:pid"),
         {"sid": sample_id, "pid": pool_id},
     ).mappings().first()
     if not cur:
@@ -739,9 +728,7 @@ def update_sample_thresholds(
     cov_new = _parse_float(coverage)
     mf_new = _parse_float(min_freq)
     ma_new = _parse_int(min_alt)
-    vp_new = (vpanel or "").strip()
-    if vp_new == "":
-        vp_new = None
+    vp_id_new = vpanel_id
 
     # Validate ranges if provided
     from fastapi import HTTPException
@@ -766,13 +753,13 @@ def update_sample_thresholds(
         diffs["min_alt"] = {"from": cur["min_alt"], "to": ma_new}
 
     # Optional: update vpanel with constraint check against target_bed
-    if (vp_new is None and cur["vpanel"] is not None) or (vp_new is not None and vp_new != (cur["vpanel"] or None)):
-        # If setting a non-null vpanel, validate code exists and allowed for target_bed
-        if vp_new is not None:
-            row = db.execute(text("SELECT allowed_panels FROM mdx.vpanels WHERE code=:c AND active=TRUE"), {"c": vp_new}).mappings().first()
+    if (vp_id_new is None and cur.get("vpanel_id") is not None) or (vp_id_new is not None and vp_id_new != (cur.get("vpanel_id") or None)):
+        # If setting a non-null vpanel, validate exists and allowed for target_bed
+        if vp_id_new is not None:
+            row = db.execute(text("SELECT allowed_panels FROM mdx.vpanels WHERE id=:id AND active=TRUE"), {"id": vp_id_new}).mappings().first()
             if not row:
                 from fastapi import HTTPException
-                raise HTTPException(status_code=400, detail=f"Unknown or inactive vpanel: {vp_new}")
+                raise HTTPException(status_code=400, detail=f"Unknown or inactive vpanel")
             allowed = set(row.get("allowed_panels") or [])
             # Canonicalize target_bed to RMH200Solid/Haemonc/WGS
             tb_raw = (cur.get("target_bed") or "").strip().lower()
@@ -786,9 +773,9 @@ def update_sample_thresholds(
             # Enforce only when target_bed is one of the special enforced labels
             if bed_canon in ("RMH200Solid", "Haemonc") and bed_canon not in allowed:
                 from fastapi import HTTPException
-                raise HTTPException(status_code=422, detail=f"Selected vpanel '{vp_new}' not allowed for target_bed '{bed_canon}'")
-        updates["vpanel"] = vp_new
-        diffs["vpanel"] = {"from": cur["vpanel"], "to": vp_new}
+                raise HTTPException(status_code=422, detail=f"Selected vpanel not allowed for target_bed '{bed_canon}'")
+        updates["vpanel_id"] = vp_id_new
+        diffs["vpanel_id"] = {"from": cur.get("vpanel_id"), "to": vp_id_new}
 
     if updates:
         sets = ", ".join([f"{k} = :{k}" for k in updates.keys()])
@@ -1235,9 +1222,19 @@ async def upload_samplesheet_root(
     # 1) Validate with package validator (manual upload only)
     from ..validators.validate_samplesheet import SamplesheetValidator  # type: ignore
     error_lines: list[str] = []
-    # Build vpanel -> allowed_panels mapping once for validator checks
-    vp_map_rows = db.execute(text("SELECT code, allowed_panels FROM mdx.vpanels")).mappings().all()
-    vp_allowed_map = {r["code"]: (r["allowed_panels"] or []) for r in vp_map_rows}
+    # Build vpanel mapping for validator: accept both "NAME" and "NAMEvVERSION" keys
+    vp_map_rows = db.execute(text("SELECT name, version, allowed_panels FROM mdx.vpanels")).mappings().all()
+    vp_allowed_map = {}
+    for r in vp_map_rows:
+        nm = (r.get("name") or "").strip()
+        ver = (r.get("version") or "").strip()
+        allow = r.get("allowed_panels") or []
+        if nm:
+            vp_allowed_map[nm] = allow
+            vp_allowed_map[nm.upper()] = allow
+            if ver:
+                vp_allowed_map[f"{nm}v{ver}"] = allow
+                vp_allowed_map[f"{nm.upper()}V{ver}"] = allow
     validator = SamplesheetValidator(vp_allowed_map)
     # Line numbers start at 2 (header is line 1)
     for i, rr in enumerate(rows, start=2):
@@ -1396,13 +1393,29 @@ async def upload_samplesheet_root(
         exists = db.execute(text("SELECT 1 FROM mdx.samples WHERE run_id=:run AND ngs_sample_name=:ngs LIMIT 1"), {"run": rid, "ngs": ngs}).first()
         if exists:
             continue
+        # Resolve vpanel_id from provided vpanel string (supports "NamevVersion" or base name → latest)
+        vpanel_raw = (r.get("vpanel") or "").strip()
+        vpanel_id_val = None
+        if vpanel_raw:
+            import re as _vre
+            base = vpanel_raw
+            ver = None
+            m = _vre.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base)
+            if m:
+                ver = m.group(1)
+                base = _vre.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base).strip()
+            if ver:
+                vpanel_id_val = db.execute(text("SELECT id FROM mdx.vpanels WHERE name=:n AND version=:v LIMIT 1"), {"n": base, "v": ver}).scalar()
+            else:
+                vpanel_id_val = db.execute(text("SELECT id FROM mdx.vpanels WHERE name=:n ORDER BY version DESC LIMIT 1"), {"n": base}).scalar()
+
         db.execute(
             text(
                 """
                 INSERT INTO mdx.samples (
                   run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                  tumour_type, tumour_content, external, status, analysed, vpanel, target_bed, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, :tbed, '{}'::jsonb)
+                  tumour_type, tumour_content, external, status, analysed, vpanel, vpanel_id, target_bed, metadata
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, :vpanel_id, :tbed, '{}'::jsonb)
                 """
             ),
             {
@@ -1413,7 +1426,8 @@ async def upload_samplesheet_root(
                 "tt": tumour_type,
                 "tc": tc,
                 "external": is_external,
-                "vpanel": r.get("vpanel") or None,
+                "vpanel": vpanel_raw or None,
+                "vpanel_id": int(vpanel_id_val) if vpanel_id_val else None,
                 "tbed": r.get("target_bed") or None,
             },
         )
