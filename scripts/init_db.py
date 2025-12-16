@@ -221,8 +221,8 @@ BEGIN
     WHERE n.nspname='mdx' AND t.relname='panels' AND c.contype='u'
   LOOP
     BEGIN
-      -- Escape % for client drivers; server receives %I identifier format
-      EXECUTE format('ALTER TABLE mdx.panels DROP CONSTRAINT %%I', ctext);
+      -- Avoid server-side format() to prevent client placeholder scanning; use quote_ident
+      EXECUTE 'ALTER TABLE mdx.panels DROP CONSTRAINT ' || quote_ident(ctext);
     EXCEPTION WHEN undefined_object THEN
       CONTINUE;
     END;

@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   db:
     # Reuse the same db service definition as base compose
