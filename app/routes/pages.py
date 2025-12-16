@@ -42,19 +42,35 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
 
     # Load Variant Panels (vpanels) for management tab
     try:
+        # Variant panel search: filter by exact gene symbols (comma-separated)
+        vp_gene_query = (request.query_params.get("vp_genes") or "").strip()
+        filters = []
+        params: dict[str, object] = {}
+        if vp_gene_query:
+            # Normalize to uppercase gene symbols, split by comma or whitespace, dedupe
+            parts = [p.strip().upper() for p in vp_gene_query.replace("\n", ",").split(",")]
+            gene_list = [p for p in parts if p]
+            if gene_list:
+                filters.append(
+                    "EXISTS (SELECT 1 FROM unnest(v.genes) AS g WHERE g = ANY(CAST(:glist AS text[])))"
+                )
+                params["glist"] = gene_list
+        where_sql = (" WHERE " + " AND ".join(filters)) if filters else ""
         vp_rows = db.execute(
             text(
-                """
+                f"""
                 SELECT v.id, v.code, COALESCE(v.name, v.code) AS name, v.vaf, v.active,
                        COALESCE(cardinality(v.genes), 0) AS gene_count,
                        v.allowed_panels,
                        v.genes,
                        v.updated_at
                 FROM mdx.vpanels v
+                {where_sql}
                 ORDER BY v.active DESC, v.code
                 LIMIT 200
                 """
-            )
+            ),
+            params,
         ).mappings().all()
         vpanels = [dict(r) for r in vp_rows]
     except Exception:
@@ -70,6 +86,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
             "user": user,
             "pools": pools,
             "vpanels": vpanels,
+            "vp_gene_query": (request.query_params.get("vp_genes") or ""),
             "csrf_token": csrf_token,
             "message": msg,
         },

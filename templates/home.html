@@ -87,6 +87,15 @@
             </div>
             <div class="card__body" style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items:start;">
               <div>
+                <form method="get" action="/" style="margin-bottom:8px; display:flex; gap:8px; align-items:center;">
+                  <input type="hidden" name="select_tab" value="vpanels" />
+                  <label class="label" for="vp_genes" style="margin:0;">Search genes</label>
+                  <input class="input" type="text" id="vp_genes" name="vp_genes" placeholder="e.g., TP53, EGFR, BRCA1" value="{{ vp_gene_query or '' }}" style="max-width: 400px;" />
+                  <button class="btn btn--small" type="submit">Search</button>
+                  {% if vp_gene_query %}
+                    <a class="btn btn--small btn--ghost" href="/?select_tab=vpanels">Clear</a>
+                  {% endif %}
+                </form>
                 <table class="table">
                   <thead>
                     <tr>
