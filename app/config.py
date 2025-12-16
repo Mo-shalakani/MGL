@@ -89,6 +89,8 @@ class Settings:
     report_generator_enabled: bool = os.getenv("REPORT_GENERATOR_ENABLED", "true").lower() == "true"
     report_generator_root: str = os.getenv("REPORT_GENERATOR_ROOT", "/ext/report_generator")
     report_generator_timeout_seconds: int = int(os.getenv("REPORT_GENERATOR_TIMEOUT_SECONDS", "300"))
+    # Report formatter output root (parent of 001.reports)
+    report_formatter_root: str = os.getenv("REPORT_FORMATTER_ROOT", "/data")
 
     # Resources root (BEDs and other static assay files)
     resources_root: str = os.getenv("RESOURCES_LOCATION", "/app/7.resources")

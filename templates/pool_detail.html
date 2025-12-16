@@ -183,8 +183,6 @@
             <th><a href="/pools/{{ pool.id }}?sort=origin&dir={{ 'asc' if sort_key!='origin' or sort_dir=='desc' else 'desc' }}">Origin</a></th>
             {# Status column intentionally hidden for now #}
             <th>Tumour</th>
-            <th>Genelist</th>
-            <th>Report</th>
             <th><a href="/pools/{{ pool.id }}?sort=tumour_content&dir={{ 'asc' if sort_key!='tumour_content' or sort_dir=='desc' else 'desc' }}">% Content</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=vpanel&dir={{ 'asc' if sort_key!='vpanel' or sort_dir=='desc' else 'desc' }}">VPanel</a></th>
             <th>Target Bed</th>
@@ -203,10 +201,6 @@
             <td>{{ 'Technical' if s.external else 'Clinical' }}</td>
             {# Status cell hidden #}
             <td>{{ s.tumour_type or '-' }}</td>
-            {% set sid_label = (s.molecular_sample_id or '')|trim or (s.ngs_sample_name or '')|trim or (s.sample_id | string) %}
-            {% set st = proc_status.get(sid_label) or {} %}
-            <td>{% if st.get('genelist_ok') %}<span class="badge badge--ok">ok</span>{% elif st %}<span class="badge badge--warn">err</span>{% else %}<span class="badge badge--muted">—</span>{% endif %}</td>
-            <td>{% if st.get('report_ok') %}<span class="badge badge--ok">ok</span>{% elif st %}<span class="badge badge--warn">err</span>{% else %}<span class="badge badge--muted">—</span>{% endif %}</td>
             <td>{{ s.tumour_content or '-' }}</td>
             <form method="post" action="/pools/{{ pool.id }}/samples/{{ s.sample_id }}/thresholds" style="contents;">
               <td>
@@ -256,6 +250,41 @@
           {% endfor %}
         </tbody>
       </table>
+      {% if proc_status and proc_status|length > 0 %}
+      <section class="card" style="margin-top:12px;">
+        <div class="card__header">
+          <h3 class="card__title">Processing Status</h3>
+          <p class="muted">Genelist export and report generation per sample (latest run).</p>
+        </div>
+        <div class="card__body">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Sample</th>
+                <th>Genelist</th>
+                <th>Report</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for s in samples %}
+                {% set sid_label = (s.molecular_sample_id or '')|trim or (s.ngs_sample_name or '')|trim or (s.sample_id | string) %}
+                {% set st = proc_status.get(sid_label) %}
+                {% if st %}
+                <tr>
+                  <td class="mono">{{ sid_label }}</td>
+                  <td>{% if st.get('genelist_ok') %}<span class="badge badge--ok">ok</span>{% else %}<span class="badge badge--warn">err</span>{% endif %}</td>
+                  <td>{% if st.get('report_ok') %}<span class="badge badge--ok">ok</span>{% else %}<span class="badge badge--warn">err</span>{% endif %}</td>
+                </tr>
+                {% endif %}
+              {% endfor %}
+              {% if proc_status|length == 0 %}
+                <tr><td colspan="3" class="muted">No processing results yet.</td></tr>
+              {% endif %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endif %}
     </div>
   </section>
 {% endblock %}
