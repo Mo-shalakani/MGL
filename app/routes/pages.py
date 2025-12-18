@@ -5,6 +5,7 @@ from fastapi import UploadFile, File
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from pathlib import Path
+from datetime import datetime
 
 from ..db import get_db
 from ..config import get_settings
@@ -1220,6 +1221,59 @@ async def upload_samplesheet_root(
     # Parse CSV from uploaded file (utf-8-sig), skipping comment lines starting with '#'
     import csv, io, re
     content = await file.read()
+
+    # Enforce filename convention and preserve exact filename on disk
+    orig_name = (file.filename or "").strip()
+    # Basic sanitization: strip path separators to avoid directory traversal
+    safe_name = (orig_name or "samplesheet.hpc.csv").replace("/", "_").replace("\\", "_")
+    if not safe_name.lower().endswith(".hpc.csv"):
+        # Friendly error: require the .hpc.csv naming convention
+        sql = (
+            """
+            SELECT p.id, p.pool_code, p.name, p.status, p.pipeline, p.run_folder_id,
+                   COALESCE(v.sample_count, 0) AS sample_count, v.last_run_at
+            FROM mdx.pools p
+            LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
+            ORDER BY p.pool_code
+            LIMIT 50
+            """
+        )
+        p_rows = db.execute(text(sql))
+        pools = [dict(r._mapping) for r in p_rows]
+        csrf = ensure_csrf_cookie(request)
+        resp = templates.TemplateResponse(
+            "home.html",
+            {
+                "request": request,
+                "user": user,
+                "pools": pools,
+                "csrf_token": csrf,
+                "message": None,
+                "error_popup": "Filename must end with .hpc.csv",
+                "select_tab": "upload",
+            },
+        )
+        from ..security.csrf import CSRF_COOKIE_NAME as _CN
+        resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+        return resp
+
+    # Save the uploaded file to configured samplesheets_root for traceability/reuse
+    # Teaching note:
+    # - Preserve exact filename provided by the user (sanitized).
+    # - Path root is configurable via Settings.samplesheets_root (see app/config.py).
+    saved_path_str: str | None = None
+    try:
+        settings = get_settings()
+        root = Path(settings.samplesheets_root)
+        root.mkdir(parents=True, exist_ok=True)
+        dest = root / safe_name
+        with dest.open("wb") as fh:
+            fh.write(content)
+        saved_path_str = str(dest)
+    except Exception:
+        # Non-fatal: proceed with in-memory import even if saving fails
+        saved_path_str = None
+
     text_io = io.StringIO(content.decode("utf-8-sig", errors="replace"))
 
     def norm_key(k: str) -> str:
@@ -1495,14 +1549,17 @@ async def upload_samplesheet_root(
         inserted += 1
 
     # Audit
-    det = _json.dumps({
+    det_obj = {
         "filename": file.filename,
         "pipeline": pipeline_type,
         "rows": len(rows),
         "runs": len(run_names),
         "effective_pool": effective_pool_code,
         "by": user.get("email") or "user",
-    })
+    }
+    if saved_path_str:
+        det_obj["saved_path"] = saved_path_str
+    det = _json.dumps(det_obj)
     db.execute(
         text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'upload_samplesheet', CAST(:det AS jsonb))"),
         {"uid": user.get("id"), "pid": target_pool_id, "det": det},
