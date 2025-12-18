@@ -81,6 +81,9 @@ def import_pool(
     settings = get_settings()
     pool = req.pool_code
     results: Dict[str, Any] = {"pool": pool}
+    # Resolve pool_id for audit context if present
+    pool_id_row = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": pool}).mappings().first()
+    pool_id: Optional[int] = int(pool_id_row["id"]) if pool_id_row else None
 
     # MultiQC import
     if req.import_multiqc:
@@ -125,6 +128,22 @@ def import_pool(
                 _extract_and_upsert_metrics(db, imp)
                 results["multiqc"] = {"import_id": imp, "samples_seen": len(names), "samples_matched": matched}
             except Exception as e:
+                # Best-effort audit for failure (requires pool context)
+                if pool_id is None:
+                    pid_row = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": pool}).mappings().first()
+                    pool_id_local = int(pid_row["id"]) if pid_row else None
+                else:
+                    pool_id_local = pool_id
+                if pool_id_local is not None:
+                    det = json_dumps({"ok": False, "pool_code": pool, "stage": "multiqc", "error": str(e)})
+                    try:
+                        db.execute(
+                            text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (NULL, 'pool', :pid, 'pool_qc_import', CAST(:det AS jsonb))"),
+                            {"pid": pool_id_local, "det": det},
+                        )
+                        db.commit()
+                    except Exception:
+                        db.rollback()
                 raise HTTPException(status_code=400, detail=f"MultiQC import failed: {e}")
         else:
             results["multiqc"] = {"skipped": True, "reason": f"Not found: {mqc_path}"}
@@ -177,6 +196,21 @@ def import_pool(
             )
         except Exception as e:
             status_update = {"ok": False, "error": str(e)}
+
+    # Success audit: summarize QC imports for the pool
+    try:
+        if pool_id is None:
+            pid_row = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": pool}).mappings().first()
+            pool_id = int(pid_row["id"]) if pid_row else None
+        if pool_id is not None:
+            det = json_dumps({"ok": True, "pool_code": pool, **results, "status_update": status_update})
+            db.execute(
+                text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (NULL, 'pool', :pid, 'pool_qc_import', CAST(:det AS jsonb))"),
+                {"pid": pool_id, "det": det},
+            )
+    except Exception:
+        # Do not block on audit failure
+        pass
 
     db.commit()
     return {"ok": True, **results, "status_update": status_update}
@@ -415,39 +449,60 @@ def import_interop(
         raise HTTPException(status_code=404, detail=f"Run folder not found: {run_path}")
 
     # Defer to the same extraction lib used by the CLI script (inline minimal impl)
+    run_name = run_path.name
     try:
         from interop import py_interop_run_metrics, py_interop_summary
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"interop library missing: {e}")
-
-    rm = py_interop_run_metrics.run_metrics()
-    try:
+        rm = py_interop_run_metrics.run_metrics()
         rm.read(str(run_path))
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Failed to read InterOp metrics: {e}")
-    summary = py_interop_summary.run_summary()
-    py_interop_summary.summarize_run_metrics(rm, summary)
+        summary = py_interop_summary.run_summary()
+        py_interop_run_summary = py_interop_summary  # alias for lint
+        py_interop_run_summary.summarize_run_metrics(rm, summary)
 
-    # Find/create pool and run
-    run_name = run_path.name
-    pool_id = None
-    if req.pool_code:
-        pid = db.execute(
-            text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
-            {"c": req.pool_code, "n": req.pool_code},
+        # Find/create pool and run
+        pool_id = None
+        if req.pool_code:
+            pid = db.execute(
+                text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
+                {"c": req.pool_code, "n": req.pool_code},
+            ).scalar()
+            if pid is None:
+                pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).scalar_one()
+            pool_id = int(pid)
+        rid = db.execute(
+            text("INSERT INTO mdx.runs (run_name, pool_id, analysed) VALUES (:r, :pool, TRUE) ON CONFLICT (run_name) DO NOTHING RETURNING id"),
+            {"r": run_name, "pool": pool_id},
         ).scalar()
-        if pid is None:
-            pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).scalar_one()
-        pool_id = int(pid)
-    rid = db.execute(
-        text("INSERT INTO mdx.runs (run_name, pool_id, analysed) VALUES (:r, :pool, TRUE) ON CONFLICT (run_name) DO NOTHING RETURNING id"),
-        {"r": run_name, "pool": pool_id},
-    ).scalar()
-    if rid is None:
-        rid = db.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": run_name}).scalar_one()
-    if pool_id is not None:
-        db.execute(text("UPDATE mdx.runs SET pool_id=:p WHERE run_name=:r AND (pool_id IS DISTINCT FROM :p)"), {"p": pool_id, "r": run_name})
-        db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": run_name, "pid": pool_id})
+        if rid is None:
+            rid = db.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": run_name}).scalar_one()
+        if pool_id is not None:
+            db.execute(text("UPDATE mdx.runs SET pool_id=:p WHERE run_name=:r AND (pool_id IS DISTINCT FROM :p)"), {"p": pool_id, "r": run_name})
+            db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": run_name, "pid": pool_id})
+    except Exception as e:
+        # Failure audit (best-effort): attach to run if present, else pool
+        try:
+            rid_row = db.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": run_name}).mappings().first()
+            if rid_row:
+                det = json_dumps({"ok": False, "run_folder": run_name, "error": str(e)})
+                db.execute(
+                    text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (NULL, 'run', :rid, 'interop_import', CAST(:det AS jsonb))"),
+                    {"rid": int(rid_row["id"]), "det": det},
+                )
+                db.commit()
+            elif req.pool_code:
+                pid_row = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).mappings().first()
+                if pid_row:
+                    det = json_dumps({"ok": False, "run_folder": run_name, "pool_code": req.pool_code, "error": str(e)})
+                    db.execute(
+                        text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (NULL, 'pool', :pid, 'interop_import', CAST(:det AS jsonb))"),
+                        {"pid": int(pid_row["id"]), "det": det},
+                    )
+                    db.commit()
+        except Exception:
+            db.rollback()
+        # Re-raise as HTTP error preserving message
+        if isinstance(e, HTTPException):
+            raise
+        raise HTTPException(status_code=400, detail=f"InterOp import failed: {e}")
 
     def _call_getter(obj: Any, name: str) -> Any:
         try_names = [name, name.replace("_pct", "_percent"), name.replace("percent_", "pct_")]
@@ -780,6 +835,26 @@ def import_interop_lanes(
                 )
             except Exception as e:
                 status_update = {"ok": False, "error": str(e)}
+
+    # Success audit: log interop import for this run
+    try:
+        rid_row = db.execute(text("SELECT id, pool_id FROM mdx.runs WHERE run_name=:r"), {"r": run_name}).mappings().first()
+        if rid_row:
+            det = json_dumps({
+                "ok": True,
+                "run_folder": run_name,
+                "run_id": int(rid_row["id"]),
+                "pool_id": (int(rid_row["pool_id"]) if rid_row["pool_id"] is not None else None),
+                "lanes_upserted": inserted,
+                "status_update": status_update,
+            })
+            db.execute(
+                text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (NULL, 'run', :rid, 'interop_import', CAST(:det AS jsonb))"),
+                {"rid": int(rid_row["id"]), "det": det},
+            )
+    except Exception:
+        # Don't block on audit logging
+        pass
 
     db.commit()
     return {"ok": True, "run_folder": run_name, "lanes_upserted": inserted, "status_update": status_update}
