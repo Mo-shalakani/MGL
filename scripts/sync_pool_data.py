@@ -149,8 +149,8 @@ def main():
         if not run_id:
             continue
         # InterOp bins (*.bin) directly under InterOp (no recursion)
-        src_interop = runs_src / run_id / "Interop"
-        dst_interop = RUNS_DEST_ROOT / run_id / "Interop"
+        src_interop = runs_src / run_id / "InterOp"
+        dst_interop = RUNS_DEST_ROOT / run_id / "InterOp"
         n = copy_nonrecursive(src_interop, "*.bin", dst_interop, errors, dry_run=args.dry_run)
         if n:
             copied.append(f"runs {run_id}: InterOp *.bin x{n}")
