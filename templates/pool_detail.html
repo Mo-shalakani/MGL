@@ -314,14 +314,20 @@
             const wrap = document.createElement('div');
             wrap.id = 'proc-status-modal';
             wrap.className = 'modal';
+            // Fallback inline overlay styles so it still pops if CSS cache is stale
+            wrap.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; z-index:1000; backdrop-filter:saturate(120%) blur(1px);';
+
             const card = document.createElement('div');
             card.className = 'card modal__card';
+            // Fallback dialog sizing/layout
+            card.style.cssText = 'width:92%; max-width:1000px; max-height:90vh; display:flex; flex-direction:column;';
+
             card.innerHTML = `
-              <div class="card__header modal__header">
+              <div class="card__header modal__header" style="display:flex; align-items:center; justify-content:space-between;">
                 <h3 class="card__title modal__title">Processing Status</h3>
                 <button type="button" class="modal__close js-close" aria-label="Close processing status">✕</button>
               </div>
-              <div class="card__body modal__body">${content.innerHTML}</div>
+              <div class="card__body modal__body" style="overflow:auto;">${content.innerHTML}</div>
               <div class="card__footer" style="display:flex; justify-content:flex-end; gap:8px;">
                 <button class="btn btn--small js-close" type="button">Close</button>
               </div>
