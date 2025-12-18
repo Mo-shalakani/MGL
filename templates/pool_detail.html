@@ -313,21 +313,25 @@
           btn.addEventListener('click', function(){
             const wrap = document.createElement('div');
             wrap.id = 'proc-status-modal';
-            wrap.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; z-index:1000; backdrop-filter:saturate(120%) blur(1px);';
+            wrap.className = 'modal';
             const card = document.createElement('div');
-            card.className = 'card';
-            card.style.cssText = 'max-width: 1000px; width: 92%; background:#111; color:#f5f5f5; border:1px solid #2a2a2a; box-shadow: 0 10px 30px rgba(0,0,0,0.6);';
+            card.className = 'card modal__card';
             card.innerHTML = `
-              <div class="card__header"><h3 class="card__title" style="color:#fff;">Processing Status</h3></div>
-              <div class="card__body">${content.innerHTML}</div>
+              <div class="card__header modal__header">
+                <h3 class="card__title modal__title">Processing Status</h3>
+                <button type="button" class="modal__close js-close" aria-label="Close processing status">✕</button>
+              </div>
+              <div class="card__body modal__body">${content.innerHTML}</div>
               <div class="card__footer" style="display:flex; justify-content:flex-end; gap:8px;">
                 <button class="btn btn--small js-close" type="button">Close</button>
               </div>
             `;
             wrap.appendChild(card);
-            function close(){ document.body.removeChild(wrap); }
+            function close(){ if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap); document.removeEventListener('keydown', onKey); }
+            function onKey(e){ if (e.key === 'Escape') close(); }
             wrap.addEventListener('click', (e)=>{ if(e.target===wrap) close(); });
-            card.querySelector('.js-close').addEventListener('click', close);
+            card.querySelectorAll('.js-close').forEach(el => el.addEventListener('click', close));
+            document.addEventListener('keydown', onKey);
             document.body.appendChild(wrap);
           });
         })();
