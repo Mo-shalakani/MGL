@@ -10,6 +10,7 @@ Teaching note:
 """
 
 from fastapi import FastAPI
+import logging
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.staticfiles import StaticFiles
 
@@ -55,6 +56,25 @@ def healthcheck():
 @app.on_event("startup")
 async def _on_startup():
     # Teaching note: kick off background watchers and other async initializers here.
+    # Log versions of key scientific libs to aid debugging binary compat issues
+    log = logging.getLogger("marsgen.app")
+    try:
+        import numpy as _np  # type: ignore
+        log.info("numpy version: %s", getattr(_np, "__version__", "unknown"))
+    except Exception as e:
+        log.exception("numpy import/version failed: %s", e)
+    try:
+        import pandas as _pd  # type: ignore
+        log.info("pandas version: %s", getattr(_pd, "__version__", "unknown"))
+    except Exception as e:
+        log.exception("pandas import/version failed: %s", e)
+    try:
+        import interop as _interop  # type: ignore
+        ver = getattr(_interop, "__version__", None)
+        log.info("interop version: %s", ver if ver is not None else "unknown")
+    except Exception as e:
+        # Do not block startup; watcher will also report import errors
+        log.exception("interop import/version failed: %s", e)
     await start_runs_watcher(app)
     await start_pipeline_watcher(app)
 
