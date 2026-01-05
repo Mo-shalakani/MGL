@@ -35,3 +35,33 @@ def _fmt_dt(value):
 
 templates = Jinja2Templates(directory="templates")
 templates.env.filters["fmt_dt"] = _fmt_dt
+
+
+def _fmt_num(value, max_decimals: int = 4) -> str:
+    """Format numbers compactly by trimming trailing zeros.
+
+    Examples:
+    - 0.0500 -> "0.05"
+    - 0.0505 -> "0.0505"
+    - None   -> ""
+
+    Teaching note:
+    - Keep display concise while preserving precision when present.
+    - Use max_decimals to cap precision without showing long floats.
+    """
+    if value is None:
+        return ""
+    try:
+        f = float(value)
+    except Exception:
+        # Fallback to string if not numeric
+        return str(value)
+    try:
+        s = f"{f:.{max_decimals}f}"
+        s = s.rstrip("0").rstrip(".")
+        # Ensure "0" stays "0" and not empty
+        return s if s != "" else "0"
+    except Exception:
+        return str(value)
+
+templates.env.filters["fmt_num"] = _fmt_num

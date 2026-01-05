@@ -241,7 +241,7 @@
                 <input class="input" style="width: 5rem;" type="number" name="coverage" step="0.01" min="0" max="1" value="{{ s.cov_threshold if s.cov_threshold is not none else '' }}" placeholder="0.85" />
               </td>
               <td>
-                <input class="input" style="width: 5rem;" type="number" name="min_freq" step="0.01" min="0" max="1" value="{{ s.min_freq if s.min_freq is not none else '' }}" placeholder="0.05" />
+                <input class="input" style="width: 5rem;" type="number" name="min_freq" step="0.01" min="0" max="1" value="{{ s.min_freq|fmt_num if s.min_freq is not none else '' }}" placeholder="0.05" />
               </td>
               <td>
                 <div style="display:flex; gap:6px; align-items:center;">
