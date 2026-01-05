@@ -795,13 +795,22 @@ def update_sample_thresholds(
     diffs = {}
     if cov_new is not None and (cur["coverage"] is None or float(cur["coverage"]) != cov_new):
         updates["coverage"] = cov_new
-        diffs["coverage"] = {"from": cur["coverage"], "to": cov_new}
+        diffs["coverage"] = {
+            "from": (float(cur["coverage"]) if cur["coverage"] is not None else None),
+            "to": cov_new,
+        }
     if mf_new is not None and (cur["min_freq"] is None or float(cur["min_freq"]) != mf_new):
         updates["min_freq"] = mf_new
-        diffs["min_freq"] = {"from": cur["min_freq"], "to": mf_new}
+        diffs["min_freq"] = {
+            "from": (float(cur["min_freq"]) if cur["min_freq"] is not None else None),
+            "to": mf_new,
+        }
     if ma_new is not None and (cur["min_alt"] is None or int(cur["min_alt"]) != ma_new):
         updates["min_alt"] = ma_new
-        diffs["min_alt"] = {"from": cur["min_alt"], "to": ma_new}
+        diffs["min_alt"] = {
+            "from": (int(cur["min_alt"]) if cur["min_alt"] is not None else None),
+            "to": ma_new,
+        }
 
     # Optional: update vpanel with constraint check against target_bed
     pool_status = db.execute(text("SELECT status::text FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).scalar()
@@ -828,7 +837,11 @@ def update_sample_thresholds(
                 from fastapi import HTTPException
                 raise HTTPException(status_code=422, detail=f"Selected vpanel not allowed for target_bed '{bed_canon}'")
         updates["vpanel_id"] = vp_id_new
-        diffs["vpanel_id"] = {"from": cur.get("vpanel_id"), "to": vp_id_new}
+        old_vp = cur.get("vpanel_id")
+        diffs["vpanel_id"] = {
+            "from": (int(old_vp) if old_vp is not None else None),
+            "to": (int(vp_id_new) if vp_id_new is not None else None),
+        }
 
     if updates:
         sets = ", ".join([f"{k} = :{k}" for k in updates.keys()])

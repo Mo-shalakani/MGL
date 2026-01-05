@@ -241,13 +241,13 @@
                 <input class="input" style="width: 5rem;" type="number" name="coverage" step="0.01" min="0" max="1" value="{{ s.cov_threshold if s.cov_threshold is not none else '' }}" placeholder="0.85" />
               </td>
               <td>
-                <input class="input" style="width: 5rem;" type="number" name="min_freq" step="0.0001" min="0" max="1" value="{{ s.min_freq if s.min_freq is not none else '' }}" placeholder="0.05" />
+                <input class="input" style="width: 5rem;" type="number" name="min_freq" step="0.01" min="0" max="1" value="{{ s.min_freq if s.min_freq is not none else '' }}" placeholder="0.05" />
               </td>
               <td>
                 <div style="display:flex; gap:6px; align-items:center;">
                   <input class="input" style="width: 4rem;" type="number" name="min_alt" step="1" min="0" value="{{ s.min_alt if s.min_alt is not none else '' }}" placeholder="5" />
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                  <button class="btn btn--small" type="submit">Save</button>
+                  <button class="btn btn--small" type="submit" formnovalidate>Save</button>
                 </div>
               </td>
             </form>
