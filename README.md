@@ -129,6 +129,21 @@ Useful commands
 - Remove services and data (destructive): `docker compose down -v` and remove `./docker/db/data/pgdata`
 - Health endpoint: http://localhost:8787/healthz
 
+Postgres access (psql)
+- Interactive shell (prod compose):
+  - `docker compose -f docker-compose.prod.yml exec db psql -U mdx -d mdx`
+- One-off SQL (prod compose):
+  - `docker compose -f docker-compose.prod.yml exec db psql -U mdx -d mdx -c "SELECT NOW();"`
+- Interactive shell (dev compose):
+  - `docker compose exec db psql -U mdx -d mdx`
+- From host (requires local psql):
+  - `psql -h localhost -p 5432 -U mdx -d mdx`
+- Handy psql commands once inside:
+  - List schemas: `\dn`
+  - List tables: `\dt`
+  - Describe table: `\d mdx.samples`
+  - Quit: `\q`
+
 Panels CLI (API-backed)
 - Manage assay panels (versioned) and BEDs via API (no UI):
   - List panels:
