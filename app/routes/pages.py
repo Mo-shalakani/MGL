@@ -123,8 +123,8 @@ def generate_pool(
     from datetime import datetime as _dt
     year = _dt.utcnow().year
     next_run_num = db.execute(text("SELECT COALESCE(MAX(id), 0) + 1 FROM mdx.runs")).scalar_one()
-    # Format as 4 digits with zero padding
-    code = f"{year}{int(next_run_num):04d}"
+    # Format as 4 digits with zero padding and prepend 'Pool_'
+    code = f"Pool_{year}{int(next_run_num):04d}"
 
     # Ensure uniqueness against existing pools; if collision, bump the suffix until free
     # (Rare, but safe and deterministic within this request.)
@@ -141,7 +141,7 @@ def generate_pool(
             break
         # Collision: advance suffix and try again
         next_run_num = int(next_run_num) + 1
-        code = f"{year}{int(next_run_num):04d}"
+        code = f"Pool_{year}{int(next_run_num):04d}"
         tries += 1
 
     if pool_id is None:
