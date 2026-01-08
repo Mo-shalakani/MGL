@@ -775,17 +775,25 @@ def delete_pool(
         from fastapi import HTTPException
         raise HTTPException(status_code=409, detail="Only pools in 'sequencing' can be deleted")
 
-    # Delete associated samples for this pool
+    # Clean slate: remove data rows but keep the pool entry (preserve Pool_ID)
+    # 1) Delete samples for this pool
     db.execute(text("DELETE FROM mdx.samples WHERE pool_id = :pid"), {"pid": pool_id})
-    # Delete the pool itself
-    db.execute(text("DELETE FROM mdx.pools WHERE id = :pid"), {"pid": pool_id})
+    # 2) Delete runs linked to this pool (samples already removed)
+    db.execute(text("DELETE FROM mdx.runs WHERE pool_id = :pid"), {"pid": pool_id})
+    # 3) Reset pool fields to pre-import state
+    db.execute(
+        text(
+            "UPDATE mdx.pools SET run_folder_id = NULL, pipeline = NULL, status = 'sequencing'::mdx.pool_status, name = COALESCE(NULLIF(name,''), pool_code) WHERE id = :pid"
+        ),
+        {"pid": pool_id},
+    )
 
     # Audit log
     import json as _json
     det = _json.dumps({"by": user.get("email") or "user", "pool_code": prow["pool_code"]})
     db.execute(
         text(
-            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'delete_pool', CAST(:det AS jsonb))"
+            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'reset_pool', CAST(:det AS jsonb))"
         ),
         {"uid": user.get("id"), "pid": pool_id, "det": det},
     )
@@ -793,7 +801,7 @@ def delete_pool(
 
     # Redirect to home with a message
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/?msg=pool_deleted", status_code=303)
+    return RedirectResponse(url=f"/?msg=pool_reset", status_code=303)
 
 
 @router.post("/pools/{pool_id}/samples/{sample_id}/thresholds")
