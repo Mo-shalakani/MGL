@@ -273,9 +273,13 @@ def _parse_samplesheet_csv(path: Path) -> list[dict]:
         rdr = csv.DictReader(NoComment(fh))
         for r in rdr:
             nr: dict[str, str] = {}
+            orig_map: Dict[str, str] = {}
             for k, v in r.items():
                 nk = norm_key(k)
                 nr[nk] = v
+                if nk not in orig_map:
+                    orig_map[nk] = k
+            nr["__orig_headers"] = orig_map
             rows.append(nr)
     return rows
 
@@ -415,13 +419,28 @@ def import_samplesheet(
         if exists:
             continue
 
+        # Build metadata: capture all fields not mapped to typed columns; include empty values
+        used_keys = {
+            "run_id","pool_id","proj_id","samp_id","samp_name","tumour_type","tumour_content","vpanel","target_bed"
+        }
+        md: Dict[str, Dict[str, str]] = {}
+        orig_map = r.get("__orig_headers") or {}
+        for k, v in r.items():
+            if k == "__orig_headers" or k in used_keys:
+                continue
+            md[k] = {
+                "value": (v if v is not None else ""),
+                "source": orig_map.get(k, k),
+                "source_norm": k,
+            }
+
         db.execute(
             text(
                 """
                 INSERT INTO samples (
                   run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
                   tumour_type, tumour_content, external, status, analysed, vpanel, target_bed, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, :tbed, '{}'::jsonb)
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, :tbed, CAST(:metadata AS jsonb))
                 """
             ),
             {
@@ -434,6 +453,7 @@ def import_samplesheet(
                 "external": is_external,
                 "vpanel": r.get("vpanel") or None,
                 "tbed": r.get("target_bed") or None,
+                "metadata": json.dumps(md),
             },
         )
         inserted += 1
@@ -1008,13 +1028,28 @@ def import_full(
         exists = db.execute(text("SELECT 1 FROM mdx.samples WHERE run_id=:run AND ngs_sample_name=:ngs LIMIT 1"), {"run": rid, "ngs": ngs}).first()
         if exists:
             continue
+        # Build metadata: capture all fields not mapped to typed columns; include empty values
+        used_keys = {
+            "run_id","pool_id","proj_id","samp_id","samp_name","tumour_type","tumour_content","vpanel","target_bed"
+        }
+        md: Dict[str, Dict[str, str]] = {}
+        orig_map = r.get("__orig_headers") or {}
+        for k, v in r.items():
+            if k == "__orig_headers" or k in used_keys:
+                continue
+            md[k] = {
+                "value": (v if v is not None else ""),
+                "source": orig_map.get(k, k),
+                "source_norm": k,
+            }
+
         db.execute(
             text(
                 """
                 INSERT INTO mdx.samples (
                   run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
                   tumour_type, tumour_content, vpanel, target_bed, status, analysed, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :vpanel, :tbed, 'processing', TRUE, '{}'::jsonb)
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :vpanel, :tbed, 'processing', TRUE, CAST(:metadata AS jsonb))
                 """
             ),
             {
@@ -1026,6 +1061,7 @@ def import_full(
                 "tc": tc,
                 "vpanel": r.get("vpanel") or None,
                 "tbed": r.get("target_bed") or None,
+                "metadata": json.dumps(md),
             },
         )
         inserted_samples += 1

@@ -1416,9 +1416,14 @@ async def upload_samplesheet_root(
     rows: list[dict] = []
     for r in rdr:
         nr: dict[str, str] = {}
+        orig_map: dict[str, str] = {}
         for k, v in r.items():
             nk = norm_key(k)
             nr[nk] = v
+            # Track original header for provenance
+            if nk not in orig_map:
+                orig_map[nk] = k
+        nr["__orig_headers"] = orig_map
         rows.append(nr)
 
     # Normalize/override pool_id in each row to match effective pool code (canonical)
@@ -1646,13 +1651,29 @@ async def upload_samplesheet_root(
             else:
                 vpanel_id_val = db.execute(text("SELECT id FROM mdx.vpanels WHERE name=:n ORDER BY version DESC LIMIT 1"), {"n": base}).scalar()
 
+        # Build metadata: capture all fields not mapped to typed columns; include empty values
+        used_keys = {
+            "run_id","pool_id","proj_id","samp_id","samp_name","tumour_type","tumour_content",
+            "vpanel","target_bed","vpanel_id"
+        }
+        md: dict[str, dict] = {}
+        orig_map = r.get("__orig_headers") or {}
+        for k, v in r.items():
+            if k == "__orig_headers" or k in used_keys:
+                continue
+            md[k] = {
+                "value": (v if v is not None else ""),
+                "source": orig_map.get(k, k),
+                "source_norm": k,
+            }
+
         db.execute(
             text(
                 """
                 INSERT INTO mdx.samples (
                   run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
                   tumour_type, tumour_content, external, status, analysed, vpanel, vpanel_id, target_bed, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, :vpanel_id, :tbed, '{}'::jsonb)
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, :vpanel_id, :tbed, CAST(:metadata AS jsonb))
                 """
             ),
             {
@@ -1666,6 +1687,7 @@ async def upload_samplesheet_root(
                 "vpanel": vpanel_raw or None,
                 "vpanel_id": int(vpanel_id_val) if vpanel_id_val else None,
                 "tbed": r.get("target_bed") or None,
+                "metadata": _json.dumps(md),
             },
         )
         inserted += 1
