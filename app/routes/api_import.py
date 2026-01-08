@@ -135,9 +135,9 @@ def import_pool(
                 results["multiqc"] = {"import_id": imp, "samples_seen": len(names), "samples_matched": matched}
             except Exception as e:
                 # Best-effort audit for failure (requires pool context)
-        if pool_id is None:
-            pid_row = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": pool}).mappings().first()
-            pool_id_local = int(pid_row["id"]) if pid_row else None
+                if pool_id is None:
+                    pid_row = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": pool}).mappings().first()
+                    pool_id_local = int(pid_row["id"]) if pid_row else None
                 else:
                     pool_id_local = pool_id
                 if pool_id_local is not None:
