@@ -1297,7 +1297,7 @@ async def upload_samplesheet_root(
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
     # Validate pipeline selection
-    allowed = {"Somatic", "cfDNA", "RNA", "Mixed"}
+    allowed = {"Somatic", "cfDNA", "RNA", "Mixed", "Germline"}
     if pipeline_type not in allowed:
         from fastapi import HTTPException
         raise HTTPException(status_code=422, detail="Invalid pipeline type")
