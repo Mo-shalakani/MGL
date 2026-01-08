@@ -1423,7 +1423,14 @@ async def upload_samplesheet_root(
             if ver:
                 vp_allowed_map[f"{nm}v{ver}"] = allow
                 vp_allowed_map[f"{nm.upper()}V{ver}"] = allow
-    validator = SamplesheetValidator(vp_allowed_map)
+    # Inject a DB-backed pool existence check to allow generated Pool_IDs (Pool_YYYYNNNN)
+    def _pool_exists(code: str) -> bool:
+        try:
+            exists = db.execute(text("SELECT 1 FROM mdx.pools WHERE pool_code=:c"), {"c": code}).scalar()
+            return bool(exists)
+        except Exception:
+            return False
+    validator = SamplesheetValidator(vp_allowed_map, pool_exists_fn=_pool_exists)
     # Line numbers start at 2 (header is line 1)
     for i, rr in enumerate(rows, start=2):
         try:

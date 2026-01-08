@@ -309,10 +309,14 @@ def import_samplesheet(
         cols = sorted({k for r in rows for k in r.keys()})
         raise HTTPException(status_code=400, detail=f"No run_id values found in samplesheet; columns seen: {cols}")
 
-    # Block if pool already exists (prevent accidental re-import via API)
-    exists = db.execute(text("SELECT 1 FROM mdx.pools WHERE pool_code=:c"), {"c": pool_code}).scalar()
-    if exists:
-        raise HTTPException(status_code=409, detail=f"Pool '{pool_code}' already exists; choose a new pool_code or clear it first")
+    # If pool exists, only allow when RUN_FOLDER_ID is blank (pre-generated pool)
+    prow = db.execute(text("SELECT id, run_folder_id FROM mdx.pools WHERE pool_code=:c"), {"c": pool_code}).mappings().first()
+    if prow is not None:
+        rf = prow.get("run_folder_id")
+        rf = (rf or "").strip() if isinstance(rf, str) else rf
+        has_run = (rf is not None) and (rf != "")
+        if has_run:
+            raise HTTPException(status_code=409, detail=f"Pool '{pool_code}' already has a RUN_FOLDER_ID ('{rf}'); refusing duplicate import")
 
     # Upserts
     pool_id = db.execute(
@@ -896,10 +900,14 @@ def import_full(
     if not rows:
         raise HTTPException(status_code=400, detail="Samplesheet is empty or unreadable")
 
-    # Block if pool already exists (prevent accidental re-import via API)
-    exists = db.execute(text("SELECT 1 FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).scalar()
-    if exists:
-        raise HTTPException(status_code=409, detail=f"Pool '{req.pool_code}' already exists; choose a new pool_code or clear it first")
+    # If pool exists, only allow when RUN_FOLDER_ID is blank (pre-generated pool)
+    prow = db.execute(text("SELECT id, run_folder_id FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).mappings().first()
+    if prow is not None:
+        rf = prow.get("run_folder_id")
+        rf = (rf or "").strip() if isinstance(rf, str) else rf
+        has_run = (rf is not None) and (rf != "")
+        if has_run:
+            raise HTTPException(status_code=409, detail=f"Pool '{req.pool_code}' already has a RUN_FOLDER_ID ('{rf}'); refusing duplicate import")
 
     # Ensure pool
     pid = db.execute(

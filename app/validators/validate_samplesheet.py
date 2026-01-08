@@ -6,7 +6,7 @@ Only exposes SamplesheetValidator with validate_row() and helpers.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Callable
 import re
 
 
@@ -18,7 +18,11 @@ class SamplesheetValidator:
     - validate_row() should not depend on file context.
     """
 
-    def __init__(self, vpanel_allowed_map: Optional[Dict[str, List[str]]] = None):
+    def __init__(
+        self,
+        vpanel_allowed_map: Optional[Dict[str, List[str]]] = None,
+        pool_exists_fn: Optional[Callable[[str], bool]] = None,
+    ):
         self.allowed_seq = [
             "capture",
             "wes",
@@ -44,19 +48,36 @@ class SamplesheetValidator:
         # Map: vpanel code -> list of allowed panel labels (e.g., ["RMH200Solid","Haemonc"]).
         # If None, special checks against vpanel table are skipped.
         self.vpanel_allowed_map = vpanel_allowed_map or {}
+        # Optional callback to check DB existence of a pool code when using generated format
+        # Teaching note: keep validator side-effect free; inject dependencies via callables.
+        self._pool_exists_fn = pool_exists_fn
 
     def validate_pool_id(self, pool_id: str) -> bool:
-        """Validate pool_id format: Pool_XXXX where XXXX are 4 digits."""
+        """Validate pool_id format.
+
+        Accepts either:
+        - Legacy: Pool_XXXX (4 digits)
+        - Generated: Pool_YYYYNNNN (8 digits: 4-digit year + 4-digit sequence),
+          but only if a provided pool_exists_fn confirms the Pool_ID exists in DB.
+        """
         if not pool_id:
             return False
         if not pool_id.startswith("Pool_"):
             return False
         suffix = pool_id[5:]
-        if len(suffix) != 4:
+        # Legacy format: exactly 4 digits
+        if len(suffix) == 4 and suffix.isdigit():
+            return True
+        # Generated format: exactly 8 digits (year + 4-digit sequence)
+        if len(suffix) == 8 and suffix.isdigit():
+            # Require DB existence if callback is provided; otherwise reject to avoid arbitrary values
+            if self._pool_exists_fn is not None:
+                try:
+                    return bool(self._pool_exists_fn(pool_id))
+                except Exception:
+                    return False
             return False
-        if not suffix.isdigit():
-            return False
-        return True
+        return False
 
     def validate_numeric(self, value: str) -> bool:
         """Check if value can be converted to float (empty allowed)."""
