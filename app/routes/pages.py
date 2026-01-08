@@ -1643,6 +1643,7 @@ async def upload_samplesheet_root(
         # Resolve vpanel_id from provided vpanel string (supports "NamevVersion" or base name → latest)
         vpanel_raw = (r.get("vpanel") or "").strip()
         vpanel_id_val = None
+        vpanel_vaf_val = None
         if vpanel_raw:
             import re as _vre
             base = vpanel_raw
@@ -1652,9 +1653,23 @@ async def upload_samplesheet_root(
                 ver = m.group(1)
                 base = _vre.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base).strip()
             if ver:
-                vpanel_id_val = db.execute(text("SELECT id FROM mdx.vpanels WHERE name=:n AND version=:v LIMIT 1"), {"n": base, "v": ver}).scalar()
+                row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n AND version=:v LIMIT 1"), {"n": base, "v": ver}).mappings().first()
             else:
-                vpanel_id_val = db.execute(text("SELECT id FROM mdx.vpanels WHERE name=:n ORDER BY version DESC LIMIT 1"), {"n": base}).scalar()
+                row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n ORDER BY version DESC LIMIT 1"), {"n": base}).mappings().first()
+            if row_vp:
+                vpanel_id_val = row_vp.get("id")
+                vpanel_vaf_val = row_vp.get("vaf")
+
+        # Determine min_freq to use: CSV value if provided, else vpanel VAF if available, else leave None (DB default)
+        mf_csv = (r.get("min_freq") if isinstance(r.get("min_freq"), str) else None)
+        desired_min_freq = None
+        try:
+            if mf_csv is not None and mf_csv.strip() != "":
+                desired_min_freq = float(mf_csv)
+            elif vpanel_vaf_val is not None:
+                desired_min_freq = float(vpanel_vaf_val)
+        except Exception:
+            desired_min_freq = None
 
         # Build metadata: capture all fields not mapped to typed columns; include empty values
         used_keys = {
@@ -1677,8 +1692,8 @@ async def upload_samplesheet_root(
                 """
                 INSERT INTO mdx.samples (
                   run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                  tumour_type, tumour_content, external, status, analysed, vpanel, vpanel_id, target_bed, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, :vpanel_id, :tbed, CAST(:metadata AS jsonb))
+                  tumour_type, tumour_content, min_freq, external, status, analysed, vpanel, vpanel_id, target_bed, metadata
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :min_freq, :external, 'processing', TRUE, :vpanel, :vpanel_id, :tbed, CAST(:metadata AS jsonb))
                 """
             ),
             {
@@ -1688,6 +1703,7 @@ async def upload_samplesheet_root(
                 "ngs": ngs,
                 "tt": tumour_type,
                 "tc": tc,
+                "min_freq": desired_min_freq,
                 "external": is_external,
                 "vpanel": vpanel_raw or None,
                 "vpanel_id": int(vpanel_id_val) if vpanel_id_val else None,

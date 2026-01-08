@@ -1050,13 +1050,42 @@ def import_full(
                 "source_norm": k,
             }
 
+        # Resolve vpanel id and vaf to set min_freq
+        vpanel_raw = (r.get("vpanel") or "").strip()
+        vpanel_vaf_val = None
+        if vpanel_raw:
+            import re as _vre
+            base = vpanel_raw
+            ver = None
+            m = _vre.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base)
+            if m:
+                ver = m.group(1)
+                base = _vre.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base).strip()
+            if ver:
+                row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n AND version=:v LIMIT 1"), {"n": base, "v": ver}).mappings().first()
+            else:
+                row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n ORDER BY version DESC LIMIT 1"), {"n": base}).mappings().first()
+            if row_vp:
+                vpanel_vaf_val = row_vp.get("vaf")
+
+        # Determine min_freq to use: CSV value if provided, else vpanel VAF if available
+        desired_min_freq = None
+        mf_csv = r.get("min_freq")
+        try:
+            if mf_csv is not None and str(mf_csv).strip() != "":
+                desired_min_freq = float(mf_csv)
+            elif vpanel_vaf_val is not None:
+                desired_min_freq = float(vpanel_vaf_val)
+        except Exception:
+            desired_min_freq = None
+
         db.execute(
             text(
                 """
                 INSERT INTO mdx.samples (
                   run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                  tumour_type, tumour_content, vpanel, target_bed, status, analysed, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :vpanel, :tbed, 'processing', TRUE, CAST(:metadata AS jsonb))
+                  tumour_type, tumour_content, min_freq, vpanel, target_bed, status, analysed, metadata
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :min_freq, :vpanel, :tbed, 'processing', TRUE, CAST(:metadata AS jsonb))
                 """
             ),
             {
@@ -1066,6 +1095,7 @@ def import_full(
                 "ngs": ngs,
                 "tt": tumour_type,
                 "tc": tc,
+                "min_freq": desired_min_freq,
                 "vpanel": r.get("vpanel") or None,
                 "tbed": r.get("target_bed") or None,
                 "metadata": json.dumps(md),
