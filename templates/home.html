@@ -8,6 +8,9 @@
       {% if message == 'uploaded' %}
         <p style="color: var(--ok); font-weight:600;">Samplesheet uploaded and imported.</p>
       {% endif %}
+      {% if message == 'pool_generated' %}
+        <p style="color: var(--ok); font-weight:600;">Generated Pool_ID {{ request.query_params.get('pool_code') }}.</p>
+      {% endif %}
     </div>
     <div class="card__body">
       <div id="home-tabs-nav" role="tablist" style="display:inline-flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap: wrap;">
@@ -17,6 +20,10 @@
       </div>
       <div id="home-tabs-panels">
         <div class="tabs__panel" id="panel-list">
+      <form method="post" action="/pools/generate" style="margin: 0 0 8px 0;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button class="btn btn--small" type="submit">Generate Pool</button>
+      </form>
       <table class="table">
         <thead>
           <tr>

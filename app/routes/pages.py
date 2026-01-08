@@ -96,6 +96,75 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
     return resp
 
 
+@router.post("/pools/generate")
+def generate_pool(
+    request: Request,
+    csrf_token: str | None = Form(None),
+    db: Session = Depends(get_db),
+    user = Depends(require_auth),
+):
+    """
+    Generate a new Pool using the convention: YYYY + next runs.id padded to 4 digits.
+
+    Teaching note:
+    - We derive the numeric suffix from the next available id in mdx.runs (MAX(id)+1).
+    - We keep pool fields minimal/blank so later samplesheet upload can fill details.
+    - CSRF is required for this unsafe POST action.
+    """
+    # CSRF validation
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    if not cookie_token or not candidate or cookie_token != candidate:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+    # Compute current year and next available run id
+    from datetime import datetime as _dt
+    year = _dt.utcnow().year
+    next_run_num = db.execute(text("SELECT COALESCE(MAX(id), 0) + 1 FROM mdx.runs")).scalar_one()
+    # Format as 4 digits with zero padding
+    code = f"{year}{int(next_run_num):04d}"
+
+    # Ensure uniqueness against existing pools; if collision, bump the suffix until free
+    # (Rare, but safe and deterministic within this request.)
+    tries = 0
+    max_tries = 20
+    pool_id = None
+    while tries < max_tries:
+        exists = db.execute(text("SELECT 1 FROM mdx.pools WHERE pool_code=:c"), {"c": code}).scalar()
+        if not exists:
+            pool_id = db.execute(
+                text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c, NULL) RETURNING id"),
+                {"c": code},
+            ).scalar_one()
+            break
+        # Collision: advance suffix and try again
+        next_run_num = int(next_run_num) + 1
+        code = f"{year}{int(next_run_num):04d}"
+        tries += 1
+
+    if pool_id is None:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail="Unable to generate a unique Pool_ID")
+
+    # Audit: record generation
+    det = _json.dumps({"pool_code": code, "by": (user.get("email") or "user")})
+    try:
+        db.execute(
+            text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'generate_pool', CAST(:det AS jsonb))"),
+            {"uid": user.get("id"), "pid": pool_id, "det": det},
+        )
+    except Exception:
+        # Non-fatal
+        pass
+    db.commit()
+
+    # Redirect back to home; show a success message
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url=f"/?msg=pool_generated&pool_code={code}", status_code=303)
+
+
 @router.post("/vpanels")
 def create_vpanel(
     request: Request,
@@ -1402,38 +1471,44 @@ async def upload_samplesheet_root(
         cols = sorted({k for r in rows for k in r.keys()})
         raise HTTPException(status_code=400, detail=f"No run_id values found; columns seen: {cols}")
 
-    # 2) If pool already exists, block UI upload with a friendly error
-    exists = db.execute(text("SELECT 1 FROM mdx.pools WHERE pool_code = :c"), {"c": effective_pool_code}).scalar()
-    if exists:
-        # Re-render home with an error popup and keep Upload tab selected
-        sql = (
-            """
-            SELECT p.id, p.pool_code, p.name, p.status, p.pipeline, p.run_folder_id,
-                   COALESCE(v.sample_count, 0) AS sample_count, v.last_run_at
-            FROM mdx.pools p
-            LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
-            ORDER BY p.pool_code
-            LIMIT 50
-            """
-        )
-        p_rows = db.execute(text(sql))
-        pools = [dict(r._mapping) for r in p_rows]
-        csrf = ensure_csrf_cookie(request)
-        resp = templates.TemplateResponse(
-            "home.html",
-            {
-                "request": request,
-                "user": user,
-                "pools": pools,
-                "csrf_token": csrf,
-                "message": None,
-                "error_popup": f"Pool '{effective_pool_code}' already exists. Choose a new Pool_ID.",
-                "select_tab": "upload",
-            },
-        )
-        from ..security.csrf import CSRF_COOKIE_NAME as _CN
-        resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
-        return resp
+    # 2) If pool already exists, allow upload only if RUN_FOLDER_ID is blank
+    prow = db.execute(
+        text("SELECT id, run_folder_id FROM mdx.pools WHERE pool_code = :c"),
+        {"c": effective_pool_code},
+    ).mappings().first()
+    if prow is not None:
+        rf = (prow.get("run_folder_id") or "").strip() if isinstance(prow.get("run_folder_id"), str) else prow.get("run_folder_id")
+        has_run = (rf is not None) and (rf != "")
+        if has_run:
+            # Re-render home with an error popup and keep Upload tab selected
+            sql = (
+                """
+                SELECT p.id, p.pool_code, p.name, p.status, p.pipeline, p.run_folder_id,
+                       COALESCE(v.sample_count, 0) AS sample_count, v.last_run_at
+                FROM mdx.pools p
+                LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
+                ORDER BY p.pool_code
+                LIMIT 50
+                """
+            )
+            p_rows = db.execute(text(sql))
+            pools = [dict(r._mapping) for r in p_rows]
+            csrf = ensure_csrf_cookie(request)
+            resp = templates.TemplateResponse(
+                "home.html",
+                {
+                    "request": request,
+                    "user": user,
+                    "pools": pools,
+                    "csrf_token": csrf,
+                    "message": None,
+                    "error_popup": f"Pool '{effective_pool_code}' already has a RUN_FOLDER_ID ('{rf}'). Upload would be a duplicate run.",
+                    "select_tab": "upload",
+                },
+            )
+            from ..security.csrf import CSRF_COOKIE_NAME as _CN
+            resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+            return resp
 
     # 3) Upsert pool by effective code and record pipeline selection on the current pool row
     pid = db.execute(
