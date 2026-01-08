@@ -1605,6 +1605,11 @@ async def upload_samplesheet_root(
         if rid is None:
             rid = db.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": rn}).scalar_one()
         run_ids[rn] = int(rid)
+        # Ensure run is associated to this pool even if it existed already
+        db.execute(
+            text("UPDATE mdx.runs SET pool_id=:p WHERE run_name=:r AND (pool_id IS DISTINCT FROM :p)"),
+            {"p": target_pool_id, "r": rn},
+        )
         # Denormalized pointer on pool to this run (latest seen wins)
         db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": rn, "pid": target_pool_id})
 

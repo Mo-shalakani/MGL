@@ -383,6 +383,11 @@ def import_samplesheet(
         if rid is None:
             rid = db.execute(text("SELECT id FROM runs WHERE run_name=:r"), {"r": rn}).scalar_one()
         run_ids[rn] = int(rid)
+        # Ensure run is associated to this pool even if it existed already
+        db.execute(
+            text("UPDATE runs SET pool_id=:p WHERE run_name=:r AND (pool_id IS DISTINCT FROM :p)"),
+            {"p": pool_id, "r": rn},
+        )
         # Denormalized: record the canonical run folder ID on the pool
         db.execute(
             text("UPDATE pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"),
@@ -1006,6 +1011,8 @@ def import_full(
         if rid is None:
             rid = db.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": rn}).scalar_one()
         run_ids[rn] = int(rid)
+        # Ensure run is associated to this pool even if it existed already
+        db.execute(text("UPDATE mdx.runs SET pool_id=:p WHERE run_name=:r AND (pool_id IS DISTINCT FROM :p)"), {"p": pool_id, "r": rn})
         # Denormalized pointer on pool to this run
         db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": rn, "pid": pool_id})
 
