@@ -135,8 +135,8 @@ def generate_pool(
         exists = db.execute(text("SELECT 1 FROM mdx.pools WHERE pool_code=:c"), {"c": code}).scalar()
         if not exists:
             pool_id = db.execute(
-                text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c, NULL) RETURNING id"),
-                {"c": code},
+                text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c, :n) RETURNING id"),
+                {"c": code, "n": code},
             ).scalar_one()
             break
         # Collision: advance suffix and try again
@@ -1294,8 +1294,18 @@ async def upload_samplesheet_root(
         from fastapi import HTTPException
         raise HTTPException(status_code=422, detail="Invalid pipeline type")
 
-    # Effective pool code is provided on the form
-    effective_pool_code = (pool_code or "").strip()
+    # Effective pool code is provided on the form; normalize case to 'Pool_' prefix
+    # Teaching note: avoid burdening users with exact casing; we store canonical form.
+    # Example: 'PooL_3895' -> 'Pool_3895'
+    # Generated format 'Pool_YYYYNNNN' is already canonical.
+    def _canon_pool_code(val: str) -> str:
+        vv = (val or "").strip()
+        import re as _re_pc
+        if _re_pc.match(r"(?i)^pool_", vv):
+            return "Pool_" + vv[5:]
+        return vv
+
+    effective_pool_code = _canon_pool_code(pool_code)
     if not effective_pool_code:
         from fastapi import HTTPException
         raise HTTPException(status_code=422, detail="Pool_ID is required")
@@ -1402,6 +1412,10 @@ async def upload_samplesheet_root(
             nk = norm_key(k)
             nr[nk] = v
         rows.append(nr)
+
+    # Normalize/override pool_id in each row to match effective pool code (canonical)
+    for rr in rows:
+        rr["pool_id"] = effective_pool_code
 
     if not rows:
         from fastapi import HTTPException
@@ -1530,6 +1544,11 @@ async def upload_samplesheet_root(
     db.execute(
         text("UPDATE mdx.pools SET pipeline=:p, status='sequencing'::mdx.pool_status WHERE id=:pid"),
         {"p": pipeline_type, "pid": target_pool_id},
+    )
+    # Ensure name is set (match pool_code) if absent
+    db.execute(
+        text("UPDATE mdx.pools SET name=pool_code WHERE id=:pid AND (name IS NULL OR name='')"),
+        {"pid": target_pool_id},
     )
 
     # Panels (parse base name + version from vpanel string; default version 1.0)

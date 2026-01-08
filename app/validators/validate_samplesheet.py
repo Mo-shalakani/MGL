@@ -62,7 +62,8 @@ class SamplesheetValidator:
         """
         if not pool_id:
             return False
-        if not pool_id.startswith("Pool_"):
+        # Accept case-insensitive 'pool_' prefix; enforce canonical 'Pool_' when checking DB
+        if not pool_id.lower().startswith("pool_"):
             return False
         suffix = pool_id[5:]
         # Legacy format: exactly 4 digits
@@ -73,7 +74,8 @@ class SamplesheetValidator:
             # Require DB existence if callback is provided; otherwise reject to avoid arbitrary values
             if self._pool_exists_fn is not None:
                 try:
-                    return bool(self._pool_exists_fn(pool_id))
+                    canon = f"Pool_{suffix}"
+                    return bool(self._pool_exists_fn(canon))
                 except Exception:
                     return False
             return False

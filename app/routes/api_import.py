@@ -79,7 +79,13 @@ def import_pool(
 ):
     _require_api_key(x_api_key)
     settings = get_settings()
+    # Normalize Pool_ID casing to canonical 'Pool_' prefix
+    import re as _re_pc
     pool = req.pool_code
+    if pool:
+        pool = (pool or "").strip()
+        if _re_pc.match(r"(?i)^pool_", pool):
+            pool = "Pool_" + pool[5:]
     results: Dict[str, Any] = {"pool": pool}
     # Resolve pool_id for audit context if present
     pool_id_row = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": pool}).mappings().first()
@@ -129,9 +135,9 @@ def import_pool(
                 results["multiqc"] = {"import_id": imp, "samples_seen": len(names), "samples_matched": matched}
             except Exception as e:
                 # Best-effort audit for failure (requires pool context)
-                if pool_id is None:
-                    pid_row = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": pool}).mappings().first()
-                    pool_id_local = int(pid_row["id"]) if pid_row else None
+        if pool_id is None:
+            pid_row = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": pool}).mappings().first()
+            pool_id_local = int(pid_row["id"]) if pid_row else None
                 else:
                     pool_id_local = pool_id
                 if pool_id_local is not None:
@@ -297,8 +303,14 @@ def import_samplesheet(
     if not rows:
         raise HTTPException(status_code=400, detail="Samplesheet is empty or unreadable")
 
-    # Resolve pool code
-    pool_code = req.pool_code or rows[0].get("pool_id") or rows[0].get("proj_id")
+    # Resolve pool code (normalize to canonical 'Pool_' prefix casing)
+    pc = req.pool_code or rows[0].get("pool_id") or rows[0].get("proj_id")
+    import re as _re_pc
+    if pc:
+        pc = (pc or "").strip()
+        if _re_pc.match(r"(?i)^pool_", pc):
+            pc = "Pool_" + pc[5:]
+    pool_code = pc
     if not pool_code:
         raise HTTPException(status_code=400, detail="Unable to determine pool code; pass pool_code or include pool_id/proj_id in CSV")
 
@@ -325,6 +337,11 @@ def import_samplesheet(
     ).scalar()
     if pool_id is None:
         pool_id = db.execute(text("SELECT id FROM pools WHERE pool_code=:c"), {"c": pool_code}).scalar_one()
+    # Ensure name is set for pre-generated pools (match pool_code) if absent
+    db.execute(
+        text("UPDATE mdx.pools SET name=pool_code WHERE id=:pid AND (name IS NULL OR name='')"),
+        {"pid": int(pool_id)},
+    )
     # Set initial status to 'sequencing' when samplesheet is imported
     db.execute(text("UPDATE pools SET status = 'sequencing'::mdx.pool_status WHERE id=:pid"), {"pid": pool_id})
 
@@ -465,13 +482,20 @@ def import_interop(
         # Find/create pool and run
         pool_id = None
         if req.pool_code:
+            # Normalize pool code casing to 'Pool_'
+            import re as _re_pc
+            _pc = (req.pool_code or "").strip()
+            if _re_pc.match(r"(?i)^pool_", _pc):
+                _pc = "Pool_" + _pc[5:]
             pid = db.execute(
                 text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
-                {"c": req.pool_code, "n": req.pool_code},
+                {"c": _pc, "n": _pc},
             ).scalar()
             if pid is None:
-                pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).scalar_one()
+                pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": _pc}).scalar_one()
             pool_id = int(pid)
+            # Ensure name is set (match pool_code) if absent
+            db.execute(text("UPDATE mdx.pools SET name=pool_code WHERE id=:pid AND (name IS NULL OR name='')"), {"pid": pool_id})
         rid = db.execute(
             text("INSERT INTO mdx.runs (run_name, pool_id, analysed) VALUES (:r, :pool, TRUE) ON CONFLICT (run_name) DO NOTHING RETURNING id"),
             {"r": run_name, "pool": pool_id},
@@ -493,9 +517,9 @@ def import_interop(
                 )
                 db.commit()
             elif req.pool_code:
-                pid_row = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).mappings().first()
+                pid_row = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": _pc}).mappings().first()
                 if pid_row:
-                    det = json_dumps({"ok": False, "run_folder": run_name, "pool_code": req.pool_code, "error": str(e)})
+                    det = json_dumps({"ok": False, "run_folder": run_name, "pool_code": _pc, "error": str(e)})
                     db.execute(
                         text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (NULL, 'pool', :pid, 'interop_import', CAST(:det AS jsonb))"),
                         {"pid": int(pid_row["id"]), "det": det},
@@ -889,6 +913,12 @@ def import_full(
     _require_api_key(x_api_key)
     settings = get_settings()
 
+    # Canonicalize Pool_ID casing ('Pool_' prefix)
+    import re as _re_pc
+    _pool_code = (req.pool_code or "").strip()
+    if _re_pc.match(r"(?i)^pool_", _pool_code):
+        _pool_code = "Pool_" + _pool_code[5:]
+
     # 1) Samplesheet import
     ss_path = Path(req.samplesheet_file)
     if not ss_path.is_absolute():
@@ -901,22 +931,27 @@ def import_full(
         raise HTTPException(status_code=400, detail="Samplesheet is empty or unreadable")
 
     # If pool exists, only allow when RUN_FOLDER_ID is blank (pre-generated pool)
-    prow = db.execute(text("SELECT id, run_folder_id FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).mappings().first()
+    prow = db.execute(text("SELECT id, run_folder_id FROM mdx.pools WHERE pool_code=:c"), {"c": _pool_code}).mappings().first()
     if prow is not None:
         rf = prow.get("run_folder_id")
         rf = (rf or "").strip() if isinstance(rf, str) else rf
         has_run = (rf is not None) and (rf != "")
         if has_run:
-            raise HTTPException(status_code=409, detail=f"Pool '{req.pool_code}' already has a RUN_FOLDER_ID ('{rf}'); refusing duplicate import")
+            raise HTTPException(status_code=409, detail=f"Pool '{_pool_code}' already has a RUN_FOLDER_ID ('{rf}'); refusing duplicate import")
 
     # Ensure pool
     pid = db.execute(
         text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
-        {"c": req.pool_code, "n": req.pool_code},
+        {"c": _pool_code, "n": _pool_code},
     ).scalar()
     if pid is None:
-        pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": req.pool_code}).scalar_one()
+        pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": _pool_code}).scalar_one()
     pool_id = int(pid)
+    # Ensure name is set (match pool_code) if absent
+    db.execute(
+        text("UPDATE mdx.pools SET name=pool_code WHERE id=:pid AND (name IS NULL OR name='')"),
+        {"pid": pool_id},
+    )
 
     # Panels
     panels: dict[str, int] = {}
@@ -996,11 +1031,11 @@ def import_full(
         inserted_samples += 1
 
     # 2) InterOp lane overall for req.run_folder
-    lane_res = import_interop_lanes(InteropLaneOverallRequest(run_folder=req.run_folder, pool_code=req.pool_code or req.pool_code), db=db, x_api_key=x_api_key)
+    lane_res = import_interop_lanes(InteropLaneOverallRequest(run_folder=req.run_folder, pool_code=_pool_code), db=db, x_api_key=x_api_key)
     # Progress status to 'pipeline'
     try:
         from .api_pools import update_pool_status, PoolStatusUpdate
-        update_pool_status(req.pool_code, PoolStatusUpdate(status="pipeline", reason="interop lanes imported"), db=db, x_api_key=x_api_key)
+        update_pool_status(_pool_code, PoolStatusUpdate(status="pipeline", reason="interop lanes imported"), db=db, x_api_key=x_api_key)
     except Exception:
         # Non-fatal: keep going
         pass
@@ -1008,14 +1043,14 @@ def import_full(
     # 3) Optional InterOp total (native)
     total_res: Optional[dict] = None
     if req.import_interop_total:
-        total_res = import_interop(InteropImportRequest(run_folder=req.run_folder, pool_code=req.pool_code or req.pool_code), db=db, x_api_key=x_api_key)
+        total_res = import_interop(InteropImportRequest(run_folder=req.run_folder, pool_code=_pool_code), db=db, x_api_key=x_api_key)
 
     # 4) MultiQC + coverage for pool
-    pool_res = import_pool(PoolImportRequest(pool_code=req.pool_code, import_multiqc=req.import_multiqc, import_coverage=req.import_coverage), db=db, x_api_key=x_api_key)
+    pool_res = import_pool(PoolImportRequest(pool_code=_pool_code, import_multiqc=req.import_multiqc, import_coverage=req.import_coverage), db=db, x_api_key=x_api_key)
     # Progress status to 'completed'
     try:
         from .api_pools import update_pool_status, PoolStatusUpdate
-        update_pool_status(req.pool_code, PoolStatusUpdate(status="completed", reason="multiqc+coverage imported"), db=db, x_api_key=x_api_key)
+        update_pool_status(_pool_code, PoolStatusUpdate(status="completed", reason="multiqc+coverage imported"), db=db, x_api_key=x_api_key)
     except Exception:
         pass
 
