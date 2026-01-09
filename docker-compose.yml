@@ -31,7 +31,7 @@ services:
     volumes:
       - ./MultiQC_data:/data/MultiQC_data:ro
       - ./qc-coverage-data:/data/qc-coverage-data:ro
-      - ./samplesheets:/data/samplesheets:ro
+      - ./samplesheets:/data/samplesheets
       - ./runs:/data/runs:ro
       - ./7.resources:/app/7.resources:ro
       # Mount only the reports output directory

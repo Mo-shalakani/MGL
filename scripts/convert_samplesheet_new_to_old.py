@@ -86,7 +86,7 @@ def convert_rows(new_rows: List[Dict[str, str]], pool_id: str | None = None) -> 
             "reservation": _norm(r.get("reservation")),
             "collaborator": _norm(r.get("collaborator")),
             "gender": _norm(r.get("gender")),
-            "SpecimenSourceDescription": _norm(
+            "specimensourcedescription": _norm(
                 r.get("specimensourcedescription")
                 or r.get("specimen_source_description")
                 or r.get("specimensource_description")
@@ -137,7 +137,7 @@ def main() -> None:
     fieldnames = [
         "proj_id","samp_id","samp_name","run_id","pool_id","index_id","index","index2",
         "seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
-        "trial_name","tumour_content","reservation","collaborator","gender","SpecimenSourceDescription",
+        "trial_name","tumour_content","reservation","collaborator","gender","specimensourcedescription",
     ]
 
     # Ensure fieldnames cover all keys (some may be missing); DictWriter will handle missing keys

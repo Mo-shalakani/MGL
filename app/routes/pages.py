@@ -1422,12 +1422,34 @@ async def upload_samplesheet_root(
                 conv_rows = _conv_rows(new_rows, pool_id=effective_pool_code)
             except Exception:
                 conv_rows = []
+
+            # For Epic format: translate tumour_type (Epic ID) -> PCGRcode, and add specimensourcedescription
+            for rr in conv_rows:
+                tt = (rr.get("tumour_type") or "").strip()
+                if not tt:
+                    rr["specimensourcedescription"] = rr.get("specimensourcedescription") or ""
+                    continue
+                row_map = db.execute(
+                    text(
+                        "SELECT pcgrcode, specimen_source_description FROM mdx.epic_specimen_source WHERE specimen_source_id::text = :id LIMIT 1"
+                    ),
+                    {"id": tt},
+                ).mappings().first()
+                if row_map:
+                    pcgr = row_map.get("pcgrcode")
+                    desc = row_map.get("specimen_source_description")
+                    if pcgr:
+                        rr["tumour_type"] = pcgr
+                    rr["specimensourcedescription"] = desc or ""
+                else:
+                    # Keep original ID if no mapping; ensure column exists
+                    rr["specimensourcedescription"] = rr.get("specimensourcedescription") or ""
             conv_name = f"{effective_pool_code}.hpc.csv"
             dest_conv = root / conv_name
             fieldnames = [
                 "proj_id","samp_id","samp_name","run_id","pool_id","index_id","index","index2",
                 "seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
-                "trial_name","tumour_content","reservation","collaborator","gender","SpecimenSourceDescription",
+                "trial_name","tumour_content","reservation","collaborator","gender","specimensourcedescription",
             ]
             with dest_conv.open("w", newline="", encoding="utf-8") as fh:
                 wr = csv.DictWriter(fh, fieldnames=fieldnames, extrasaction="ignore")
