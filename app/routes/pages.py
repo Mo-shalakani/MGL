@@ -1427,6 +1427,8 @@ async def upload_samplesheet_root(
             for rr in conv_rows:
                 tt = (rr.get("tumour_type") or "").strip()
                 if not tt:
+                    # Default for blank Epic tumour_type: import as "0|any" in .hpc.csv
+                    rr["tumour_type"] = "0|any"
                     rr["specimensourcedescription"] = rr.get("specimensourcedescription") or ""
                     continue
                 row_map = db.execute(
