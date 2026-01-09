@@ -1322,11 +1322,35 @@ async def upload_samplesheet_root(
     import csv, io, re
     content = await file.read()
 
+    # Detect Epic-format header (case/space-insensitive)
+    epic_headers_norm = {
+        "samp_id","s_mrn","s_tag","samp_name","run_id","index_id","index","index2","seq_plat","seq_type","target_bed",
+        "g_spid","g_mrn","g_tag","vpanel","umi","tag","tumour_type","trial_name","tumour_content","reservation","collaborator","gender","mrn"
+    }
+    def _hdr_norm(k: str) -> str:
+        k0 = (k or "").strip().lower()
+        k0 = re.sub(r"\s+", " ", k0).replace(" ", "_")
+        return k0
+    peek = io.StringIO(content.decode("utf-8-sig", errors="replace"))
+    rdr0 = csv.reader(peek)
+    first_row = None
+    for rr in rdr0:
+        if not rr:
+            continue
+        if (rr[0] or "").lstrip().startswith("#"):
+            continue
+        first_row = rr
+        break
+    is_epic = False
+    if first_row:
+        hdrs_norm = {_hdr_norm(h) for h in first_row}
+        is_epic = epic_headers_norm.issubset(hdrs_norm)
+
     # Enforce filename convention and preserve exact filename on disk
     orig_name = (file.filename or "").strip()
     # Basic sanitization: strip path separators to avoid directory traversal
     safe_name = (orig_name or "samplesheet.hpc.csv").replace("/", "_").replace("\\", "_")
-    if not safe_name.lower().endswith(".hpc.csv"):
+    if (not is_epic) and (not safe_name.lower().endswith(".hpc.csv")):
         # Friendly error: require the .hpc.csv naming convention
         sql = (
             """
@@ -1366,13 +1390,64 @@ async def upload_samplesheet_root(
         settings = get_settings()
         root = Path(settings.samplesheets_root)
         root.mkdir(parents=True, exist_ok=True)
-        dest = root / safe_name
-        with dest.open("wb") as fh:
-            fh.write(content)
-        saved_path_str = str(dest)
+        original_epic_path = None
+        if is_epic:
+            # Save original as .epic.csv
+            if safe_name.lower().endswith(".hpc.csv"):
+                epic_name = safe_name[:-8] + ".epic.csv"
+            elif safe_name.lower().endswith(".csv"):
+                epic_name = safe_name[:-4] + ".epic.csv"
+            else:
+                epic_name = safe_name + ".epic.csv"
+            dest_epic = root / epic_name
+            with dest_epic.open("wb") as fh:
+                fh.write(content)
+            original_epic_path = str(dest_epic)
+
+            # Convert Epic → old format using shared converter
+            epi_io = io.StringIO(content.decode("utf-8-sig", errors="replace"))
+            epi_rdr = csv.DictReader(epi_io)
+            def _nk(k: str) -> str:
+                k0 = (k or "").strip().lower()
+                k0 = re.sub(r"\s+", " ", k0).replace(" ", "_")
+                return k0
+            new_rows: list[dict] = []
+            for rec in epi_rdr:
+                nr: dict[str, str] = {}
+                for k, v in (rec or {}).items():
+                    nr[_nk(k)] = v
+                new_rows.append(nr)
+            try:
+                from scripts.convert_samplesheet_new_to_old import convert_rows as _conv_rows
+                conv_rows = _conv_rows(new_rows, pool_id=effective_pool_code)
+            except Exception:
+                conv_rows = []
+            conv_name = f"{effective_pool_code}.hpc.csv"
+            dest_conv = root / conv_name
+            fieldnames = [
+                "proj_id","samp_id","samp_name","run_id","pool_id","index_id","index","index2",
+                "seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
+                "trial_name","tumour_content","reservation","collaborator","gender","SpecimenSourceDescription",
+            ]
+            with dest_conv.open("w", newline="", encoding="utf-8") as fh:
+                wr = csv.DictWriter(fh, fieldnames=fieldnames, extrasaction="ignore")
+                wr.writeheader()
+                for rr in conv_rows:
+                    wr.writerow(rr)
+            saved_path_str = str(dest_conv)
+            # For downstream parsing, use converted content
+            content = dest_conv.read_bytes()
+            safe_name = conv_name
+        else:
+            dest = root / safe_name
+            with dest.open("wb") as fh:
+                fh.write(content)
+            saved_path_str = str(dest)
+            original_epic_path = None
     except Exception:
         # Non-fatal: proceed with in-memory import even if saving fails
         saved_path_str = None
+        original_epic_path = None
 
     text_io = io.StringIO(content.decode("utf-8-sig", errors="replace"))
 
@@ -1724,6 +1799,8 @@ async def upload_samplesheet_root(
     }
     if saved_path_str:
         det_obj["saved_path"] = saved_path_str
+    if 'original_epic_path' in locals() and original_epic_path:
+        det_obj["epic_original_path"] = original_epic_path
     det = _json.dumps(det_obj)
     db.execute(
         text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'upload_samplesheet', CAST(:det AS jsonb))"),
