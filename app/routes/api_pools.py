@@ -113,6 +113,7 @@ def update_pool_status(
                     ),
                     {"pid": pool_id},
                 ).mappings().all()
+                results: list[dict] = []
                 for r in rows:
                     sid = (
                         (r.get("molecular_sample_id") or "").strip()
@@ -122,13 +123,56 @@ def update_pool_status(
                     genes = r.get("vp_genes") or []
                     # Always create file; write genes if present
                     out_fp = vp_dir / f"{sid}.vpanel.genelist"
-                    with out_fp.open("w", encoding="utf-8") as fh:
-                        for g in genes:
-                            if g:
-                                fh.write(str(g).strip() + "\n")
+                    ok = True
+                    err: str | None = None
+                    try:
+                        with out_fp.open("w", encoding="utf-8") as fh:
+                            for g in genes:
+                                if g:
+                                    fh.write(str(g).strip() + "\n")
+                    except Exception as e:
+                        ok = False
+                        err = str(e)
+                    results.append({"sample": sid, "ok": ok, **({"error": err} if err else {})})
+                # Audit compact summary: counts and failed items
+                failures = [
+                    {"sample": x.get("sample"), "error": x.get("error")}
+                    for x in results if not x.get("ok")
+                ]
+                det = _json_dumps({
+                    "action": "genelist_export",
+                    "pool_code": pool_code,
+                    "output_dir": str(vp_dir),
+                    "count": len(results),
+                    "files_written": sum(1 for x in results if x.get("ok")),
+                    "failed_count": len(failures),
+                    "failures": failures[:20],  # cap to keep entry compact
+                })
+                db.execute(
+                    text(
+                        "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                        "VALUES (NULL, 'pool', :pid, 'genelist_export', CAST(:det AS jsonb))"
+                    ),
+                    {"pid": pool_id, "det": det},
+                )
             except Exception as _e:
-                # Don't fail status update on IO errors; optionally could audit
-                pass
+                # Don't fail status update on IO errors; write a failure audit
+                try:
+                    det = _json_dumps({
+                        "action": "genelist_export",
+                        "pool_code": pool_code,
+                        "ok": False,
+                        "error": str(_e),
+                    })
+                    db.execute(
+                        text(
+                            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                            "VALUES (NULL, 'pool', :pid, 'genelist_export', CAST(:det AS jsonb))"
+                        ),
+                        {"pid": pool_id, "det": det},
+                    )
+                except Exception:
+                    pass
 
             # Persist a compact audit entry with a slice of stdout/stderr from the wrapper
             try:
