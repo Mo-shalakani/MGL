@@ -121,7 +121,47 @@ Volumes and paths
 - MultiQC data: `./MultiQC_data` → `/data/MultiQC_data`
 - Coverage CSVs: `./qc-coverage-data` → `/data/qc-coverage-data`
 - Samplesheets: `./Samplesheets` → `/data/samplesheets`
- - InterOp run folders: `./runs` → `/data/runs`
+- InterOp run folders: `./runs` → `/data/runs`
+ - Analysis output: `./3.analysis` → `/data/3.analysis`
+
+Epic samplesheets (UI)
+- Supports uploading a new “Epic” format with headers like `Samp_ID,S_MRN,S_tag,run_ID,...`.
+- The app:
+  - Detects Epic by header set (case/space-insensitive).
+  - Saves original as `.epic.csv` under `/data/samplesheets` (keeps blanks for traceability).
+  - Converts to the legacy `.hpc.csv` (written as `<Pool_ID>.hpc.csv`) and imports that.
+  - Validates required Epic fields per row: `Samp_ID,S_MRN,S_tag` and `G_SPID,G_MRN,G_tag`; UI shows line errors.
+  - Tumour type mapping: looks up `mdx.epic_specimen_source` by `specimen_source_id` and, if found, sets legacy `tumour_type` to `pcgrcode` and adds `specimensourcedescription`.
+  - If `tumour_type` is blank in Epic, defaults to `0|any` in the `.hpc.csv`.
+  - Pools must match the run’s `ExperimentName` in `<INTEROP_ROOT>/<run_id>/RunParameters.xml`; the UI shows mismatches.
+
+Generate Pool IDs (UI)
+- “Generate Pool” button creates a new pool with `pool_code` in the format `Pool_YYYYNNNN` (year + next run id, 4 digits).
+- Keeps the pool record minimal; name defaults to `pool_code`.
+- Uploading a samplesheet into a pre-generated pool is allowed as long as `run_folder_id` is still blank.
+
+Samplesheet imports
+- Legacy `.hpc.csv` continues to work.
+- For both UI and API imports:
+  - If a pool exists with `run_folder_id` set, re-import is blocked as a duplicate.
+  - On run upsert, the app ensures `runs.pool_id` points at the pool (even if the run name existed already).
+  - `samples.min_freq` is set from the CSV if present, otherwise from the selected vpanel’s `vaf`.
+  - Any extra columns not mapped to typed fields are captured in `samples.metadata` (lowercased keys with provenance).
+
+Pipeline submission & prep
+- When a pool moves from `sequencing` → `pipeline` via API:
+  - The app creates genelist files for all samples under `/data/3.analysis/<Pool_ID>/vPanels/<SAMPLE>.vpanel.genelist`.
+  - It submits a remote job via SSH using `REMOTE_SCRIPT_PATH` (configure in env) with args `<Pool_ID> <Pipeline_Type>`.
+  - Provide a wrapper on the compute host that reads `/data/samplesheets/<Pool_ID>.hpc.csv` and builds the pipeline command.
+- Included helper: `run_pipeline_wrapper.py` (in project root)
+  - CLI: `python run_pipeline_wrapper.py Pool_XXXX Somatic [--run] [--submit-with-sbatch]`.
+  - Defaults to `--norun` for safety; uses `--analyses_cmd` and `--samples` flags of your pipeline manager.
+
+Force reset a pool (API)
+- Wipes samples and runs for a pool while preserving the `Pool_ID` row and resetting fields:
+  - `POST /api/pools/{pool_code}/reset` with header `X-API-Key`.
+  - Sets `status='sequencing'`, clears `pipeline` and `run_folder_id`, ensures `name=pool_code` if blank.
+  - Useful to clean up test data regardless of current status.
 
 Useful commands
 - View app logs: `docker compose logs -f app`

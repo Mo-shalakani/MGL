@@ -164,3 +164,52 @@ def _json_dumps(obj):
             return None
         return x
     return json.dumps(san(obj), separators=(",", ":"), allow_nan=False)
+
+
+@router.post("/{pool_code}/reset")
+def force_reset_pool(
+    pool_code: str,
+    db: Session = Depends(get_db),
+    x_api_key: Optional[str] = Header(None),
+):
+    """Force-reset a pool regardless of status.
+
+    Behavior matches the UI 'delete' (now reset) semantics:
+    - Keep the pool row (preserve Pool_ID)
+    - Delete all samples for the pool
+    - Delete all runs linked to the pool
+    - Reset pool fields: run_folder_id=NULL, pipeline=NULL, status='sequencing', name=pool_code if blank
+    """
+    _require_api_key(x_api_key)
+
+    row = db.execute(
+        text("SELECT id FROM mdx.pools WHERE pool_code=:c"),
+        {"c": pool_code},
+    ).mappings().first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Pool not found")
+    pool_id = int(row["id"])
+
+    # Delete samples and runs
+    db.execute(text("DELETE FROM mdx.samples WHERE pool_id = :pid"), {"pid": pool_id})
+    db.execute(text("DELETE FROM mdx.runs WHERE pool_id = :pid"), {"pid": pool_id})
+    # Reset pool fields
+    db.execute(
+        text(
+            "UPDATE mdx.pools SET run_folder_id = NULL, pipeline = NULL, status = 'sequencing'::mdx.pool_status, "
+            "name = COALESCE(NULLIF(name, ''), pool_code) WHERE id = :pid"
+        ),
+        {"pid": pool_id},
+    )
+    # Audit
+    det = _json_dumps({"by": "api", "action": "force_reset_pool"})
+    db.execute(
+        text(
+            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+            "VALUES (NULL, 'pool', :pid, 'reset_pool', CAST(:det AS jsonb))"
+        ),
+        {"pid": pool_id, "det": det},
+    )
+    db.commit()
+
+    return {"ok": True, "pool_code": pool_code, "reset": True}
