@@ -40,7 +40,7 @@ def main():
     pool_id = args.pool_id
     pipeline_type = args.pipeline_type
 
-    sheets_root = os.environ.get("SAMPLESHEETS_ROOT", "/data/samplesheets")
+    sheets_root = '/mnt/sulley/0.samplesheets'
     sheet = Path(sheets_root) / f"{pool_id}.hpc.csv"
     if not sheet.exists():
         print(f"ERROR: samplesheet not found: {sheet}", file=sys.stderr)
