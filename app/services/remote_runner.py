@@ -49,7 +49,8 @@ def submit_pool_script(pool_code: str, pipeline_type: Optional[str] = None) -> d
 
     try:
         # Execute the pipeline wrapper via Python on the remote host; the wrapper may submit with sbatch itself
-        args = ["python3", script, pool_code]
+        py = settings.remote_python_cmd or "python3"
+        args = [py, script, pool_code]
         if pipeline_type is not None and str(pipeline_type).strip() != "":
             args.append(str(pipeline_type))
         cmd = " ".join(shlex.quote(a) for a in args)

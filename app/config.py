@@ -75,6 +75,8 @@ class Settings:
         "REMOTE_SCRIPT_PATH",
         "/mnt/sulley/other/4.testing/ljohnson04/Pipeline_wrapper/run_pipeline_wrapper.py",
     )
+    # Python interpreter to use on the remote host when invoking the wrapper
+    remote_python_cmd: str = os.getenv("REMOTE_PYTHON", "python3")
 
     # Pipeline completion watcher (remote SLURM queue)
     # Teaching note: checks the remote queue for jobs matching a pattern and
