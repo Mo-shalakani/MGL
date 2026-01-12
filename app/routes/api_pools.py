@@ -130,6 +130,38 @@ def update_pool_status(
                 # Don't fail status update on IO errors; optionally could audit
                 pass
 
+            # Persist a compact audit entry with a slice of stdout/stderr from the wrapper
+            try:
+                if remote_submission is not None:
+                    rs = remote_submission or {}
+                    stdout = (rs.get("stdout") or "")
+                    stderr = (rs.get("stderr") or "")
+                    def _slices(s: str) -> dict:
+                        try:
+                            n = len(s)
+                            head = s[:2048]
+                            tail = s[-2048:] if n > 2048 else ""
+                            return {"len": n, "head": head, "tail": tail}
+                        except Exception:
+                            return {"len": 0, "head": "", "tail": ""}
+                    det = _json_dumps({
+                        "action": "pipeline_submit",
+                        "ok": bool(rs.get("ok")),
+                        "job_id": rs.get("job_id"),
+                        "stdout": _slices(stdout),
+                        "stderr": _slices(stderr),
+                    })
+                    db.execute(
+                        text(
+                            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                            "VALUES (NULL, 'pool', :pid, 'pipeline_submit', CAST(:det AS jsonb))"
+                        ),
+                        {"pid": pool_id, "det": det},
+                    )
+            except Exception:
+                # Non-fatal: do not block status update on audit issues
+                pass
+
     # Audit log (record even if idempotent)
     details = {
         "from": current,
