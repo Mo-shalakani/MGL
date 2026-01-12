@@ -34,7 +34,7 @@ services:
       - ./MultiQC_data:/data/MultiQC_data:ro
       - ./qc-coverage-data:/data/qc-coverage-data:ro
       - ./samplesheets:/data/samplesheets
-      - ./runs:/data/runs:ro
+      - /mnt/smb/RDS2/transgen-mdx/1.runs:/data/runs:ro
       - ./7.resources:/app/7.resources:ro
       # Mount only the reports output directory for immutability
       - ./001.reports:/data/001.reports

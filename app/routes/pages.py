@@ -1417,6 +1417,59 @@ async def upload_samplesheet_root(
                 for k, v in (rec or {}).items():
                     nr[_nk(k)] = v
                 new_rows.append(nr)
+            # Epic strict check: require all of Samp_ID, S_MRN, S_tag to be present per row
+            epic_errors: list[str] = []
+            for i, rr in enumerate(new_rows, start=2):  # header = line 1
+                a = (rr.get("samp_id") or "").strip()
+                b = (rr.get("s_mrn") or "").strip()
+                c = (rr.get("s_tag") or "").strip()
+                g1 = (rr.get("g_spid") or "").strip()
+                g2 = (rr.get("g_mrn") or "").strip()
+                g3 = (rr.get("g_tag") or "").strip()
+                missing = []
+                if not a:
+                    missing.append("Samp_ID")
+                if not b:
+                    missing.append("S_MRN")
+                if not c:
+                    missing.append("S_tag")
+                if not g1:
+                    missing.append("G_SPID")
+                if not g2:
+                    missing.append("G_MRN")
+                if not g3:
+                    missing.append("G_tag")
+                if missing:
+                    epic_errors.append(f"Line {i}: Missing required Epic fields: {', '.join(missing)}")
+            if epic_errors:
+                sql = (
+                    """
+                    SELECT p.id, p.pool_code, p.name, p.status, p.pipeline, p.run_folder_id,
+                           COALESCE(v.sample_count, 0) AS sample_count, v.last_run_at
+                    FROM mdx.pools p
+                    LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
+                    ORDER BY p.pool_code
+                    LIMIT 50
+                    """
+                )
+                p_rows = db.execute(text(sql))
+                pools = [dict(r._mapping) for r in p_rows]
+                csrf = ensure_csrf_cookie(request)
+                resp = templates.TemplateResponse(
+                    "home.html",
+                    {
+                        "request": request,
+                        "user": user,
+                        "pools": pools,
+                        "csrf_token": csrf,
+                        "message": None,
+                        "error_popup": "\n".join(epic_errors),
+                        "select_tab": "upload",
+                    },
+                )
+                from ..security.csrf import CSRF_COOKIE_NAME as _CN
+                resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+                return resp
             try:
                 from scripts.convert_samplesheet_new_to_old import convert_rows as _conv_rows
                 conv_rows = _conv_rows(new_rows, pool_id=effective_pool_code)

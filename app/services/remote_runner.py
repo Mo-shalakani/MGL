@@ -10,6 +10,7 @@ Teaching note:
 """
 
 from typing import Optional
+import shlex
 
 import paramiko
 
@@ -20,7 +21,7 @@ class RemoteSubmitError(Exception):
     pass
 
 
-def submit_pool_script(pool_code: str) -> dict:
+def submit_pool_script(pool_code: str, pipeline_type: Optional[str] = None) -> dict:
     """Submit the configured script on the remote host via sbatch.
 
     Returns a dict with keys: ok, job_id (optional), stdout, stderr.
@@ -47,8 +48,11 @@ def submit_pool_script(pool_code: str) -> dict:
         raise RemoteSubmitError(f"SSH connect failed: {e}")
 
     try:
-        # Include pool_code as an argument so the script can act on it if needed
-        cmd = f"sbatch {script} {pool_code}"
+        # Pass pool_code and optional pipeline_type to the remote script (wrapper builds samplesheet path)
+        args = ["sbatch", script, pool_code]
+        if pipeline_type is not None and str(pipeline_type).strip() != "":
+            args.append(str(pipeline_type))
+        cmd = " ".join(shlex.quote(a) for a in args)
         stdin, stdout, stderr = ssh.exec_command(cmd, timeout=30)
         out = stdout.read().decode("utf-8", errors="replace").strip()
         err = stderr.read().decode("utf-8", errors="replace").strip()

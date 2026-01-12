@@ -84,7 +84,10 @@ def update_pool_status(
         # If transitioning sequencing -> pipeline, attempt remote submission
         if current == "sequencing" and new_status == "pipeline":
             try:
-                remote_submission = submit_pool_script(pool_code)
+                # Fetch pipeline type stored on the pool (used by remote wrapper)
+                prow = db.execute(text("SELECT pipeline FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).mappings().first()
+                pipeline_type = (prow.get("pipeline") if prow else None)
+                remote_submission = submit_pool_script(pool_code, pipeline_type=pipeline_type)
             except RemoteSubmitError as e:
                 remote_submission = {"ok": False, "error": str(e)}
 

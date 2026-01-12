@@ -35,7 +35,7 @@ services:
       - ./runs:/data/runs:ro
       - ./7.resources:/app/7.resources:ro
       # Mount only the reports output directory
-      - ./001.reports:/data/001.reports
+      - /mnt/sulley/001.reports:/data/001.reports
       # External report generator (host path -> container)
       # Update the host path to your actual location if different.
       - /mnt/sulley/other/4.testing/ljohnson04/Report_generator:/ext/report_generator:ro
