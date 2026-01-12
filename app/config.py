@@ -95,6 +95,10 @@ class Settings:
     # Resources root (BEDs and other static assay files)
     resources_root: str = os.getenv("RESOURCES_LOCATION", "/app/7.resources")
 
+    # Analysis output root for pipeline-prep artifacts (e.g., genelist files)
+    # Default under /data to align with container mounts; override via ANALYSIS_ROOT.
+    analysis_root: str = os.getenv("ANALYSIS_ROOT", "/data/3.analysis")
+
 
 def get_settings() -> Settings:
     return Settings()

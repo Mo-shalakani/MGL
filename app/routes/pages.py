@@ -538,7 +538,7 @@ def process_pool(
     user = Depends(require_auth),
     background_tasks: BackgroundTasks = None,
 ):
-    # CSRF validation
+    # CSRF validation (preserve endpoint and UI button behavior)
     cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
     header_token = request.headers.get("X-CSRF-Token")
     candidate = header_token or csrf_token
@@ -546,51 +546,15 @@ def process_pool(
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
-    # Load pool and ensure status is completed
-    prow = db.execute(text("SELECT id, pool_code, status::text AS status FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).mappings().first()
-    if not prow:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="Pool not found")
-    if (prow["status"] or "").lower() != "completed":
-        from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail="Pool must be Completed to process")
-
-    # Require exact confirmation token
-    if confirm_text != "Confirm":
-        from fastapi import HTTPException
-        raise HTTPException(status_code=400, detail="Type 'Confirm' to proceed")
-
-    # Log audit entry (signal capture)
-    det = _json.dumps({"by": user.get("email") or "user", "action": "pool_processed"})
+    # No-op for now; log and return
+    det = _json.dumps({"by": user.get("email") or "user", "note": "process_pool noop"})
     db.execute(
-        text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'pool_processed', CAST(:det AS jsonb))"),
+        text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'process_noop', CAST(:det AS jsonb))"),
         {"uid": user.get("id"), "pid": pool_id, "det": det},
     )
     db.commit()
-
-    # Kick off external report formatter per-sample in the background
-    # Teaching note:
-    # - Keep the HTTP request fast: schedule a background task so user is redirected immediately.
-    # - The task iterates samples in this pool and executes the configured formatter script.
-    # - Results (per-sample return code/stdout/stderr) are summarized into audit_logs.
-    try:
-        settings = get_settings()
-        if settings.report_generator_enabled:
-            # Fetch pool_code now while we still have this session
-            prow = db.execute(
-                text("SELECT pool_code FROM mdx.pools WHERE id=:pid"),
-                {"pid": pool_id},
-            ).mappings().first()
-            pool_code = (prow or {}).get("pool_code")
-
-            if pool_code and background_tasks is not None:
-                background_tasks.add_task(_run_report_formatter_for_pool, pool_id, pool_code)
-    except Exception:
-        # Never fail the user-facing redirect because of a background scheduling error
-        pass
-
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/pools/{pool_id}?msg=processed", status_code=303)
+    return RedirectResponse(url=f"/pools/{pool_id}?msg=process_noop", status_code=303)
 
 
 def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:

@@ -9,6 +9,9 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..config import get_settings
 from ..services.remote_runner import submit_pool_script, RemoteSubmitError
+from ..config import get_settings
+from pathlib import Path
+import os
 
 
 router = APIRouter(prefix="/api/pools", tags=["pools"])
@@ -90,6 +93,42 @@ def update_pool_status(
                 remote_submission = submit_pool_script(pool_code, pipeline_type=pipeline_type)
             except RemoteSubmitError as e:
                 remote_submission = {"ok": False, "error": str(e)}
+
+            # Generate genelist files for ALL samples in this pool under analysis_root
+            try:
+                settings = get_settings()
+                analysis_root = Path(settings.analysis_root)
+                vp_dir = analysis_root / str(pool_code) / "vPanels"
+                vp_dir.mkdir(parents=True, exist_ok=True)
+                # Collect samples + vpanel genes
+                rows = db.execute(
+                    text(
+                        """
+                        SELECT s.id, s.molecular_sample_id, s.ngs_sample_name, vp.name AS vp_name, vp.version AS vp_version, vp.genes AS vp_genes
+                        FROM mdx.samples s
+                        LEFT JOIN mdx.vpanels vp ON vp.id = s.vpanel_id
+                        WHERE s.pool_id = :pid
+                        ORDER BY s.id
+                        """
+                    ),
+                    {"pid": pool_id},
+                ).mappings().all()
+                for r in rows:
+                    sid = (
+                        (r.get("molecular_sample_id") or "").strip()
+                        or (r.get("ngs_sample_name") or "").strip()
+                        or str(r.get("id"))
+                    )
+                    genes = r.get("vp_genes") or []
+                    # Always create file; write genes if present
+                    out_fp = vp_dir / f"{sid}.vpanel.genelist"
+                    with out_fp.open("w", encoding="utf-8") as fh:
+                        for g in genes:
+                            if g:
+                                fh.write(str(g).strip() + "\n")
+            except Exception as _e:
+                # Don't fail status update on IO errors; optionally could audit
+                pass
 
     # Audit log (record even if idempotent)
     details = {
