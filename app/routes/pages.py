@@ -1604,6 +1604,77 @@ async def upload_samplesheet_root(
         cols = sorted({k for r in rows for k in r.keys()})
         raise HTTPException(status_code=400, detail=f"No run_id values found; columns seen: {cols}")
 
+    # Validate ExperimentName in RunParameters.xml matches the Pool_ID (exact)
+    # Only run for UI uploads; supports multiple run folders if present
+    try:
+        settings = get_settings()
+        run_root = Path(settings.interop_root)
+        xml_errors: list[str] = []
+        import xml.etree.ElementTree as ET
+
+        def _find_experiment_name(fp: Path) -> str | None:
+            try:
+                tree = ET.parse(str(fp))
+                root = tree.getroot()
+            except Exception:
+                return None
+            # Search for tag 'ExperimentName' regardless of namespace
+            for elem in root.iter():
+                tag = elem.tag.split('}', 1)[-1] if '}' in elem.tag else elem.tag
+                if tag.lower() == 'experimentname':
+                    txt = (elem.text or '').strip()
+                    if txt:
+                        return txt
+            return None
+
+        for rn in run_names:
+            if not rn:
+                continue
+            rp = run_root / str(rn) / 'RunParameters.xml'
+            if not rp.exists():
+                xml_errors.append(f"RunParameters.xml not found for run '{rn}' at {rp}")
+                continue
+            exp = _find_experiment_name(rp)
+            if not exp:
+                xml_errors.append(f"ExperimentName not found in RunParameters.xml for run '{rn}'")
+                continue
+            if exp != effective_pool_code:
+                xml_errors.append(f"Run '{rn}' ExperimentName='{exp}' does not match Pool_ID='{effective_pool_code}'")
+
+        if xml_errors:
+            # Re-render home with an error popup and keep Upload tab selected
+            sql = (
+                """
+                SELECT p.id, p.pool_code, p.name, p.status, p.pipeline, p.run_folder_id,
+                       COALESCE(v.sample_count, 0) AS sample_count, v.last_run_at
+                FROM mdx.pools p
+                LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
+                ORDER BY p.pool_code
+                LIMIT 50
+                """
+            )
+            p_rows = db.execute(text(sql))
+            pools = [dict(r._mapping) for r in p_rows]
+            csrf = ensure_csrf_cookie(request)
+            resp = templates.TemplateResponse(
+                "home.html",
+                {
+                    "request": request,
+                    "user": user,
+                    "pools": pools,
+                    "csrf_token": csrf,
+                    "message": None,
+                    "error_popup": "\n".join(xml_errors),
+                    "select_tab": "upload",
+                },
+            )
+            from ..security.csrf import CSRF_COOKIE_NAME as _CN
+            resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+            return resp
+    except Exception:
+        # Do not block import on unexpected exceptions here; continue
+        pass
+
     # 2) If pool already exists, allow upload only if RUN_FOLDER_ID is blank
     prow = db.execute(
         text("SELECT id, run_folder_id FROM mdx.pools WHERE pool_code = :c"),
