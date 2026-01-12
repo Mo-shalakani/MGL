@@ -48,8 +48,8 @@ def submit_pool_script(pool_code: str, pipeline_type: Optional[str] = None) -> d
         raise RemoteSubmitError(f"SSH connect failed: {e}")
 
     try:
-        # Pass pool_code and optional pipeline_type to the remote script (wrapper builds samplesheet path)
-        args = ["sbatch", script, pool_code]
+        # Execute the pipeline wrapper via Python on the remote host; the wrapper may submit with sbatch itself
+        args = ["python3", script, pool_code]
         if pipeline_type is not None and str(pipeline_type).strip() != "":
             args.append(str(pipeline_type))
         cmd = " ".join(shlex.quote(a) for a in args)
@@ -57,7 +57,7 @@ def submit_pool_script(pool_code: str, pipeline_type: Optional[str] = None) -> d
         out = stdout.read().decode("utf-8", errors="replace").strip()
         err = stderr.read().decode("utf-8", errors="replace").strip()
         job_id: Optional[str] = None
-        # Typical sbatch output: "Submitted batch job 123456"
+        # If the wrapper submitted via sbatch, try to capture the job id from its stdout
         if out:
             import re
             m = re.search(r"Submitted batch job (\d+)", out)

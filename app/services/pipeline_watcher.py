@@ -65,10 +65,10 @@ async def _watch_loop() -> None:
 def _scan_once() -> None:
     settings = get_settings()
 
-    # 1) Are there any matching jobs? For now, a global check for name 'hello'.
-    #    Later we will search per-pool with the pool code.
+    # 1) Are there any matching jobs? Check for Slurm jobs named with the MGL_ prefix.
+    #    The pipeline wrapper submits with job name MGL_<Pool_ID> when using sbatch.
     try:
-        res = remote_exec("sq | grep -i hello")
+        res = remote_exec("squeue -o %j | grep -E '^MGL_'")
     except RemoteSubmitError as e:
         log.warning("Pipeline watcher: remote unavailable: %s", e)
         return

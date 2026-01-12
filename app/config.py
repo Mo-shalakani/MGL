@@ -69,10 +69,11 @@ class Settings:
     remote_port: int = int(os.getenv("REMOTE_SSH_PORT", "22"))
     remote_user: str = os.getenv("REMOTE_SSH_USER", "")
     remote_password: str = os.getenv("REMOTE_SSH_PASSWORD", "")
-    # Absolute path of the script to sbatch on the remote host
+    # Absolute path of the pipeline wrapper script on the remote host
+    # The app will invoke this over SSH with: python3 <REMOTE_SCRIPT_PATH> <POOL_ID> <PIPELINE_TYPE>
     remote_script_path: str = os.getenv(
         "REMOTE_SCRIPT_PATH",
-        "/mnt/software/9.scripts/9.StandAloneScripts/ljohnson04/MarsGenTesting/hello_liam.sh",
+        "/mnt/sulley/other/4.testing/ljohnson04/Pipeline_wrapper/run_pipeline_wrapper.py",
     )
 
     # Pipeline completion watcher (remote SLURM queue)
