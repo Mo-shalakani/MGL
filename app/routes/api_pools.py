@@ -108,7 +108,9 @@ def update_pool_status(
                 rows = db.execute(
                     text(
                         """
-                        SELECT s.id, s.molecular_sample_id, s.ngs_sample_name, vp.name AS vp_name, vp.version AS vp_version, vp.genes AS vp_genes
+                        SELECT s.id, s.molecular_sample_id, s.ngs_sample_name,
+                               s.vpanel AS vpanel_text,
+                               vp.name AS vp_name, vp.version AS vp_version, vp.genes AS vp_genes
                         FROM mdx.samples s
                         LEFT JOIN mdx.vpanels vp ON vp.id = s.vpanel_id
                         WHERE s.pool_id = :pid
@@ -125,9 +127,21 @@ def update_pool_status(
                         or str(r.get("id"))
                     )
                     genes = r.get("vp_genes") or []
+                    # Build vpanel label with version when available, as a single joined token (no spaces)
+                    import re as _re
+                    name = (r.get("vp_name") or "").strip()
+                    ver = (r.get("vp_version") or "").strip()
+                    txt = (r.get("vpanel_text") or "").strip()
+                    if name and ver:
+                        vlabel = f"{name}v{ver}"
+                    elif _re.search(r"(?i)\bv\d", txt):
+                        vlabel = txt
+                    else:
+                        vlabel = txt or "vpanel"
+                    vlabel = _re.sub(r"\s+", "", vlabel)
                     # Always create file; write genes if present
-                    out_fp = vp_dir / f"{sid}.vpanel.genelist"
-                    rep_fp = rep_dir / f"{sid}.vpanel.genelist"
+                    out_fp = vp_dir / f"{sid}.{vlabel}.genelist"
+                    rep_fp = rep_dir / f"{sid}.{vlabel}.genelist"
                     ok = True
                     err_msgs: list[str] = []
                     try:
