@@ -100,6 +100,10 @@ def update_pool_status(
                 analysis_root = Path(settings.analysis_root)
                 vp_dir = analysis_root / str(pool_code) / "vPanels"
                 vp_dir.mkdir(parents=True, exist_ok=True)
+                # Mirror output under 001.reports/<Pool_ID>/vPanels for downstream tools
+                rep_root = Path(settings.report_formatter_root.rstrip("/")) / "001.reports"
+                rep_dir = rep_root / str(pool_code) / "vPanels"
+                rep_dir.mkdir(parents=True, exist_ok=True)
                 # Collect samples + vpanel genes
                 rows = db.execute(
                     text(
@@ -123,8 +127,9 @@ def update_pool_status(
                     genes = r.get("vp_genes") or []
                     # Always create file; write genes if present
                     out_fp = vp_dir / f"{sid}.vpanel.genelist"
+                    rep_fp = rep_dir / f"{sid}.vpanel.genelist"
                     ok = True
-                    err: str | None = None
+                    err_msgs: list[str] = []
                     try:
                         with out_fp.open("w", encoding="utf-8") as fh:
                             for g in genes:
@@ -132,8 +137,20 @@ def update_pool_status(
                                     fh.write(str(g).strip() + "\n")
                     except Exception as e:
                         ok = False
-                        err = str(e)
-                    results.append({"sample": sid, "ok": ok, **({"error": err} if err else {})})
+                        err_msgs.append(f"analysis:{e}")
+                    try:
+                        with rep_fp.open("w", encoding="utf-8") as fh:
+                            for g in genes:
+                                if g:
+                                    fh.write(str(g).strip() + "\n")
+                    except Exception as e:
+                        ok = False
+                        err_msgs.append(f"reports:{e}")
+                    results.append({
+                        "sample": sid,
+                        "ok": ok,
+                        **({"error": "; ".join(err_msgs)} if err_msgs else {}),
+                    })
                 # Audit compact summary: counts and failed items
                 failures = [
                     {"sample": x.get("sample"), "error": x.get("error")}
@@ -143,6 +160,7 @@ def update_pool_status(
                     "action": "genelist_export",
                     "pool_code": pool_code,
                     "output_dir": str(vp_dir),
+                    "mirror_output_dir": str(rep_dir),
                     "count": len(results),
                     "files_written": sum(1 for x in results if x.get("ok")),
                     "failed_count": len(failures),
