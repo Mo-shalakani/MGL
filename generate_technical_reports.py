@@ -130,6 +130,8 @@ def main():
         "TECH_SIF_PATH",
         "/mnt/data/7.resources/software/containers/tech-report/tech-report_v1.0.sif",
     )
+    # Rscript binary inside the container and the path to the render script
+    rbin = _e("TECH_RSCRIPT_BIN", "Rscript")
     rscript = _e("TECH_R_SCRIPT", "/mnt/software/5.git_repos/tech-report/render_report.R")
     dry = bool(_e("DRY_RUN", ""))
 
@@ -176,6 +178,7 @@ def main():
             "-B",
             bind,
             sif,
+            rbin,
             rscript,
             "--sampleID",
             sid,
