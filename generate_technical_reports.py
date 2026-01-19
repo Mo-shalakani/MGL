@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-from __future__ import annotations
 """
 Generate technical reports for a pool by invoking an Apptainer/Singularity
 container that runs the R renderer. Intended to be executed on the server
@@ -46,12 +45,12 @@ from pathlib import Path
 import json as _json
 
 
-def _e(name: str, default: str | None = None) -> str:
+def _e(name, default=None):
     v = os.getenv(name)
     return v if v is not None else (default or "")
 
 
-def main() -> int:
+def main():
     if len(sys.argv) < 2:
         print("Usage: generate_technical_reports.py POOL_ID", file=sys.stderr)
         return 64
@@ -65,17 +64,38 @@ def main() -> int:
         print("ERROR: DATABASE_URL must be set", file=sys.stderr)
         return 66
 
-    # Normalize DB URL to SQLAlchemy psycopg driver if needed
-    if db_url.startswith("postgresql://") and "+" not in db_url.split("://", 1)[1]:
-        db_url = "postgresql+psycopg://" + db_url[len("postgresql://") :]
-
     try:
         from sqlalchemy import create_engine, text
     except Exception as e:
-        print(f"ERROR: SQLAlchemy not available: {e}", file=sys.stderr)
+        print("ERROR: SQLAlchemy not available: {}".format(e), file=sys.stderr)
         return 66
 
-    engine = create_engine(db_url)
+    # Driver fallback: prefer psycopg3, else allow default (often psycopg2)
+    candidates = []
+    if db_url.startswith("postgresql://") and "+" not in db_url.split("://", 1)[1]:
+        candidates = [
+            "postgresql+psycopg://" + db_url[len("postgresql://"):],
+            db_url,
+        ]
+    else:
+        candidates = [db_url]
+
+    engine = None
+    last_err = None
+    for url in candidates:
+        try:
+            engine = create_engine(url)
+            # quick connect test
+            with engine.connect() as _c:
+                pass
+            break
+        except Exception as e:
+            last_err = e
+            engine = None
+            continue
+    if engine is None:
+        print("ERROR: Failed to connect with SQLAlchemy: {}".format(last_err), file=sys.stderr)
+        return 66
 
     # Resolve pool id for audit association
     pool_id = None
@@ -97,12 +117,11 @@ def main() -> int:
         """
     )
 
-    rows: list[dict]
     with engine.begin() as conn:
         rows = [dict(r._mapping) for r in conn.execute(text(sql), {"pool": pool}).all()]
 
     if not rows:
-        print(f"No technical samples found for {pool}")
+        print("No technical samples found for {}".format(pool))
         return 0
 
     apptainer = _e("APPTAINER_BIN", "apptainer")
@@ -114,21 +133,21 @@ def main() -> int:
     rscript = _e("TECH_R_SCRIPT", "/mnt/software/5.git_repos/tech-report/render_report.R")
     dry = bool(_e("DRY_RUN", ""))
 
-    def choose_sid(r: dict) -> str:
+    def choose_sid(r):
         return (
             (r.get("molecular_sample_id") or "").strip()
             or (r.get("ngs_sample_name") or "").strip()
             or str(r.get("id"))
         )
 
-    def vpanel_label(r: dict) -> str:
+    def vpanel_label(r):
         import re
         name = (r.get("vp_name") or "").strip()
         ver = (r.get("vp_version") or "").strip()
         txt = (r.get("vpanel_text") or "").strip()
         label = ""
         if name and ver:
-            label = f"{name}v{ver}"
+            label = "{}v{}".format(name, ver)
         else:
             # If the free-text vpanel already contains a version suffix, keep it
             if re.search(r"(?i)\bv\d", txt):
@@ -136,7 +155,7 @@ def main() -> int:
             else:
                 # If we have a name without spaces and a version, join; otherwise fall back to txt
                 if name and ver:
-                    label = f"{name}v{ver}"
+                    label = "{}v{}".format(name, ver)
                 else:
                     label = txt
         # Remove spaces to ensure a joined piece of text
@@ -145,7 +164,7 @@ def main() -> int:
 
     ok = 0
     fail = 0
-    results: list[dict] = []
+    results = []
     for r in rows:
         sid = choose_sid(r)
         panel = (r.get("target_bed") or "").strip()
@@ -176,13 +195,18 @@ def main() -> int:
             ok += 1
             continue
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True)
+            proc = subprocess.run(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                universal_newlines=True,
+            )
             rc = proc.returncode
             if rc == 0:
                 ok += 1
             else:
                 fail += 1
-                sys.stderr.write(f"[ERROR] {sid}: rc={rc}\n")
+                sys.stderr.write("[ERROR] {}: rc={}\n".format(sid, rc))
                 if proc.stdout:
                     sys.stderr.write(proc.stdout[-1000:] + "\n")
                 if proc.stderr:
@@ -195,17 +219,13 @@ def main() -> int:
                     "genelist_ok": True,
                     "returncode": rc,
                     # Keep per-sample logs small
-                    "stdout": (proc.stdout or "")[-1000:]
-                    if isinstance(proc.stdout, str)
-                    else "",
-                    "stderr": (proc.stderr or "")[-1000:]
-                    if isinstance(proc.stderr, str)
-                    else "",
+                    "stdout": (proc.stdout or "")[-1000:],
+                    "stderr": (proc.stderr or "")[-1000:],
                 }
             )
         except Exception as e:
             fail += 1
-            sys.stderr.write(f"[EXCEPTION] {sid}: {e}\n")
+            sys.stderr.write("[EXCEPTION] {}: {}\n".format(sid, e))
             results.append(
                 {
                     "sample": sid,
@@ -214,11 +234,11 @@ def main() -> int:
                     "genelist_ok": False,
                     "returncode": 1,
                     "stdout": "",
-                    "stderr": f"EXCEPTION: {e}",
+                    "stderr": "EXCEPTION: {}".format(e),
                 }
             )
 
-    print(f"Summary: ok={ok} fail={fail} total={ok+fail}")
+    print("Summary: ok={} fail={} total={}".format(ok, fail, ok + fail))
 
     # Write structured audit log with per-sample status so UI can render status table
     try:
@@ -240,7 +260,7 @@ def main() -> int:
                 )
     except Exception as e:
         # Do not fail the script if audit insert fails; just report and continue
-        sys.stderr.write(f"[WARN] Failed to write audit log: {e}\n")
+        sys.stderr.write("[WARN] Failed to write audit log: {}\n".format(e))
     return 0 if fail == 0 else 1
 
 
