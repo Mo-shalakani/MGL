@@ -526,7 +526,7 @@ def update_sample_origin(
 
 
 from fastapi import BackgroundTasks
-from ..services.remote_runner import remote_exec, RemoteSubmitError
+from ..services.remote_runner import remote_exec, remote_exec_on, RemoteSubmitError
 
 
 @router.post("/pools/{pool_id}/process")
@@ -576,14 +576,24 @@ def process_pool(
         # Short-lived DB session to write audit logs from the background task
         tdb = SessionLocal()
         try:
+            # Choose webserver host if configured
+            use_web = bool((settings.remote_webserver_host or "").strip())
+            host = settings.remote_webserver_host if use_web else settings.remote_host
+            port = settings.remote_webserver_port if use_web else settings.remote_port
+            user = settings.remote_webserver_user if use_web else settings.remote_user
+            pwd = settings.remote_webserver_password if use_web else settings.remote_password
+            py = (settings.remote_webserver_python_cmd if use_web else settings.remote_python_cmd) or "python3"
+            script_path = (settings.remote_webserver_tech_reports_script if (use_web and settings.remote_webserver_tech_reports_script) else settings.remote_tech_reports_script)
+
             start_det = _json.dumps(
                 {
                     "action": "tech_reports_start",
                     "pool_code": pool_code,
-                    "script": settings.remote_tech_reports_script,
+                    "script": script_path,
                     "args": [str(pool_code)],
                     "only_external": True,
                     "remote": True,
+                    "host": host,
                 }
             )
             tdb.execute(
@@ -595,17 +605,24 @@ def process_pool(
             )
             tdb.commit()
 
-            # Build remote command: export DB URL so script can connect; then run python on remote host
-            py = settings.remote_python_cmd or "python3"
+            # Build remote command: export DB URL so script can connect; then run python on chosen host
             import shlex as _sh
-            env_export = f"export DATABASE_URL={_sh.quote(settings.database_url)}"
-            cmd = f"{env_export} && {_sh.quote(py)} {_sh.quote(settings.remote_tech_reports_script)} {_sh.quote(str(pool_code))}"
+            env_export = "export DATABASE_URL={}".format(_sh.quote(settings.database_url))
+            cmd = "{} && {} {} {}".format(
+                env_export,
+                _sh.quote(py),
+                _sh.quote(script_path),
+                _sh.quote(str(pool_code)),
+            )
 
             rc = None
             out = ""
             err = ""
             try:
-                res = remote_exec(cmd)
+                if use_web:
+                    res = remote_exec_on(host, port, user, pwd, cmd)
+                else:
+                    res = remote_exec(cmd)
                 if not res.get("ok"):
                     rc = 1
                     out = ""
@@ -625,10 +642,11 @@ def process_pool(
                 {
                     "action": "tech_reports_stdout",
                     "pool_code": pool_code,
-                    "script": settings.remote_tech_reports_script,
+                    "script": script_path,
                     "args": [str(pool_code)],
                     "only_external": True,
                     "remote": True,
+                    "host": host,
                     "returncode": rc,
                     "stdout": out,
                     "stderr": err,

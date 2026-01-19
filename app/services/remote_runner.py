@@ -99,3 +99,29 @@ def remote_exec(cmd: str) -> dict:
         return {"ok": True, "code": code, "stdout": out, "stderr": err}
     finally:
         ssh.close()
+
+
+def remote_exec_on(host: str, port: int, user: str, password: str, cmd: str) -> dict:
+    """Execute a command on a specific host via SSH.
+
+    Returns a dict: {ok, code, stdout, stderr} or {ok: False, reason} on missing params.
+    Does not consult global enable flags so callers can decide routing.
+    """
+    if not host or not user:
+        return {"ok": False, "reason": "remote_not_configured"}
+
+    import paramiko
+    ssh = paramiko.SSHClient()
+    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    try:
+        ssh.connect(hostname=host, port=port or 22, username=user, password=password or None, timeout=15)
+    except Exception as e:
+        raise RemoteSubmitError(f"SSH connect failed: {e}")
+    try:
+        stdin, stdout, stderr = ssh.exec_command(cmd, timeout=30)
+        out = stdout.read().decode("utf-8", errors="replace").strip()
+        err = stderr.read().decode("utf-8", errors="replace").strip()
+        code = stdout.channel.recv_exit_status()
+        return {"ok": True, "code": code, "stdout": out, "stderr": err}
+    finally:
+        ssh.close()

@@ -77,10 +77,21 @@ class Settings:
     )
     # Python interpreter to use on the remote host when invoking the wrapper
     remote_python_cmd: str = os.getenv("REMOTE_PYTHON", "python3")
+    # Path to the technical reports script on the remote host (host system with Apptainer)      
+
+
+    # Optional: a distinct SSH host specifically for running the tech reports script
+    # If provided, Process Pool will prefer these values to execute the script on
+    # a separate host (e.g., the web server with Apptainer installed).
+    remote_webserver_host: str = os.getenv("REMOTE_SSH_WEBSERVER_HOST", "")
+    remote_webserver_port: int = int(os.getenv("REMOTE_SSH_WEBSERVER_PORT", "22"))
+    remote_webserver_user: str = os.getenv("REMOTE_SSH_WEBSERVER_USER", "")
+    remote_webserver_password: str = os.getenv("REMOTE_SSH_WEBSERVER_PASSWORD", "")
+    remote_webserver_python_cmd: str = os.getenv("REMOTE_WEBSERVER_PYTHON", "python3")
     # Path to the technical reports script on the remote host (host system with Apptainer)
-    remote_tech_reports_script: str = os.getenv(
-        "REMOTE_TECH_REPORTS_SCRIPT_PATH",
-        "/mnt/sulley/other/4.testing/ljohnson04/MarsGenBasic/generate_technical_reports.py",
+    remote_webserver_tech_reports_script: str = os.getenv(
+        "REMOTE_WEBSERVER_TECH_REPORTS_SCRIPT_PATH",
+        "",
     )
 
     # Pipeline completion watcher (remote SLURM queue)
