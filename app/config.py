@@ -77,6 +77,11 @@ class Settings:
     )
     # Python interpreter to use on the remote host when invoking the wrapper
     remote_python_cmd: str = os.getenv("REMOTE_PYTHON", "python3")
+    # Path to the technical reports script on the remote host (host system with Apptainer)
+    remote_tech_reports_script: str = os.getenv(
+        "REMOTE_TECH_REPORTS_SCRIPT_PATH",
+        "/mnt/sulley/other/4.testing/ljohnson04/MarsGenBasic/generate_technical_reports.py",
+    )
 
     # Pipeline completion watcher (remote SLURM queue)
     # Teaching note: checks the remote queue for jobs matching a pattern and

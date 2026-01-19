@@ -526,6 +526,7 @@ def update_sample_origin(
 
 
 from fastapi import BackgroundTasks
+from ..services.remote_runner import remote_exec, RemoteSubmitError
 
 
 @router.post("/pools/{pool_id}/process")
@@ -569,26 +570,8 @@ def process_pool(
     # filter to ONLY technical samples (samples.external = TRUE).
 
     def _run_generate_tech_reports(pool_id: int, pool_code: str, user_id: int | None) -> None:
-        import os
-        import subprocess
-        from pathlib import Path
         from ..db import SessionLocal
-
         settings = get_settings()
-        # Resolve script path relative to project root (../.. from this file)
-        # Example: /app/generate_technical_reports.py inside the container image
-        here = Path(__file__).resolve()
-        script_path = here.parents[2] / "generate_technical_reports.py"
-
-        env = os.environ.copy()
-        # Pass DB URL so the script can connect directly
-        env["DATABASE_URL"] = settings.database_url
-
-        cmd = [
-            "python3",
-            str(script_path),
-            str(pool_code),
-        ]
 
         # Short-lived DB session to write audit logs from the background task
         tdb = SessionLocal()
@@ -597,9 +580,10 @@ def process_pool(
                 {
                     "action": "tech_reports_start",
                     "pool_code": pool_code,
-                    "script": str(script_path),
+                    "script": settings.remote_tech_reports_script,
                     "args": [str(pool_code)],
                     "only_external": True,
+                    "remote": True,
                 }
             )
             tdb.execute(
@@ -611,37 +595,40 @@ def process_pool(
             )
             tdb.commit()
 
+            # Build remote command: export DB URL so script can connect; then run python on remote host
+            py = settings.remote_python_cmd or "python3"
+            import shlex as _sh
+            env_export = f"export DATABASE_URL={_sh.quote(settings.database_url)}"
+            cmd = f"{env_export} && {_sh.quote(py)} {_sh.quote(settings.remote_tech_reports_script)} {_sh.quote(str(pool_code))}"
+
             rc = None
             out = ""
             err = ""
             try:
-                proc = subprocess.run(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    env=env,
-                    timeout=max(10, int(settings.report_generator_timeout_seconds or 300)),
-                )
-                rc = proc.returncode
-                # Truncate to keep audit row reasonably small
-                out = (proc.stdout or "")[-8000:]
-                err = (proc.stderr or "")[-8000:]
-            except subprocess.TimeoutExpired as te:
-                rc = 124
-                out = (getattr(te, "stdout", "") or "")[-2000:]
-                err = f"Timeout after {settings.report_generator_timeout_seconds}s"
+                res = remote_exec(cmd)
+                if not res.get("ok"):
+                    rc = 1
+                    out = ""
+                    err = f"remote_unavailable: {res.get('reason','unknown')}"
+                else:
+                    rc = int(res.get("code", 0))
+                    out = (res.get("stdout") or "")[-8000:]
+                    err = (res.get("stderr") or "")[-8000:]
+            except RemoteSubmitError as e:
+                rc = 1
+                err = f"ssh_error: {e}"
             except Exception as e:
                 rc = 1
-                err = f"Exception: {e}"
+                err = f"exception: {e}"
 
             done_det = _json.dumps(
                 {
                     "action": "tech_reports_stdout",
                     "pool_code": pool_code,
-                    "script": str(script_path),
+                    "script": settings.remote_tech_reports_script,
                     "args": [str(pool_code)],
                     "only_external": True,
+                    "remote": True,
                     "returncode": rc,
                     "stdout": out,
                     "stderr": err,
