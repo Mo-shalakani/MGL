@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from __future__ import annotations
 """
 Generate technical reports for a pool by invoking an Apptainer/Singularity
 container that runs the R renderer. Intended to be executed on the server
