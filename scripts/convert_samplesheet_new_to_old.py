@@ -50,7 +50,11 @@ def _join_id(a: str | None, b: str | None, c: str | None, clean_first: bool = Tr
     return "-".join(parts)
 
 
-def convert_rows(new_rows: List[Dict[str, str]], pool_id: str | None = None) -> List[Dict[str, str]]:
+def convert_rows(
+    new_rows: List[Dict[str, str]],
+    pool_id: str | None = None,
+    default_tag: str | None = None,
+) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
 
     for r in new_rows:
@@ -64,6 +68,11 @@ def convert_rows(new_rows: List[Dict[str, str]], pool_id: str | None = None) -> 
         samp_id_comp = _join_id(r.get("samp_id"), r.get("s_mrn"), r.get("s_tag"), clean_first=True)
 
         # Output row with exact requested headers
+        # Determine tag; if blank, optionally fill with default_tag (e.g., selected pipeline type)
+        tag_val = _norm(r.get("tag"))
+        if (tag_val == "") and default_tag:
+            tag_val = default_tag
+
         row: Dict[str, str] = {
             "proj_id": pool_id or "",
             "samp_id": samp_id_comp,
@@ -79,7 +88,7 @@ def convert_rows(new_rows: List[Dict[str, str]], pool_id: str | None = None) -> 
             "gatk_grp": gatk_grp,
             "vpanel": _norm(r.get("vpanel")),
             "umi": _norm(r.get("umi")),
-            "tag": _norm(r.get("tag")),
+            "tag": tag_val,
             "tumour_type": _norm(r.get("tumour_type")),
             "trial_name": _norm(r.get("trial_name")),
             "tumour_content": _norm(r.get("tumour_content")),

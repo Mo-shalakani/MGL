@@ -1548,7 +1548,8 @@ async def upload_samplesheet_root(
                 return resp
             try:
                 from scripts.convert_samplesheet_new_to_old import convert_rows as _conv_rows
-                conv_rows = _conv_rows(new_rows, pool_id=effective_pool_code)
+                # Fill blank tag values with selected pipeline_type during Epic->HPC conversion
+                conv_rows = _conv_rows(new_rows, pool_id=effective_pool_code, default_tag=pipeline_type)
             except Exception:
                 conv_rows = []
 
