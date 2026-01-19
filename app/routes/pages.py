@@ -538,7 +538,7 @@ def process_pool(
     user = Depends(require_auth),
     background_tasks: BackgroundTasks = None,
 ):
-    # CSRF validation (preserve endpoint and UI button behavior)
+    # CSRF validation
     cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
     header_token = request.headers.get("X-CSRF-Token")
     candidate = header_token or csrf_token
@@ -546,15 +546,127 @@ def process_pool(
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
-    # No-op for now; log and return
-    det = _json.dumps({"by": user.get("email") or "user", "note": "process_pool noop"})
-    db.execute(
-        text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'process_noop', CAST(:det AS jsonb))"),
-        {"uid": user.get("id"), "pid": pool_id, "det": det},
-    )
-    db.commit()
+    # Require explicit confirmation text to avoid accidental submissions
+    if (confirm_text or "").strip().lower() != "confirm":
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Type 'Confirm' to proceed")
+
+    # Load pool and enforce server-side status check
+    prow = db.execute(
+        text("SELECT id, pool_code, status FROM mdx.pools WHERE id = :pid"), {"pid": pool_id}
+    ).mappings().first()
+    if not prow:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Pool not found")
+    pool_code = str(prow["pool_code"]) if prow.get("pool_code") is not None else ""
+    status = (prow.get("status") or "").strip().lower()
+    if status != "completed":
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Pool must be Completed to process")
+
+    # Teaching note: We run the technical report generator as a background task
+    # so the request returns immediately. The generator script will itself
+    # filter to ONLY technical samples (samples.external = TRUE).
+
+    def _run_generate_tech_reports(pool_id: int, pool_code: str, user_id: int | None) -> None:
+        import os
+        import subprocess
+        from pathlib import Path
+        from ..db import SessionLocal
+
+        settings = get_settings()
+        # Resolve script path relative to project root (../.. from this file)
+        # Example: /app/generate_technical_reports.py inside the container image
+        here = Path(__file__).resolve()
+        script_path = here.parents[2] / "generate_technical_reports.py"
+
+        env = os.environ.copy()
+        # Pass DB URL so the script can connect directly
+        env["DATABASE_URL"] = settings.database_url
+
+        cmd = [
+            "python3",
+            str(script_path),
+            str(pool_code),
+        ]
+
+        # Short-lived DB session to write audit logs from the background task
+        tdb = SessionLocal()
+        try:
+            start_det = _json.dumps(
+                {
+                    "action": "tech_reports_start",
+                    "pool_code": pool_code,
+                    "script": str(script_path),
+                    "args": [str(pool_code)],
+                    "only_external": True,
+                }
+            )
+            tdb.execute(
+                text(
+                    "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                    "VALUES (:uid, 'pool', :pid, 'tech_reports_start', CAST(:det AS jsonb))"
+                ),
+                {"uid": user_id, "pid": pool_id, "det": start_det},
+            )
+            tdb.commit()
+
+            rc = None
+            out = ""
+            err = ""
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=env,
+                    timeout=max(10, int(settings.report_generator_timeout_seconds or 300)),
+                )
+                rc = proc.returncode
+                # Truncate to keep audit row reasonably small
+                out = (proc.stdout or "")[-8000:]
+                err = (proc.stderr or "")[-8000:]
+            except subprocess.TimeoutExpired as te:
+                rc = 124
+                out = (getattr(te, "stdout", "") or "")[-2000:]
+                err = f"Timeout after {settings.report_generator_timeout_seconds}s"
+            except Exception as e:
+                rc = 1
+                err = f"Exception: {e}"
+
+            done_det = _json.dumps(
+                {
+                    "action": "tech_reports_stdout",
+                    "pool_code": pool_code,
+                    "script": str(script_path),
+                    "args": [str(pool_code)],
+                    "only_external": True,
+                    "returncode": rc,
+                    "stdout": out,
+                    "stderr": err,
+                }
+            )
+            # Teaching note: use a distinct action name so we don't clobber
+            # the script's per-sample 'format_reports' audit that the UI reads.
+            tdb.execute(
+                text(
+                    "INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) "
+                    "VALUES ('pool', :pid, 'tech_reports_stdout', CAST(:det AS jsonb))"
+                ),
+                {"pid": pool_id, "det": done_det},
+            )
+            tdb.commit()
+        finally:
+            tdb.close()
+
+    # Kick off background task
+    if background_tasks is not None:
+        background_tasks.add_task(_run_generate_tech_reports, pool_id, pool_code, user.get("id"))
+
+    # Redirect back to pool with a toast message
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/pools/{pool_id}?msg=process_noop", status_code=303)
+    return RedirectResponse(url=f"/pools/{pool_id}?msg=processed", status_code=303)
 
 
 def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:

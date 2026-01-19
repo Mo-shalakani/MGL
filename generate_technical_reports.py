@@ -42,6 +42,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+import json as _json
 
 
 def _e(name: str, default: str | None = None) -> str:
@@ -74,6 +75,13 @@ def main() -> int:
         return 66
 
     engine = create_engine(db_url)
+
+    # Resolve pool id for audit association
+    pool_id = None
+    with engine.begin() as conn:
+        row = conn.execute(text("SELECT id FROM mdx.pools WHERE pool_code = :pool"), {"pool": pool}).mappings().first()
+        if row:
+            pool_id = int(row["id"])
 
     # Resolve technical samples for this pool with vpanel info
     sql = (
@@ -136,6 +144,7 @@ def main() -> int:
 
     ok = 0
     fail = 0
+    results: list[dict] = []
     for r in rows:
         sid = choose_sid(r)
         panel = (r.get("target_bed") or "").strip()
@@ -167,20 +176,70 @@ def main() -> int:
             continue
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True)
-            if proc.returncode == 0:
+            rc = proc.returncode
+            if rc == 0:
                 ok += 1
             else:
                 fail += 1
-                sys.stderr.write(f"[ERROR] {sid}: rc={proc.returncode}\n")
+                sys.stderr.write(f"[ERROR] {sid}: rc={rc}\n")
                 if proc.stdout:
                     sys.stderr.write(proc.stdout[-1000:] + "\n")
                 if proc.stderr:
                     sys.stderr.write(proc.stderr[-1000:] + "\n")
+            results.append(
+                {
+                    "sample": sid,
+                    "panel": panel,
+                    "vpanel": vpanel,
+                    "genelist_ok": True,
+                    "returncode": rc,
+                    # Keep per-sample logs small
+                    "stdout": (proc.stdout or "")[-1000:]
+                    if isinstance(proc.stdout, str)
+                    else "",
+                    "stderr": (proc.stderr or "")[-1000:]
+                    if isinstance(proc.stderr, str)
+                    else "",
+                }
+            )
         except Exception as e:
             fail += 1
             sys.stderr.write(f"[EXCEPTION] {sid}: {e}\n")
+            results.append(
+                {
+                    "sample": sid,
+                    "panel": panel,
+                    "vpanel": vpanel,
+                    "genelist_ok": False,
+                    "returncode": 1,
+                    "stdout": "",
+                    "stderr": f"EXCEPTION: {e}",
+                }
+            )
 
     print(f"Summary: ok={ok} fail={fail} total={ok+fail}")
+
+    # Write structured audit log with per-sample status so UI can render status table
+    try:
+        det = {
+            "action": "tech_reports",
+            "pool_code": pool,
+            "only_external": True,
+            "results": results,
+            "summary": {"ok": ok, "fail": fail, "total": ok + fail},
+        }
+        with engine.begin() as conn:
+            if pool_id is not None:
+                conn.execute(
+                    text(
+                        "INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) "
+                        "VALUES ('pool', :pid, 'format_reports', CAST(:det AS jsonb))"
+                    ),
+                    {"pid": pool_id, "det": _json.dumps(det)},
+                )
+    except Exception as e:
+        # Do not fail the script if audit insert fails; just report and continue
+        sys.stderr.write(f"[WARN] Failed to write audit log: {e}\n")
     return 0 if fail == 0 else 1
 
 
