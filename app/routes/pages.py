@@ -1472,6 +1472,9 @@ async def upload_samplesheet_root(
         root = Path(settings.samplesheets_root)
         root.mkdir(parents=True, exist_ok=True)
         original_epic_path = None
+        # Defer writing .hpc.csv until validations pass
+        pending_hpc_path = None  # type: ignore[var-annotated]
+        pending_hpc_bytes = None  # type: ignore[var-annotated]
         if is_epic:
             # Save original as .epic.csv
             if safe_name.lower().endswith(".hpc.csv"):
@@ -1582,31 +1585,33 @@ async def upload_samplesheet_root(
                     # Keep original ID if no mapping; ensure column exists
                     rr["specimensourcedescription"] = rr.get("specimensourcedescription") or ""
             conv_name = f"{effective_pool_code}.hpc.csv"
-            dest_conv = root / conv_name
+            # Build converted CSV in-memory
+            out_buf = io.StringIO()
             fieldnames = [
                 "proj_id","samp_id","samp_name","run_id","pool_id","index_id","index","index2",
                 "seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
                 "trial_name","tumour_content","reservation","collaborator","gender","specimensourcedescription",
             ]
-            with dest_conv.open("w", newline="", encoding="utf-8") as fh:
-                wr = csv.DictWriter(fh, fieldnames=fieldnames, extrasaction="ignore")
-                wr.writeheader()
-                for rr in conv_rows:
-                    wr.writerow(rr)
-            saved_path_str = str(dest_conv)
-            # For downstream parsing, use converted content
-            content = dest_conv.read_bytes()
+            wr = csv.DictWriter(out_buf, fieldnames=fieldnames, extrasaction="ignore")
+            wr.writeheader()
+            for rr in conv_rows:
+                wr.writerow(rr)
+            pending_hpc_bytes = out_buf.getvalue().encode("utf-8")
+            pending_hpc_path = root / conv_name
+            # For downstream parsing in this request, use converted content
+            content = pending_hpc_bytes
             safe_name = conv_name
         else:
-            dest = root / safe_name
-            with dest.open("wb") as fh:
-                fh.write(content)
-            saved_path_str = str(dest)
+            # Keep uploaded HPC in-memory; persist after validations
+            pending_hpc_path = root / safe_name
+            pending_hpc_bytes = content
             original_epic_path = None
     except Exception:
         # Non-fatal: proceed with in-memory import even if saving fails
         saved_path_str = None
         original_epic_path = None
+        pending_hpc_path = None
+        pending_hpc_bytes = None
 
     text_io = io.StringIO(content.decode("utf-8-sig", errors="replace"))
 
@@ -1668,68 +1673,8 @@ async def upload_samplesheet_root(
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Samplesheet is empty or unreadable")
 
-    # Write BCL Convert demultiplex CSV alongside the uploaded/converted samplesheet
-    # Teaching note:
-    # - We generate <Pool_ID>.demultiplex.csv with fixed [BCLConvert_Settings]
-    #   and a [BCLConvert_Data] section built from normalized rows.
-    # - We deliberately do this AFTER Epic->HPC conversion so the same code path
-    #   handles both Epic and legacy HPC uploads.
-    try:
-        settings_dm = get_settings()
-        dm_root = Path(settings_dm.samplesheets_root)
-        dm_root.mkdir(parents=True, exist_ok=True)
-        dm_path = dm_root / f"{effective_pool_code}.demultiplex.csv"
-        with dm_path.open("w", newline="", encoding="utf-8") as fh:
-            # Static BCLConvert settings header
-            fh.write("[BCLConvert_Settings]\n")
-            fh.write("AdapterBehavior,trim\n")
-            fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
-            fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
-            # Data section header
-            fh.write("[BCLConvert_Data]\n")
-            fh.write("Sample_ID,Sample_Name,index,index2\n")
-            # Data rows: Sample_ID and Sample_Name derived from samp_id; indexes from index/index2
-            import csv as _csv_dm
-            writer = _csv_dm.writer(fh)
-            for rr in rows:
-                sid = (rr.get("samp_id") or "").strip()
-                idx1 = (rr.get("index") or "").strip()
-                idx2 = (rr.get("index2") or "").strip()
-                # Only write rows with a Sample_ID
-                if not sid:
-                    continue
-                writer.writerow([sid, sid, idx1, idx2])
-    except Exception as e:
-        # Fatal: surface a descriptive error to the UI and abort import
-        sql = (
-            """
-            SELECT p.id, p.pool_code, p.name, p.status, p.pipeline, p.run_folder_id,
-                   COALESCE(v.sample_count, 0) AS sample_count, v.last_run_at
-            FROM mdx.pools p
-            LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
-            ORDER BY p.pool_code
-            LIMIT 50
-            """
-        )
-        p_rows = db.execute(text(sql))
-        pools = [dict(r._mapping) for r in p_rows]
-        csrf = ensure_csrf_cookie(request)
-        err_msg = f"Failed to create demultiplex CSV for {effective_pool_code}: {e}"
-        resp = templates.TemplateResponse(
-            "home.html",
-            {
-                "request": request,
-                "user": user,
-                "pools": pools,
-                "csrf_token": csrf,
-                "message": None,
-                "error_popup": err_msg,
-                "select_tab": "upload",
-            },
-        )
-        from ..security.csrf import CSRF_COOKIE_NAME as _CN
-        resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
-        return resp
+    # Note: We now defer creating on-disk artifacts (.hpc.csv and demultiplex.csv)
+    # until after all validations (including XML checks and duplicate run guard).
 
     # 1) Validate with package validator (manual upload only)
     from ..validators.validate_samplesheet import SamplesheetValidator  # type: ignore
@@ -1911,6 +1856,61 @@ async def upload_samplesheet_root(
             from ..security.csrf import CSRF_COOKIE_NAME as _CN
             resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
             return resp
+
+    # Persist the HPC CSV and generate the demultiplex CSV now that validations passed
+    try:
+        if 'pending_hpc_path' in locals() and pending_hpc_path is not None and pending_hpc_bytes is not None:
+            pending_hpc_path.parent.mkdir(parents=True, exist_ok=True)
+            with pending_hpc_path.open("wb") as fh:
+                fh.write(pending_hpc_bytes)
+            saved_path_str = str(pending_hpc_path)
+
+        dm_root = Path(get_settings().samplesheets_root)
+        dm_root.mkdir(parents=True, exist_ok=True)
+        dm_path = dm_root / f"{effective_pool_code}.demultiplex.csv"
+        with dm_path.open("w", newline="", encoding="utf-8") as fh:
+            fh.write("[BCLConvert_Settings]\n")
+            fh.write("AdapterBehavior,trim\n")
+            fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
+            fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
+            fh.write("[BCLConvert_Data]\n")
+            fh.write("Sample_ID,Sample_Name,index,index2\n")
+            _wr = csv.writer(fh)
+            for rr in rows:
+                sid = (rr.get("samp_id") or "").strip()
+                if not sid:
+                    continue
+                _wr.writerow([sid, sid, (rr.get("index") or "").strip(), (rr.get("index2") or "").strip()])
+    except Exception as e:
+        sql = (
+            """
+            SELECT p.id, p.pool_code, p.name, p.status, p.pipeline, p.run_folder_id,
+                   COALESCE(v.sample_count, 0) AS sample_count, v.last_run_at
+            FROM mdx.pools p
+            LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
+            ORDER BY p.pool_code
+            LIMIT 50
+            """
+        )
+        p_rows = db.execute(text(sql))
+        pools = [dict(r._mapping) for r in p_rows]
+        csrf = ensure_csrf_cookie(request)
+        err_msg = f"Failed to write samplesheet artifacts for {effective_pool_code}: {e}"
+        resp = templates.TemplateResponse(
+            "home.html",
+            {
+                "request": request,
+                "user": user,
+                "pools": pools,
+                "csrf_token": csrf,
+                "message": None,
+                "error_popup": err_msg,
+                "select_tab": "upload",
+            },
+        )
+        from ..security.csrf import CSRF_COOKIE_NAME as _CN
+        resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+        return resp
 
     # 3) Upsert pool by effective code and record pipeline selection on the current pool row
     pid = db.execute(
