@@ -1869,18 +1869,20 @@ async def upload_samplesheet_root(
         dm_root.mkdir(parents=True, exist_ok=True)
         dm_path = dm_root / f"{effective_pool_code}.demultiplex.csv"
         with dm_path.open("w", newline="", encoding="utf-8") as fh:
+            fh.write("[Header]\n")
+            fh.write("FileFormatVersion,2\n")
             fh.write("[BCLConvert_Settings]\n")
             fh.write("AdapterBehavior,trim\n")
             fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
             fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
             fh.write("[BCLConvert_Data]\n")
-            fh.write("Sample_ID,Sample_Name,index,index2\n")
+            fh.write("Sample_ID,index,index2\n")
             _wr = csv.writer(fh)
             for rr in rows:
                 sid = (rr.get("samp_id") or "").strip()
                 if not sid:
                     continue
-                _wr.writerow([sid, sid, (rr.get("index") or "").strip(), (rr.get("index2") or "").strip()])
+                _wr.writerow([sid, (rr.get("index") or "").strip(), (rr.get("index2") or "").strip()])
     except Exception as e:
         sql = (
             """
