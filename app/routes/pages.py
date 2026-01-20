@@ -104,10 +104,10 @@ def generate_pool(
     user = Depends(require_auth),
 ):
     """
-    Generate a new Pool using the convention: YYYY + next runs.id padded to 4 digits.
+    Generate a new Pool using the convention: 'Pool_' + YYYY + a 4-digit sequential suffix.
 
     Teaching note:
-    - We derive the numeric suffix from the next available id in mdx.runs (MAX(id)+1).
+    - We derive the numeric suffix from an atomic per-year counter in mdx.pool_counters.
     - We keep pool fields minimal/blank so later samplesheet upload can fill details.
     - CSRF is required for this unsafe POST action.
     """
@@ -119,34 +119,28 @@ def generate_pool(
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
-    # Compute current year and next available run id
+    # Compute current year and next suffix via atomic counter
     from datetime import datetime as _dt
     year = _dt.utcnow().year
-    next_run_num = db.execute(text("SELECT COALESCE(MAX(id), 0) + 1 FROM mdx.runs")).scalar_one()
-    # Format as 4 digits with zero padding and prepend 'Pool_'
-    code = f"Pool_{year}{int(next_run_num):04d}"
+    # Atomic upsert to increment the counter for this year and return the next suffix
+    next_suffix = db.execute(
+        text(
+            """
+            INSERT INTO mdx.pool_counters (year, last_suffix)
+            VALUES (:y, 0)
+            ON CONFLICT (year)
+            DO UPDATE SET last_suffix = mdx.pool_counters.last_suffix + 1
+            RETURNING last_suffix
+            """
+        ),
+        {"y": int(year)},
+    ).scalar_one()
+    code = f"Pool_{year}{int(next_suffix):04d}"
 
-    # Ensure uniqueness against existing pools; if collision, bump the suffix until free
-    # (Rare, but safe and deterministic within this request.)
-    tries = 0
-    max_tries = 20
-    pool_id = None
-    while tries < max_tries:
-        exists = db.execute(text("SELECT 1 FROM mdx.pools WHERE pool_code=:c"), {"c": code}).scalar()
-        if not exists:
-            pool_id = db.execute(
-                text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c, :n) RETURNING id"),
-                {"c": code, "n": code},
-            ).scalar_one()
-            break
-        # Collision: advance suffix and try again
-        next_run_num = int(next_run_num) + 1
-        code = f"Pool_{year}{int(next_run_num):04d}"
-        tries += 1
-
-    if pool_id is None:
-        from fastapi import HTTPException
-        raise HTTPException(status_code=500, detail="Unable to generate a unique Pool_ID")
+    pool_id = db.execute(
+        text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c, :n) RETURNING id"),
+        {"c": code, "n": code},
+    ).scalar_one()
 
     # Audit: record generation
     det = _json.dumps({"pool_code": code, "by": (user.get("email") or "user")})
@@ -231,6 +225,46 @@ def create_vpanel(
             ap0 = (ap or "").strip().lower()
             if ap0 in amap and amap[ap0] not in ap_norm:
                 ap_norm.append(amap[ap0])
+
+    # If constrained to RMH200Solid/Haemonc, ensure every gene is present in the
+    # corresponding master panel(s). This prevents creating inconsistent vpanels.
+    if ap_norm:
+        missing_msgs: list[str] = []
+        for label in ap_norm:
+            row = db.execute(
+                text("SELECT genes FROM mdx.vpanels WHERE name = :n ORDER BY version DESC LIMIT 1"),
+                {"n": label},
+            ).mappings().first()
+            canon_genes = set((row.get("genes") or [])) if row else set()
+            # Normalize to uppercase to match earlier normalization
+            canon_genes = {str(g).strip().upper() for g in canon_genes if g}
+            missing = [g for g in gene_list if g not in canon_genes]
+            if missing:
+                missing_msgs.append(f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
+        if missing_msgs:
+            # Re-render home with descriptive error and keep VPanels tab selected
+            pools = []
+            try:
+                rows = db.execute(text("SELECT id, pool_code, name, status, pipeline, run_folder_id FROM mdx.pools ORDER BY pool_code LIMIT 50")).mappings().all()
+                pools = [dict(r) for r in rows]
+            except Exception:
+                pools = []
+            csrf = ensure_csrf_cookie(request)
+            resp = templates.TemplateResponse(
+                "home.html",
+                {
+                    "request": request,
+                    "user": user,
+                    "pools": pools,
+                    "csrf_token": csrf,
+                    "message": None,
+                    "error_popup": "VPanel not created: gene(s) not in allowed panel(s):\n" + "\n".join(missing_msgs),
+                    "select_tab": "vpanels",
+                },
+            )
+            from ..security.csrf import CSRF_COOKIE_NAME as _CN
+            resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+            return resp
 
     # Determine base name and version
     import re as _re

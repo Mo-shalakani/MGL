@@ -249,6 +249,21 @@ CREATE INDEX IF NOT EXISTS runs_setup_idx  ON mdx.runs(set_up_date);
 CREATE INDEX IF NOT EXISTS runs_panel_idx  ON mdx.runs(panel_id);
 CREATE INDEX IF NOT EXISTS runs_pool_idx   ON mdx.runs(pool_id);
 
+-- Pool ID counters (per-year sequential suffix for Pool_<YYYY><NNNN>)
+CREATE TABLE IF NOT EXISTS mdx.pool_counters (
+  year        INTEGER PRIMARY KEY,
+  last_suffix INTEGER NOT NULL DEFAULT 0
+);
+-- Backfill counters based on existing pools (idempotent, keeps the max)
+INSERT INTO mdx.pool_counters(year, last_suffix)
+SELECT CAST(SUBSTRING(pool_code FROM 6 FOR 4) AS int) AS y,
+       MAX(CAST(RIGHT(pool_code, 4) AS int))       AS last_suffix
+FROM mdx.pools
+WHERE pool_code ~ '^Pool_[0-9]{8}$'
+GROUP BY 1
+ON CONFLICT (year) DO UPDATE
+SET last_suffix = GREATEST(mdx.pool_counters.last_suffix, EXCLUDED.last_suffix);
+
 CREATE TABLE IF NOT EXISTS mdx.samples (
   id                    BIGSERIAL PRIMARY KEY,
   run_id                BIGINT REFERENCES mdx.runs(id)   ON DELETE CASCADE,

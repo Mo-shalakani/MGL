@@ -130,6 +130,20 @@ def create_vpanel(
             if canon not in aps:
                 aps.append(canon)
 
+    # Validate genes against selected allowed panels (if provided). Every gene
+    # must exist in the corresponding master panel(s) latest definition.
+    if aps:
+        problems: list[str] = []
+        for label in aps:
+            row = db.execute(text("SELECT genes FROM mdx.vpanels WHERE name = :n ORDER BY version DESC LIMIT 1"), {"n": label}).mappings().first()
+            canon = set((row.get("genes") or [])) if row else set()
+            canon = {str(g).strip().upper() for g in canon if g}
+            missing = [g for g in norm_genes if g not in canon]
+            if missing:
+                problems.append(f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
+        if problems:
+            raise HTTPException(status_code=422, detail="; ".join(problems))
+
     # Derive version and base name
     import re as _re
     base_name = raw_name or ""
