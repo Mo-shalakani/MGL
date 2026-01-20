@@ -1668,6 +1668,69 @@ async def upload_samplesheet_root(
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Samplesheet is empty or unreadable")
 
+    # Write BCL Convert demultiplex CSV alongside the uploaded/converted samplesheet
+    # Teaching note:
+    # - We generate <Pool_ID>.demultiplex.csv with fixed [BCLConvert_Settings]
+    #   and a [BCLConvert_Data] section built from normalized rows.
+    # - We deliberately do this AFTER Epic->HPC conversion so the same code path
+    #   handles both Epic and legacy HPC uploads.
+    try:
+        settings_dm = get_settings()
+        dm_root = Path(settings_dm.samplesheets_root)
+        dm_root.mkdir(parents=True, exist_ok=True)
+        dm_path = dm_root / f"{effective_pool_code}.demultiplex.csv"
+        with dm_path.open("w", newline="", encoding="utf-8") as fh:
+            # Static BCLConvert settings header
+            fh.write("[BCLConvert_Settings]\n")
+            fh.write("AdapterBehavior,trim\n")
+            fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
+            fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
+            # Data section header
+            fh.write("[BCLConvert_Data]\n")
+            fh.write("Sample_ID,Sample_Name,index,index2\n")
+            # Data rows: Sample_ID and Sample_Name derived from samp_id; indexes from index/index2
+            import csv as _csv_dm
+            writer = _csv_dm.writer(fh)
+            for rr in rows:
+                sid = (rr.get("samp_id") or "").strip()
+                idx1 = (rr.get("index") or "").strip()
+                idx2 = (rr.get("index2") or "").strip()
+                # Only write rows with a Sample_ID
+                if not sid:
+                    continue
+                writer.writerow([sid, sid, idx1, idx2])
+    except Exception as e:
+        # Fatal: surface a descriptive error to the UI and abort import
+        sql = (
+            """
+            SELECT p.id, p.pool_code, p.name, p.status, p.pipeline, p.run_folder_id,
+                   COALESCE(v.sample_count, 0) AS sample_count, v.last_run_at
+            FROM mdx.pools p
+            LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
+            ORDER BY p.pool_code
+            LIMIT 50
+            """
+        )
+        p_rows = db.execute(text(sql))
+        pools = [dict(r._mapping) for r in p_rows]
+        csrf = ensure_csrf_cookie(request)
+        err_msg = f"Failed to create demultiplex CSV for {effective_pool_code}: {e}"
+        resp = templates.TemplateResponse(
+            "home.html",
+            {
+                "request": request,
+                "user": user,
+                "pools": pools,
+                "csrf_token": csrf,
+                "message": None,
+                "error_popup": err_msg,
+                "select_tab": "upload",
+            },
+        )
+        from ..security.csrf import CSRF_COOKIE_NAME as _CN
+        resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+        return resp
+
     # 1) Validate with package validator (manual upload only)
     from ..validators.validate_samplesheet import SamplesheetValidator  # type: ignore
     error_lines: list[str] = []
