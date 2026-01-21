@@ -12,10 +12,14 @@
         <p style="color: var(--ok); font-weight:600;">Pool Processed</p>
       {% endif %}
       <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        {% if pool.status and pool.status|lower == 'completed' %}
+        {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and pool.pipeline|lower == 'somatic' %}
           <button class="btn" type="button" onclick="document.getElementById('confirm-box').style.display='block';">Process Pool</button>
         {% else %}
-          <button class="btn" type="button" disabled title="Available when pool is Completed">Process Pool</button>
+          {% if not pool.pipeline or pool.pipeline|lower != 'somatic' %}
+            <button class="btn" type="button" disabled title="Only available for Somatic pools">Process Pool</button>
+          {% else %}
+            <button class="btn" type="button" disabled title="Available when pool is Completed">Process Pool</button>
+          {% endif %}
         {% endif %}
         {% if proc_status and proc_status|length > 0 %}
           <button class="btn btn--ghost" type="button" id="btn-proc-status">View Processing Status</button>
@@ -167,7 +171,7 @@
       </div>
       {% endif %}
 
-      {% if pool.status and pool.status|lower == 'completed' %}
+      {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and pool.pipeline|lower == 'somatic' %}
       <div id="confirm-box" style="display:none; margin-bottom: 12px;">
         <form method="post" action="/pools/{{ pool.id }}/process" onsubmit="/*no-op*/">
           <label class="label">Type "Confirm" to proceed</label>

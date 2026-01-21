@@ -324,7 +324,7 @@ def create_vpanel(
 def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
     # Fetch pool metadata
     pool_row = db.execute(
-        text("SELECT id, pool_code, name, status, run_folder_id FROM pools WHERE id = :pid"),
+        text("SELECT id, pool_code, name, status, pipeline, run_folder_id FROM pools WHERE id = :pid"),
         {"pid": pool_id},
     ).mappings().first()
     if not pool_row:
@@ -588,7 +588,7 @@ def process_pool(
 
     # Load pool and enforce server-side status check
     prow = db.execute(
-        text("SELECT id, pool_code, status FROM mdx.pools WHERE id = :pid"), {"pid": pool_id}
+        text("SELECT id, pool_code, status, pipeline FROM mdx.pools WHERE id = :pid"), {"pid": pool_id}
     ).mappings().first()
     if not prow:
         from fastapi import HTTPException
@@ -598,6 +598,22 @@ def process_pool(
     if status != "completed":
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Pool must be Completed to process")
+
+    # Limit processing to Somatic pipeline only for now
+    pipeline_label = (prow.get("pipeline") or "").strip()
+    if (pipeline_label or "").lower() != "somatic":
+        # Record an audit note and return with a friendly message
+        try:
+            det = _json.dumps({"by": user.get("email") or "user", "pool_code": pool_code, "pipeline": pipeline_label})
+            db.execute(
+                text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'process_skip_non_somatic', CAST(:det AS jsonb))"),
+                {"uid": user.get("id"), "pid": pool_id, "det": det},
+            )
+            db.commit()
+        except Exception:
+            pass
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url=f"/pools/{pool_id}?msg=process_not_somatic", status_code=303)
 
     # Teaching note: We run the technical report generator as a background task
     # so the request returns immediately. The generator script will itself
@@ -1590,8 +1606,12 @@ async def upload_samplesheet_root(
                 return resp
             try:
                 from scripts.convert_samplesheet_new_to_old import convert_rows as _conv_rows
-                # Fill blank tag values with selected pipeline_type during Epic->HPC conversion
-                conv_rows = _conv_rows(new_rows, pool_id=effective_pool_code, default_tag=pipeline_type)
+                # Fill blank tag values during Epic->HPC conversion:
+                # - Germline remains 'Germline' (existing behavior via pipeline_type)
+                # - Somatic becomes 'tumour'
+                # - Others fall back to the pipeline label if desired
+                _default_tag = "tumour" if (pipeline_type or "").strip().lower() == "somatic" else pipeline_type
+                conv_rows = _conv_rows(new_rows, pool_id=effective_pool_code, default_tag=_default_tag)
             except Exception:
                 conv_rows = []
 
