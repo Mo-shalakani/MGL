@@ -22,13 +22,13 @@ from pathlib import Path
 
 def analyses_for(pipeline_type):
     mapping = {
-        "Somatic": "snv,cnv,sv,reporting,qc,multiqc",
-        "cfDNA": "snv,reporting,qc,multiqc",
-        "RNA": "sv,reporting,qc,multiqc",
-        "Germline": "snv,reporting,qc,multiqc",
-        "Mixed": "snv,cnv,sv,reporting,qc,multiqc",
+        "Somatic": "snv,qc,cnv,sv,reporting",
+        "cfDNA": "snv,reporting,qc",
+        "RNA": "sv,reporting,qc",
+        "Germline": "snv,qc,cnv,sv,reporting",
+        "Mixed": "snv,cnv,sv,reporting,qc",
     }
-    return mapping.get(pipeline_type, "snv,cnv,sv,reporting,qc,multiqc")
+    return mapping.get(pipeline_type, "PIPELINE TYPE MISSING")
 
 
 def main():
@@ -47,8 +47,8 @@ def main():
         return 66
 
     analyses = analyses_for(pipeline_type)
-    pipeline_cmd = "perl /mnt/data/5.git_repos/dragen/dragen_v1.3.0/0.pipeline_managers/pipeline_manager.pl"
-    cmd = [*shlex.split(pipeline_cmd), "--analyses_cmd", analyses, "--samples", str(sheet)]
+    pipeline_cmd = "perl /mnt/data/5.git_repos/dragen/dragen_v1.3.1/0.pipeline_managers/pipeline_manager.pl"
+    cmd = [*shlex.split(pipeline_cmd), "--analyses_cmd", analyses, "--samples", str(sheet),"--norun"]
 
     print(f"POOL_ID       : {pool_id}")
     print(f"PIPELINE_TYPE : {pipeline_type}")
