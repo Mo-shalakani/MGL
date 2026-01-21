@@ -2046,12 +2046,24 @@ async def upload_samplesheet_root(
             continue
         msid = r.get("samp_id")
         ngs = r.get("samp_name") or msid
-        # External logic (parity with API): mark external if ID contains '-25LM-' or '-25S'
+        # External logic (parity with API): mark external (technical origin)
+        # if the 2nd hyphen-delimited chunk starts with 25LM/25S/26LM/26S.
+        # We also retain the legacy substring check for '-25LM-'/'-25S'.
         is_external = False
         for sname in (msid, ngs):
-            if sname and ("-25LM-" in sname or "-25S" in sname):
+            if not sname:
+                continue
+            # Legacy quick check
+            if ("-25LM-" in sname) or ("-25S" in sname):
                 is_external = True
                 break
+            # Structured check on the second chunk
+            parts = sname.split('-')
+            if len(parts) >= 2:
+                second = parts[1].strip().upper()
+                if second.startswith(('25LM', '25S', '26LM', '26S')):
+                    is_external = True
+                    break
         tumour_type = r.get("tumour_type") or None
         # tumour_content is optional numeric
         tc = None
