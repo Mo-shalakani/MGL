@@ -128,24 +128,49 @@ def _scan_once() -> None:
                 # After submission, wait until job disappears in next iterations
                 continue
 
-            # Already submitted: if any running job name contains the Pool_ID, keep waiting
+            # If any running job name contains the Pool_ID, keep waiting
             if pool_code and (pool_code in jobs_stdout):
                 log.debug("Pool %s: MultiQC/job present; waiting", pool_code)
                 continue
 
-            # Import MultiQC + coverage and advance status
+            # If no jobs present: if MultiQC JSON exists, import; else submit MultiQC
             try:
-                req = PoolImportRequest(
-                    pool_code=pool_code,
-                    import_multiqc=True,
-                    import_coverage=True,
-                    advance_status=True,
-                )
-                import_pool(req, db=db, x_api_key=settings.api_key)
-                db.commit()
-                log.info("Pool %s: imported MultiQC/coverage and advanced to completed", pool_code)
+                reports_root = Path(get_settings().report_formatter_root.rstrip("/")) / "001.reports"
+                mqc_path = reports_root / pool_code / "Stats" / "MultiQC" / f"{pool_code}.multiqc.report_data" / "multiqc_data.json"
+                if mqc_path.exists():
+                    # Import MultiQC + coverage and advance status
+                    req = PoolImportRequest(
+                        pool_code=pool_code,
+                        import_multiqc=True,
+                        import_coverage=True,
+                        advance_status=True,
+                    )
+                    import_pool(req, db=db, x_api_key=settings.api_key)
+                    db.commit()
+                    log.info("Pool %s: imported MultiQC/coverage and advanced to completed", pool_code)
+                else:
+                    # Submit MultiQC now since nothing is running and results are absent
+                    py = settings.remote_python_cmd or "python3"
+                    script = settings.remote_script_path
+                    cmd = f"{py} {script} {pool_code} {pipeline_type or ''} multiqc"
+                    res = remote_exec(cmd)
+                    det = {
+                        "action": "multiqc_submit",
+                        "pool_code": pool_code,
+                        "cmd": cmd,
+                        "ok": bool(res.get("ok")),
+                        "code": res.get("code"),
+                        "stdout": (res.get("stdout") or "")[-2000:],
+                        "stderr": (res.get("stderr") or "")[-2000:],
+                    }
+                    db.execute(
+                        text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (NULL, 'pool', :pid, 'multiqc_submit', CAST(:det AS jsonb))"),
+                        {"pid": pid, "det": __import__('json').dumps(det)},
+                    )
+                    db.commit()
+                    # After submission, wait for job to appear/disappear in next iterations
             except Exception:
                 db.rollback()
-                log.exception("Pool %s: import/advance failed", pool_code)
+                log.exception("Pool %s: submission/import step failed", pool_code)
     finally:
         db.close()
