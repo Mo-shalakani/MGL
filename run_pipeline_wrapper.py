@@ -47,13 +47,13 @@ def main():
         return 66
 
     analyses = analyses_for(pipeline_type)
-    pipeline_cmd = "perl /mnt/data/5.git_repos/dragen/dragen_v1.3.1/0.pipeline_managers/pipeline_manager.pl"
-    cmd = [*shlex.split(pipeline_cmd), "--analyses_cmd", analyses, "--samples", str(sheet), "--norun"]
-
-    # Add resources file for Somatic pipeline only
+    # Choose pipeline manager path based on pipeline type
     if (pipeline_type or "").strip().lower() == "somatic":
-        resources_path = "/mnt/data/8.resource_files/resources_GRCh37.dragen.v1.3.txt"
-        cmd.extend(["--resources", resources_path])
+        pipeline_cmd = "perl /mnt/software/9.scripts/0.pipeline_managers/pipeline_manager.pl"
+    else:
+        pipeline_cmd = "perl /mnt/data/5.git_repos/dragen/dragen_v1.3.1/0.pipeline_managers/pipeline_manager.pl"
+
+    cmd = [*shlex.split(pipeline_cmd), "--analyses_cmd", analyses, "--samples", str(sheet), "--norun"]
 
     print(f"POOL_ID       : {pool_id}")
     print(f"PIPELINE_TYPE : {pipeline_type}")
