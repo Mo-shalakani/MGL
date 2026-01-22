@@ -80,12 +80,12 @@ def _scan_once() -> None:
     #    import MultiQC+coverage and advance.
     db = SessionLocal()
     try:
-        rows = db.execute(text("SELECT id, pool_code FROM mdx.pools WHERE status = 'pipeline'::mdx.pool_status")).mappings().all()
+        rows = db.execute(text("SELECT id, pool_code, pipeline FROM mdx.pools WHERE status = 'pipeline'::mdx.pool_status")).mappings().all()
         if not rows:
             return
 
         for r in rows:
-            pid = int(r["id"]) ; pool_code = r["pool_code"]
+            pid = int(r["id"]) ; pool_code = r["pool_code"] ; pipeline_type = (r.get("pipeline") or "")
             # Are there any processing samples left?
             processing = db.execute(
                 text("SELECT 1 FROM mdx.samples WHERE pool_id=:pid AND status='processing'::mdx.sample_status LIMIT 1"),
@@ -94,9 +94,43 @@ def _scan_once() -> None:
             if processing:
                 continue
 
-            # If any running job name contains the Pool_ID, consider MultiQC still running
+            # If any running job name contains the Pool_ID, consider MultiQC or other pool jobs still running
             if pool_code and (pool_code in jobs_stdout):
                 log.debug("Pool %s: MultiQC/job present; waiting", pool_code)
+                continue
+
+            # If no jobs present and all samples complete, submit MultiQC if not submitted yet
+            # Check audit for prior multiqc submission
+            prior = db.execute(
+                text("SELECT 1 FROM mdx.audit_logs WHERE entity_type='pool' AND action='multiqc_submit' AND entity_id = :pid ORDER BY created_at DESC LIMIT 1"),
+                {"pid": pid},
+            ).first()
+            if not prior:
+                # Submit MultiQC via remote wrapper (python REMOTE_SCRIPT_PATH <Pool_ID> <Pipeline_Type> multiqc)
+                try:
+                    settings = get_settings()
+                    py = settings.remote_python_cmd or "python3"
+                    script = settings.remote_script_path
+                    cmd = f"{py} {script} {pool_code} {pipeline_type or ''} multiqc"
+                    res = remote_exec(cmd)
+                    det = {
+                        "action": "multiqc_submit",
+                        "pool_code": pool_code,
+                        "cmd": cmd,
+                        "ok": bool(res.get("ok")),
+                        "code": res.get("code"),
+                        "stdout": (res.get("stdout") or "")[-2000:],
+                        "stderr": (res.get("stderr") or "")[-2000:],
+                    }
+                    db.execute(
+                        text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (NULL, 'pool', :pid, 'multiqc_submit', CAST(:det AS jsonb))"),
+                        {"pid": pid, "det": __import__('json').dumps(det)},
+                    )
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    log.exception("Pool %s: multiqc submission failed", pool_code)
+                # After submission, wait until job disappears in next iterations
                 continue
 
             # Import MultiQC + coverage and advance status

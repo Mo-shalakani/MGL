@@ -3,7 +3,7 @@
 MarsGenLab pipeline wrapper (minimal)
 
 Usage:
-  python run_pipeline_wrapper.py POOL_ID PIPELINE_TYPE
+  python run_pipeline_wrapper.py POOL_ID PIPELINE_TYPE [multiqc]
 
 Behavior:
 - Builds samplesheet path: ${SAMPLESHEETS_ROOT}/${POOL_ID}.hpc.csv (default /data/samplesheets)
@@ -35,10 +35,12 @@ def main():
     p = argparse.ArgumentParser(description="Run pipeline manager for a pool")
     p.add_argument("pool_id")
     p.add_argument("pipeline_type")
+    p.add_argument("mode", nargs="?", default="pipeline", help="pipeline|multiqc (multiqc runs only the MultiQC stage)")
     args = p.parse_args()
 
     pool_id = args.pool_id
     pipeline_type = args.pipeline_type
+    mode = (args.mode or "pipeline").strip().lower()
 
     sheets_root = '/mnt/sulley/0.samplesheets'
     sheet = Path(sheets_root) / f"{pool_id}.hpc.csv"
@@ -46,19 +48,24 @@ def main():
         print(f"ERROR: samplesheet not found: {sheet}", file=sys.stderr)
         return 66
 
-    analyses = analyses_for(pipeline_type)
-    # Choose pipeline manager path based on pipeline type
+    # Determine analyses and manager path
+    if mode == "multiqc":
+        analyses = "multiqc"
+    else:
+        analyses = analyses_for(pipeline_type)
+    # Choose pipeline manager path based on pipeline type (Somatic uses different manager root)
     if (pipeline_type or "").strip().lower() == "somatic":
         pipeline_cmd = "perl /mnt/software/9.scripts/0.pipeline_managers/pipeline_manager.pl"
     else:
         pipeline_cmd = "perl /mnt/data/5.git_repos/dragen/dragen_v1.3.1/0.pipeline_managers/pipeline_manager.pl"
 
-    cmd = [*shlex.split(pipeline_cmd), "--analyses_cmd", analyses, "--samples", str(sheet), "--norun"]
+    cmd = [*shlex.split(pipeline_cmd), "--analyses_cmd", analyses, "--samples", str(sheet)]
 
     print(f"POOL_ID       : {pool_id}")
     print(f"PIPELINE_TYPE : {pipeline_type}")
     print(f"SAMPLESHEET   : {sheet}")
     print(f"ANALYSES_CMDS : {analyses}")
+    print(f"MODE          : {mode}")
     print("Running:", " ".join(shlex.quote(c) for c in cmd))
 
     proc = subprocess.run(cmd)
