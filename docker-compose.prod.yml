@@ -31,8 +31,6 @@ services:
       db:
         condition: service_healthy
     volumes:
-      - ./MultiQC_data:/data/MultiQC_data:ro
-      - ./qc-coverage-data:/data/qc-coverage-data:ro
       - /mnt/sulley/0.samplesheets:/data/samplesheets
       - /mnt/smb/RDS2/transgen-mdx/1.runs:/data/runs:ro
       - /mnt/data/3.analysis:/data/3.analysis:rw
