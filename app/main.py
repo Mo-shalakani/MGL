@@ -11,6 +11,8 @@ Teaching note:
 
 from fastapi import FastAPI
 import logging
+import os
+import sys
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.staticfiles import StaticFiles
 
@@ -31,6 +33,19 @@ from .services.sample_watcher import start_sample_watcher, stop_sample_watcher
 settings = get_settings()
 
 app = FastAPI(title="MarsGenLab")
+
+# Basic logging for our package namespace so background watchers are visible in container logs.
+# Teaching note:
+# - Gunicorn/Uvicorn handle their own access/error logs, but plain Python loggers default to WARNING.
+# - We attach a StreamHandler to the 'app' logger so children like 'app.services.*' propagate here.
+_log_level = os.getenv("APP_LOG_LEVEL", "INFO").upper()
+_lvl = getattr(logging, _log_level, logging.INFO)
+_pkg_logger = logging.getLogger("app")
+if not _pkg_logger.handlers:
+    _pkg_logger.setLevel(_lvl)
+    _handler = logging.StreamHandler(sys.stdout)
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    _pkg_logger.addHandler(_handler)
 
 # Cookie-based signed sessions (client-side storage)
 app.add_middleware(SessionMiddleware, secret_key=settings.secret_key, same_site="lax")
