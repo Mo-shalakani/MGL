@@ -302,13 +302,24 @@ def force_reset_pool(
     db.execute(text("DELETE FROM mdx.samples WHERE pool_id = :pid"), {"pid": pool_id})
     db.execute(text("DELETE FROM mdx.runs WHERE pool_id = :pid"), {"pid": pool_id})
     # Reset pool fields
-    db.execute(
-        text(
-            "UPDATE mdx.pools SET run_folder_id = NULL, pipeline = NULL, status = 'sequencing'::mdx.pool_status, "
-            "name = COALESCE(NULLIF(name, ''), pool_code) WHERE id = :pid"
-        ),
-        {"pid": pool_id},
-    )
+    # Prefer to also clear multiqc_submitted_at if the column exists (to allow re-submission).
+    try:
+        db.execute(
+            text(
+                "UPDATE mdx.pools SET run_folder_id = NULL, pipeline = NULL, status = 'sequencing'::mdx.pool_status, "
+                "name = COALESCE(NULLIF(name, ''), pool_code), multiqc_submitted_at = NULL WHERE id = :pid"
+            ),
+            {"pid": pool_id},
+        )
+    except Exception:
+        # Fallback for older schemas without multiqc_submitted_at
+        db.execute(
+            text(
+                "UPDATE mdx.pools SET run_folder_id = NULL, pipeline = NULL, status = 'sequencing'::mdx.pool_status, "
+                "name = COALESCE(NULLIF(name, ''), pool_code) WHERE id = :pid"
+            ),
+            {"pid": pool_id},
+        )
     # Audit
     det = _json_dumps({"by": "api", "action": "force_reset_pool"})
     db.execute(

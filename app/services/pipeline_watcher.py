@@ -150,14 +150,22 @@ def _scan_once() -> None:
                     db.commit()
                     log.info("Pool %s: imported MultiQC/coverage and advanced to completed", pool_code)
                 else:
-                    # Atomically claim MultiQC submission for this pool to avoid duplicates
-                    claimed = db.execute(
-                        text(
-                            "UPDATE mdx.pools SET multiqc_submitted_at = NOW() "
-                            "WHERE id = :pid AND multiqc_submitted_at IS NULL RETURNING id"
-                        ),
-                        {"pid": pid},
-                    ).scalar()
+                    # Atomically claim MultiQC submission for this pool to avoid duplicates.
+                    # If the column does not exist in the DB (older schema), fall back
+                    # to a best-effort submit without the claim instead of bailing out.
+                    claimed = True
+                    try:
+                        claimed_row = db.execute(
+                            text(
+                                "UPDATE mdx.pools SET multiqc_submitted_at = NOW() "
+                                "WHERE id = :pid AND multiqc_submitted_at IS NULL RETURNING id"
+                            ),
+                            {"pid": pid},
+                        ).scalar()
+                        claimed = bool(claimed_row)
+                    except Exception:
+                        # Teaching note: older DBs may not have multiqc_submitted_at; proceed anyway.
+                        claimed = True
                     if not claimed:
                         # Another worker/process already claimed submission; skip
                         continue
