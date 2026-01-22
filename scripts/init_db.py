@@ -311,6 +311,32 @@ BEGIN
   END IF;
 END$$;
 
+-- Backfill: add 'completed_at' timestamp to samples for watcher
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='completed_at'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ADD COLUMN completed_at TIMESTAMPTZ';
+  END IF;
+END$$;
+
+-- Helpful index for watcher queries
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE schemaname='mdx' AND indexname='samples_status_idx'
+  ) THEN
+    EXECUTE 'CREATE INDEX samples_status_idx ON mdx.samples(status)';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE schemaname='mdx' AND indexname='samples_pool_status_idx'
+  ) THEN
+    EXECUTE 'CREATE INDEX samples_pool_status_idx ON mdx.samples(pool_id, status)';
+  END IF;
+END$$;
+
 -- Backfill: add 'target_bed' to samples if missing
 DO $$
 BEGIN

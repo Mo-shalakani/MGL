@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 """
-Pipeline completion watcher
+Pipeline completion watcher (MultiQC stage)
 
 Teaching note:
-- Polls a remote SLURM queue over SSH at a fixed interval.
-- For now, it looks for any running jobs matching the name pattern "hello".
-- If no matching jobs are found, we advance all pools in 'pipeline' to 'completed'.
-- Later, we can change the pattern to the pool code (e.g., "Pool_XXXX") and
-  check per-pool instead of globally.
+- After per-sample completion (handled by sample_watcher), this watcher submits or
+  detects MultiQC completion per pool using a single squeue snapshot.
+- Logic:
+  - For each pool in 'pipeline': if any sample still 'processing' → skip.
+  - Else: all samples complete → if any job name contains the Pool_ID → still running.
+    When absent, call import API to ingest MultiQC + coverage and advance to 'completed'.
 """
 
 import asyncio
@@ -19,7 +20,6 @@ from sqlalchemy import text
 
 from ..config import get_settings
 from ..db import SessionLocal
-from ..routes.api_pools import update_pool_status, PoolStatusUpdate
 from ..routes.api_import import import_pool, PoolImportRequest
 from .remote_runner import remote_exec, RemoteSubmitError
 
@@ -65,37 +65,41 @@ async def _watch_loop() -> None:
 def _scan_once() -> None:
     settings = get_settings()
 
-    # 1) Are there any matching jobs? Check for Slurm jobs named with the MGL_ prefix.
-    #    The pipeline wrapper submits with job name MGL_<Pool_ID> when using sbatch.
+    # 1) Fetch current job names once.
     try:
-        res = remote_exec("squeue -o %j | grep -E '^MGL_'")
+        res = remote_exec('squeue -h -o %j')
     except RemoteSubmitError as e:
         log.warning("Pipeline watcher: remote unavailable: %s", e)
         return
-
     if not res.get("ok"):
         log.debug("Pipeline watcher: remote not enabled or not configured: %s", res)
         return
+    jobs_stdout = (res.get("stdout") or "")
 
-    any_jobs = res.get("code", 1) == 0 and bool((res.get("stdout") or "").strip())
-
-    # 2) If there are running jobs, do nothing this iteration.
-    if any_jobs:
-        log.debug("Pipeline watcher: matching jobs present; deferring completion")
-        return
-
-    # 3) No matching jobs: for each pool in 'pipeline', import MultiQC/coverage
-    #    and advance to 'completed' (handled by the import API).
+    # 2) For each pool in 'pipeline': if all samples complete and no pool job present,
+    #    import MultiQC+coverage and advance.
     db = SessionLocal()
     try:
-        rows = db.execute(
-            text("SELECT pool_code FROM mdx.pools WHERE status = 'pipeline'::mdx.pool_status")
-        ).mappings().all()
+        rows = db.execute(text("SELECT id, pool_code FROM mdx.pools WHERE status = 'pipeline'::mdx.pool_status")).mappings().all()
         if not rows:
             return
 
         for r in rows:
-            pool_code = r["pool_code"]
+            pid = int(r["id"]) ; pool_code = r["pool_code"]
+            # Are there any processing samples left?
+            processing = db.execute(
+                text("SELECT 1 FROM mdx.samples WHERE pool_id=:pid AND status='processing'::mdx.sample_status LIMIT 1"),
+                {"pid": pid},
+            ).first()
+            if processing:
+                continue
+
+            # If any running job name contains the Pool_ID, consider MultiQC still running
+            if pool_code and (pool_code in jobs_stdout):
+                log.debug("Pool %s: MultiQC/job present; waiting", pool_code)
+                continue
+
+            # Import MultiQC + coverage and advance status
             try:
                 req = PoolImportRequest(
                     pool_code=pool_code,

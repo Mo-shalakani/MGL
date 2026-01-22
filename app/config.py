@@ -100,6 +100,10 @@ class Settings:
     pipeline_watch_enabled: bool = os.getenv("PIPELINE_WATCH_ENABLED", "true").lower() == "true"
     pipeline_watch_interval_seconds: int = int(os.getenv("PIPELINE_WATCH_INTERVAL_SECONDS", "60"))
 
+    # Sample completion watcher (SSH squeue)
+    samples_watch_enabled: bool = os.getenv("SAMPLES_WATCH_ENABLED", "true").lower() == "true"
+    samples_watch_interval_seconds: int = int(os.getenv("SAMPLES_WATCH_INTERVAL_SECONDS", "60"))
+
     # External report formatter integration
     # Teaching note:
     # - The path should be mounted into the container via docker-compose volumes.

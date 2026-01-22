@@ -25,6 +25,7 @@ from .routes import api_runs
 from .routes import api_panels
 from .services.runs_watcher import start_runs_watcher, stop_runs_watcher
 from .services.pipeline_watcher import start_pipeline_watcher, stop_pipeline_watcher
+from .services.sample_watcher import start_sample_watcher, stop_sample_watcher
 
 
 settings = get_settings()
@@ -76,10 +77,12 @@ async def _on_startup():
         # Do not block startup; watcher will also report import errors
         log.exception("interop import/version failed: %s", e)
     await start_runs_watcher(app)
+    await start_sample_watcher(app)
     await start_pipeline_watcher(app)
 
 
 @app.on_event("shutdown")
 async def _on_shutdown():
     await stop_runs_watcher(app)
+    await stop_sample_watcher(app)
     await stop_pipeline_watcher(app)
