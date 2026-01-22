@@ -460,6 +460,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
 
     # MultiQC report (if present on disk)
     multiqc_url: str | None = None
+    ext_multiqc_url: str | None = None
     try:
         settings = get_settings()
         pool_code = pool_row.get("pool_code") if pool_row else None
@@ -467,8 +468,13 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             report_path = Path(settings.multiqc_root) / str(pool_code) / f"{pool_code}.multiqc.report.html"
             if report_path.exists():
                 multiqc_url = f"/pools/{pool_id}/multiqc"
+            # Always compute external viewer URL for completed pools
+            base = (settings.external_multiqc_base_url or "").rstrip("/")
+            if base:
+                ext_multiqc_url = f"{base}/{pool_code}/Stats/MultiQC/{pool_code}.multiqc.report.html"
     except Exception:
         multiqc_url = None
+        ext_multiqc_url = None
 
     # Ensure CSRF cookie is available for inline forms on page
     csrf_token = ensure_csrf_cookie(request)
@@ -487,6 +493,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "run_summary": run_summary,
             "run_lanes": run_lanes,
             "multiqc_url": multiqc_url,
+            "ext_multiqc_url": ext_multiqc_url,
             "sort_key": sort_key,
             "sort_dir": sort_dir,
             "csrf_token": csrf_token,

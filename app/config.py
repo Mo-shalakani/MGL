@@ -122,6 +122,14 @@ class Settings:
     # Default under /data to align with container mounts; override via ANALYSIS_ROOT.
     analysis_root: str = os.getenv("ANALYSIS_ROOT", "/data/3.analysis")
 
+    # External MultiQC viewer base URL (served by external reporter, not this app)
+    # Example: https://marsgenreporter.icr.ac.uk/sulley-data
+    # Final link per pool: <BASE>/<Pool_ID>/Stats/MultiQC/<Pool_ID>.multiqc.report.html
+    external_multiqc_base_url: str = os.getenv(
+        "EXTERNAL_MQC_BASE_URL",
+        "https://marsgenreporter.icr.ac.uk/sulley-data",
+    )
+
 
 def get_settings() -> Settings:
     return Settings()
