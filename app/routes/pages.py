@@ -733,6 +733,8 @@ def process_pool(
         db.execute(text("UPDATE mdx.pools SET status = 'processed'::mdx.pool_status WHERE id = :pid"), {"pid": pool_id})
         db.commit()
     except Exception:
+        # If enum value not present or cast fails, rollback and attempt a plain-text update
+        db.rollback()
         try:
             db.execute(text("UPDATE mdx.pools SET status = :s WHERE id = :pid"), {"pid": pool_id, "s": "processed"})
             db.commit()

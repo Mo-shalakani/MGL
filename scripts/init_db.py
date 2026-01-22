@@ -105,7 +105,23 @@ BEGIN
 
   IF NOT EXISTS (SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
                  WHERE t.typname = 'pool_status' AND n.nspname = 'mdx') THEN
-    CREATE TYPE mdx.pool_status AS ENUM ('sequencing','pipeline','completed','failed');
+    CREATE TYPE mdx.pool_status AS ENUM ('sequencing','pipeline','completed','failed','processed');
+  END IF;
+END$$;
+
+-- Ensure 'processed' is present in mdx.pool_status for existing deployments
+DO $$
+DECLARE exists_val BOOLEAN;
+BEGIN
+  SELECT EXISTS (
+    SELECT 1
+    FROM pg_type t
+    JOIN pg_namespace ns ON ns.oid = t.typnamespace
+    JOIN pg_enum e ON e.enumtypid = t.oid
+    WHERE ns.nspname = 'mdx' AND t.typname = 'pool_status' AND e.enumlabel = 'processed'
+  ) INTO exists_val;
+  IF NOT exists_val THEN
+    EXECUTE 'ALTER TYPE mdx.pool_status ADD VALUE ''processed''';
   END IF;
 END$$;
 
