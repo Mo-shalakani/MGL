@@ -193,6 +193,17 @@ BEGIN
   END IF;
 END$$;
 
+-- Add MultiQC submission timestamp to avoid duplicate submissions across workers
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='pools' AND column_name='multiqc_submitted_at'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.pools ADD COLUMN multiqc_submitted_at TIMESTAMPTZ';
+  END IF;
+END$$;
+
 CREATE TABLE IF NOT EXISTS mdx.panels (
   id                    BIGSERIAL PRIMARY KEY,
   ngs_panel             VARCHAR(50),

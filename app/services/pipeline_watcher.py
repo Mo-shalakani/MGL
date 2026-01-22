@@ -150,6 +150,17 @@ def _scan_once() -> None:
                     db.commit()
                     log.info("Pool %s: imported MultiQC/coverage and advanced to completed", pool_code)
                 else:
+                    # Atomically claim MultiQC submission for this pool to avoid duplicates
+                    claimed = db.execute(
+                        text(
+                            "UPDATE mdx.pools SET multiqc_submitted_at = NOW() "
+                            "WHERE id = :pid AND multiqc_submitted_at IS NULL RETURNING id"
+                        ),
+                        {"pid": pid},
+                    ).scalar()
+                    if not claimed:
+                        # Another worker/process already claimed submission; skip
+                        continue
                     # Submit MultiQC now since nothing is running and results are absent
                     py = settings.remote_python_cmd or "python3"
                     script = settings.remote_script_path
