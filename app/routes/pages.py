@@ -726,6 +726,19 @@ def process_pool(
     if background_tasks is not None:
         background_tasks.add_task(_run_generate_tech_reports, pool_id, pool_code, user.get("id"))
 
+    # Update pool status to 'processed' immediately after user initiates processing.
+    # This removes the Process button on reload and communicates the state in UI.
+    # Be resilient across schemas: prefer enum cast, fallback to plain text where needed.
+    try:
+        db.execute(text("UPDATE mdx.pools SET status = 'processed'::mdx.pool_status WHERE id = :pid"), {"pid": pool_id})
+        db.commit()
+    except Exception:
+        try:
+            db.execute(text("UPDATE mdx.pools SET status = :s WHERE id = :pid"), {"pid": pool_id, "s": "processed"})
+            db.commit()
+        except Exception:
+            db.rollback()
+
     # Redirect back to pool with a toast message
     from fastapi.responses import RedirectResponse
     return RedirectResponse(url=f"/pools/{pool_id}?msg=processed", status_code=303)

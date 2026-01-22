@@ -25,7 +25,7 @@
             <button class="btn" type="button" disabled title="Available when pool is Completed">Process Pool</button>
           {% endif %}
         {% endif %}
-        {% if pool.status and pool.status|lower == 'completed' and ext_multiqc_url %}
+        {% if pool.status and (pool.status|lower in ['completed','processed']) and ext_multiqc_url %}
           <a class="btn btn--ghost" href="{{ ext_multiqc_url }}" target="_blank" rel="noopener">Open MultiQC Report</a>
         {% endif %}
         {% if proc_status and proc_status|length > 0 %}
