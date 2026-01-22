@@ -94,12 +94,7 @@ def _scan_once() -> None:
             if processing:
                 continue
 
-            # If any running job name contains the Pool_ID, consider MultiQC or other pool jobs still running
-            if pool_code and (pool_code in jobs_stdout):
-                log.debug("Pool %s: MultiQC/job present; waiting", pool_code)
-                continue
-
-            # If no jobs present and all samples complete, submit MultiQC if not submitted yet
+            # If all samples complete, ensure MultiQC has been submitted once; then wait for it to finish
             # Check audit for prior multiqc submission
             prior = db.execute(
                 text("SELECT 1 FROM mdx.audit_logs WHERE entity_type='pool' AND action='multiqc_submit' AND entity_id = :pid ORDER BY created_at DESC LIMIT 1"),
@@ -131,6 +126,11 @@ def _scan_once() -> None:
                     db.rollback()
                     log.exception("Pool %s: multiqc submission failed", pool_code)
                 # After submission, wait until job disappears in next iterations
+                continue
+
+            # Already submitted: if any running job name contains the Pool_ID, keep waiting
+            if pool_code and (pool_code in jobs_stdout):
+                log.debug("Pool %s: MultiQC/job present; waiting", pool_code)
                 continue
 
             # Import MultiQC + coverage and advance status

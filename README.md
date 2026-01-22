@@ -131,6 +131,7 @@ The app writes a concise audit trail for key actions. Actions commonly used:
   - `multiqc_submit`: MultiQC job submitted by watcher.
   - `format_reports`: tech report script summary (per-sample results) — written by the report generator.
   - `tech_reports_start` / `tech_reports_stdout`: wrapper around report script (stdout/stderr slices).
+  - `pool_qc_import`: import for qc data and multiqc data to DB
 - run
   - `interop_import`: InterOp import completed (also mirrored at pool level).
 - sample

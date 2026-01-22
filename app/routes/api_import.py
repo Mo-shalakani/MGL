@@ -93,12 +93,9 @@ def import_pool(
 
     # MultiQC import
     if req.import_multiqc:
-        # Prefer reports-root layout if present: <REPORTS_ROOT>/<Pool>/Stats/MultiQC/<Pool>.multiqc.report_data/multiqc_data.json
+        # Strict reports-root layout: <REPORTS_ROOT>/001.reports/<Pool>/Stats/MultiQC/<Pool>.multiqc.report_data/multiqc_data.json
         reports_root = Path(get_settings().report_formatter_root.rstrip("/")) / "001.reports"
-        mqc_reports = reports_root / pool / "Stats" / "MultiQC" / f"{pool}.multiqc.report_data" / "multiqc_data.json"
-        # Fallback: legacy MULTIQC_ROOT/<Pool>/multiqc_data.json
-        legacy_mqc = Path(settings.multiqc_root) / pool / "multiqc_data.json"
-        mqc_path = mqc_reports if mqc_reports.exists() else legacy_mqc
+        mqc_path = reports_root / pool / "Stats" / "MultiQC" / f"{pool}.multiqc.report_data" / "multiqc_data.json"
         if mqc_path.exists():
             try:
                 doc = json.loads(mqc_path.read_text())
@@ -161,11 +158,9 @@ def import_pool(
 
     # Coverage import
     if req.import_coverage:
-        # Prefer reports-root Stats directory: <REPORTS_ROOT>/001.reports/<Pool>/Stats/*.csv
+        # Strict reports-root Stats directory: <REPORTS_ROOT>/001.reports/<Pool>/Stats/*.csv
         reports_root = Path(get_settings().report_formatter_root.rstrip("/")) / "001.reports"
-        preferred_cov_dir = reports_root / pool / "Stats"
-        legacy_cov_dir = Path(settings.qc_coverage_root) / pool
-        cov_dir = preferred_cov_dir if preferred_cov_dir.exists() else legacy_cov_dir
+        cov_dir = reports_root / pool / "Stats"
         if cov_dir.exists():
             rows: List[Dict[str, Any]] = []
             for fp in cov_dir.glob("*.csv"):
