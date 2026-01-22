@@ -273,7 +273,8 @@
           {% set st = proc_status.get(sid_label) %}
           {% if st %}
             {% set ns.total = ns.total + 1 %}
-            {% if st.get('genelist_ok') and st.get('report_ok') %}
+            {# Success now depends only on the report generator script outcome #}
+            {% if st.get('report_ok') %}
               {% set ns.ok = ns.ok + 1 %}
             {% endif %}
           {% endif %}
@@ -294,8 +295,7 @@
           <thead>
             <tr>
               <th>Sample</th>
-              <th>Genelist</th>
-              <th>Files</th>
+              <th>Technical Report</th>
             </tr>
           </thead>
           <tbody>
@@ -305,7 +305,6 @@
               {% if st %}
               <tr>
                 <td class="mono">{{ sid_label }}</td>
-                <td>{% if st.get('genelist_ok') %}<span class="badge badge--ok">ok</span>{% else %}<span class="badge badge--warn">err</span>{% endif %}</td>
                 <td>{% if st.get('report_ok') %}<span class="badge badge--ok">ok</span>{% else %}<span class="badge badge--warn">err</span>{% endif %}</td>
               </tr>
               {% endif %}
