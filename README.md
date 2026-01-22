@@ -116,6 +116,33 @@ Run imports
   - Dev (all pools): `docker compose exec app python -m scripts.import_qc_coverage`
   - Prod (single pool): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_qc_coverage --pool Pool_3846`
 
+Audit logs (reference)
+
+The app writes a concise audit trail for key actions. Actions commonly used:
+
+- pool
+  - `generate_pool`: pool created via UI Generate.
+  - `upload_samplesheet`: samplesheet uploaded/imported (filename, rows, runs, etc.).
+  - `genelist_export`: vPanel genelist files written for pool samples.
+  - `pipeline_submit`: pool moved to pipeline; wrapper submission output recorded.
+  - `status_update`: pool status updated via API.
+  - `reset_pool`: pool reset (runs/samples deleted; back to sequencing).
+  - `process_skip_non_somatic`: Process Pool attempted on non‑Somatic; skipped.
+  - `multiqc_submit`: MultiQC job submitted by watcher.
+  - `format_reports`: tech report script summary (per-sample results) — written by the report generator.
+  - `tech_reports_start` / `tech_reports_stdout`: wrapper around report script (stdout/stderr slices).
+- run
+  - `interop_import`: InterOp import completed (also mirrored at pool level).
+- sample
+  - `set_origin`: origin toggled between Technical/Clinical.
+  - `update_thresholds`: sample thresholds edited inline.
+  - `watcher_sample_complete`: sample watcher marked sample complete (absent from queue).
+- panel
+  - `create_vpanel`: vpanel created via UI.
+  - `create_vpanel_api`: vpanel created via API.
+
+Each audit row stores `entity_type`, `entity_id`, `action`, and a JSON `details` payload with context.
+
 Volumes and paths
 - PostgreSQL data: `./docker/db/data` → `/var/lib/postgresql/data` (cluster at `/var/lib/postgresql/data/pgdata`)
 - MultiQC data: `./MultiQC_data` → `/data/MultiQC_data`
