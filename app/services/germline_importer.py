@@ -114,18 +114,28 @@ def _resolve_trial_ids(base: str, token: Optional[str], timeout: int, labels: Li
     out: Dict[str, Optional[str]] = {}
     for label in labels:
         try:
-            # The external example uses quotes around the name param
             url = base.rstrip("/") + "/vpanels"
-            resp = requests.get(url, params={"name": f'"{label}"'}, headers=headers, timeout=timeout)
-            resp.raise_for_status()
-            arr = resp.json() if resp.content else []
+            # 1) First try plain name (no quotes)
+            resp1 = requests.get(url, params={"name": label}, headers=headers, timeout=timeout)
+            resp1.raise_for_status()
+            arr = resp1.json() if resp1.content else []
             vid: Optional[str] = None
             if isinstance(arr, list) and arr:
-                # Prefer exact name match if multiple
                 match = next((x for x in arr if (x.get("name") or "") == label), None)
                 rec = match or arr[0]
                 val = rec.get("id")
                 vid = str(val) if val is not None else None
+            # 2) If not found, try raw-quoted pattern name="Label" (no percent-encoding)
+            if not vid:
+                qurl = f"{url}?name=\"{label}\""
+                resp2 = requests.get(qurl, headers=headers, timeout=timeout)
+                resp2.raise_for_status()
+                arr2 = resp2.json() if resp2.content else []
+                if isinstance(arr2, list) and arr2:
+                    match2 = next((x for x in arr2 if (x.get("name") or "") == label), None)
+                    rec2 = match2 or arr2[0]
+                    val2 = rec2.get("id")
+                    vid = str(val2) if val2 is not None else None
             out[label] = vid
         except Exception:
             out[label] = None
@@ -201,10 +211,17 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         body_samples: List[Dict[str, Any]] = []
         samples_with_trial = 0
         missing: List[Dict[str, Any]] = []
+        import re as _rebase
         for r in rows:
             sid = _choose_sample_id(r)
             vlabel = _vpanel_label(r)
             trial_id = (label_to_trial.get(vlabel) if vlabel else None)
+            # Special-case: if the vpanel represents an allowed panel not stored externally,
+            # set trial_id to 0 and treat as resolved.
+            base_lbl = _rebase.sub(r"v\d.*$", "", vlabel or "", flags=_rebase.I)
+            base_norm = (base_lbl or "").strip().lower()
+            if (not trial_id) and base_norm in {"rmh200solid", "haemonc"}:
+                trial_id = "0"
             if trial_id:
                 samples_with_trial += 1
             else:
