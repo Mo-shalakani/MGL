@@ -28,6 +28,23 @@ BEGIN
     CREATE TYPE sample_status AS ENUM ('queued','processing','complete','failed');
   END IF;
 
+  -- Extend sample_status with 'imported' and 'error' if missing
+  BEGIN
+    EXECUTE 'ALTER TYPE sample_status ADD VALUE IF NOT EXISTS '|| quote_literal('imported');
+  EXCEPTION WHEN undefined_object THEN
+    -- For older PG without IF NOT EXISTS, try plain ADD and ignore duplicate
+    BEGIN
+      EXECUTE 'ALTER TYPE sample_status ADD VALUE '|| quote_literal('imported');
+    EXCEPTION WHEN duplicate_object THEN NULL; END;
+  END;
+  BEGIN
+    EXECUTE 'ALTER TYPE sample_status ADD VALUE IF NOT EXISTS '|| quote_literal('error');
+  EXCEPTION WHEN undefined_object THEN
+    BEGIN
+      EXECUTE 'ALTER TYPE sample_status ADD VALUE '|| quote_literal('error');
+    EXCEPTION WHEN duplicate_object THEN NULL; END;
+  END;
+
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'qc_role') THEN
     CREATE TYPE qc_role AS ENUM ('checker','approver');
   END IF;

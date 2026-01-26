@@ -409,7 +409,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     except Exception:
         proc_status = {}
 
-    # Load latest germline import status (dry-run/failed/summary)
+    # Load latest germline import status (plan/result/failed/summary)
     germline_status: dict | None = None
     try:
         ga = db.execute(
@@ -418,7 +418,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
                 SELECT action, details
                 FROM mdx.audit_logs
                 WHERE entity_type='pool' AND entity_id=:pid
-                  AND action IN ('germline_import_failed_trial_lookup','germline_import_dry_run','germline_import_summary')
+                  AND action IN ('germline_import_plan','germline_import_result','germline_import_failed_trial_lookup','germline_import_dry_run','germline_import_summary')
                 ORDER BY created_at DESC
                 LIMIT 1
                 """

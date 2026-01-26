@@ -334,6 +334,24 @@
                 {% endfor %}
               </tbody>
             </table>
+          {% elif germline_status.action in ['germline_import_plan','germline_import_result'] %}
+            <p class="muted">{{ 'Planned' if germline_status.action == 'germline_import_plan' else 'Submitted' }} samples: {{ (germline_status.samples or [])|length }}.</p>
+            <table class="table table--compact">
+              <thead>
+                <tr><th>Sample</th><th>NGS Name</th><th>vPanel</th><th>Trial ID</th><th>Method</th></tr>
+              </thead>
+              <tbody>
+                {% for m in germline_status.samples or [] %}
+                <tr>
+                  <td class="mono">{{ m.sample }}</td>
+                  <td class="mono">{{ m.ngs_sample_name }}</td>
+                  <td class="mono">{{ m.vpanel_label }}</td>
+                  <td class="mono">{{ m.trial_id or '—' }}</td>
+                  <td class="mono">{{ m.method or 'lookup' }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
           {% elif germline_status.action == 'germline_import_summary' %}
             {% if germline_status.aborted %}
               <p class="muted">Import aborted: {{ germline_status.reason or 'unknown' }}.</p>

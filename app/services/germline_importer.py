@@ -93,7 +93,7 @@ def _login(base: str, username: str, password: str, timeout: int) -> str:
             return tok
         raise
     # Common token field fallbacks
-    for k in ("token", "access_token", "jwt", "id_token"):
+    for k in ("token", "access_token", "accessToken", "jwt", "id_token"):
         v = data.get(k)
         if isinstance(v, str) and v:
             return v
@@ -211,6 +211,7 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         body_samples: List[Dict[str, Any]] = []
         samples_with_trial = 0
         missing: List[Dict[str, Any]] = []
+        plan_samples: List[Dict[str, Any]] = []
         import re as _rebase
         for r in rows:
             sid = _choose_sample_id(r)
@@ -230,6 +231,13 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
                     "ngs_sample_name": r.get("ngs_sample_name") or sid,
                     "vpanel_label": vlabel,
                 })
+            plan_samples.append({
+                "sample": sid,
+                "ngs_sample_name": r.get("ngs_sample_name") or sid,
+                "vpanel_label": vlabel,
+                "trial_id": (str(trial_id) if trial_id is not None else None),
+                "method": ("special_case" if base_norm in {"rmh200solid", "haemonc"} else "lookup"),
+            })
             item: Dict[str, Any] = {
                 "molecular_sample_id": sid,
                 "ngs_sample_name": r.get("ngs_sample_name") or sid,
@@ -261,7 +269,7 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
             "samples": body_samples,
         }
 
-        # Write audit start
+        # Write audit start + per-sample plan
         start_det = json.dumps({
             "action": "germline_import_start",
             "pool_code": pool_code,
@@ -272,6 +280,16 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         db.execute(
             text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'germline_import_start', CAST(:det AS jsonb))"),
             {"uid": user_id, "pid": pool_id, "det": start_det},
+        )
+        plan_det = json.dumps({
+            "action": "germline_import_plan",
+            "pool_code": pool_code,
+            "run_name": run_name,
+            "samples": plan_samples,
+        })
+        db.execute(
+            text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_plan', CAST(:det AS jsonb))"),
+            {"pid": pool_id, "det": plan_det},
         )
         db.commit()
 
@@ -358,18 +376,24 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         except Exception:
             rj = {"text": (resp.text or "")[-2000:]}
 
-        # Update last import fields per-sample (best-effort; schema may not have columns yet)
+        # Update last import fields per-sample and set status (best-effort; schema may not have columns yet)
         try:
             if ok:
-                now_sql = text("NOW()")
                 for r in rows:
                     vlabel = _vpanel_label(r)
                     trial_id = (label_to_trial.get(vlabel) if vlabel else None)
                     db.execute(
                         text(
-                            "UPDATE mdx.samples SET last_import_trial_id = :tid, last_imported_at = NOW(), last_import_status = :st, last_import_external_run_id = :rid WHERE id = :sid"
+                            "UPDATE mdx.samples SET last_import_trial_id = :tid, last_imported_at = NOW(), last_import_status = :st, last_import_external_run_id = :rid, status = 'imported'::sample_status WHERE id = :sid"
                         ),
                         {"tid": (int(trial_id) if (trial_id and trial_id.isdigit()) else None), "st": "ok", "rid": external_run_id, "sid": int(r.get("id"))},
+                    )
+                db.commit()
+            else:
+                for r in rows:
+                    db.execute(
+                        text("UPDATE mdx.samples SET last_import_status = :st, last_imported_at = NOW(), status = 'error'::sample_status WHERE id = :sid"),
+                        {"st": f"http_{resp.status_code}", "sid": int(r.get("id"))},
                     )
                 db.commit()
         except Exception:
@@ -391,5 +415,22 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
             {"pid": pool_id, "det": det},
         )
         db.commit()
+
+        # Per-sample result echo (mirrors plan; external API does not return per-sample statuses)
+        try:
+            res_det = json.dumps({
+                "action": "germline_import_result",
+                "pool_code": pool_code,
+                "run_name": run_name,
+                "ok": ok,
+                "samples": plan_samples,
+            })
+            db.execute(
+                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_result', CAST(:det AS jsonb))"),
+                {"pid": pool_id, "det": res_det},
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
 
         return ImportResult(ok=ok, pool_code=pool_code, run_name=run_name, external_run_id=external_run_id, samples_total=len(body_samples), samples_with_trial=samples_with_trial, error=None if ok else f"HTTP {resp.status_code}")
