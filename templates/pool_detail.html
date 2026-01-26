@@ -178,7 +178,7 @@
       </div>
       {% endif %}
 
-      {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and pool.pipeline|lower == 'somatic' %}
+      {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline']) %}
       <div id="confirm-box" style="display:none; margin-bottom: 12px;">
         <form method="post" action="/pools/{{ pool.id }}/process" onsubmit="/*no-op*/">
           <label class="label">Type "Confirm" to proceed</label>
