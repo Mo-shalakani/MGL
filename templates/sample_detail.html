@@ -6,15 +6,31 @@
   <section class="card" style="margin-top: 10px;">
     <div class="card__header">
       <h2 class="card__title">Sample {{ sample.id }} — {{ sample.ngs_sample_name or sample.molecular_sample_id or 'Unnamed' }}</h2>
-      <p class="muted">Run: {{ sample.run_name or '-' }} · Panel: {{ sample.panel_name or sample.panel_short or '-' }}</p>
+      <p class="muted">Run: {{ sample.run_name or '-' }} · VPanel: {{ sample.vpanel or '-' }} · Target Bed: {{ sample.target_bed or '-' }}</p>
     </div>
     <div class="card__body">
       <table class="table">
         <tbody>
-          <tr><th>Status</th><td>{{ sample.status }}</td></tr>
+          <tr>
+            <th>Origin</th>
+            <td>
+              <form method="post" action="/samples/{{ sample.id }}/origin" style="display:inline;">
+                <select name="origin" class="input" style="min-width: 7.5rem;">
+                  <option value="clinical" {% if not sample.external %}selected{% endif %}>Clinical</option>
+                  <option value="technical" {% if sample.external %}selected{% endif %}>Technical</option>
+                </select>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                <button class="btn btn--small" type="submit">Update</button>
+              </form>
+            </td>
+          </tr>
+          <tr><th>VPanel</th><td>{{ sample.vpanel or '-' }}</td></tr>
+          <tr><th>Target Bed</th><td>{{ sample.target_bed or '-' }}</td></tr>
           <tr><th>Tumour Type</th><td>{{ sample.tumour_type or '-' }}</td></tr>
           <tr><th>Tumour Content</th><td>{{ sample.tumour_content or '-' }}</td></tr>
-          <tr><th>Coverage</th><td>{{ coverage_pct if coverage_pct is not none else '-' }}</td></tr>
+          <tr><th>Coverage Threshold</th><td>{{ sample.coverage if sample.coverage is not none else '-' }}</td></tr>
+          <tr><th>Min Frequency</th><td>{{ sample.min_freq if sample.min_freq is not none else '-' }}</td></tr>
+          <tr><th>Min Alt</th><td>{{ sample.min_alt if sample.min_alt is not none else '-' }}</td></tr>
           <tr><th>Updated</th><td class="muted">{{ sample.updated_at | fmt_dt }}</td></tr>
         </tbody>
       </table>
@@ -85,15 +101,9 @@
               {% for key in primary_keys %}
                 {% if key in mqc_stats %}
                   {% set val = mqc_stats[key] %}
-                  {% set style = '' %}
-                  {% if key == 'Mapped reads pct' and val is not none and (val|float) < 50 %}
-                    {% set style = 'color: var(--warn); font-weight: 600;' %}
-                  {% elif key == 'Number of duplicate marked reads pct' and val is not none and (val|float) > 40 %}
-                    {% set style = 'color: var(--warn); font-weight: 600;' %}
-                  {% endif %}
                   <tr>
                     <td>{{ key }}</td>
-                    <td style="{{ style }}">{{ val }}</td>
+                    <td>{{ val }}</td>
                   </tr>
                 {% endif %}
               {% endfor %}

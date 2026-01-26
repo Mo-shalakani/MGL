@@ -16,3 +16,10 @@ docker/db/data/*
 # Local samplesheets (keep folder, ignore files)
 Samplesheets/*
 !Samplesheets/.gitkeep
+
+# Local samplesheets (keep folder, ignore files)
+001.reports/*
+!001.reports/.gitkeep
+
+7.resources/*
+!001.reports/.gitkeep

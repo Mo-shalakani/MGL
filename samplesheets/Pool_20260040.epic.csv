@@ -1,0 +1,4 @@
+Samp_ID,S_MRN,S_tag,Samp_Name,run_ID,Index_ID,Index,Index2,seq_plat,seq_type,target_bed,G_SPID,G_MRN,G_tag,vPanel,umi,tag,Tumour_type,trial_name,tumour_content,Reservation,Collaborator,Gender,MRN
+26SP-005Q0002,BRCA_Blend,T,,260106_A00420_1455_LIAMTEST123,UDI013,TACGCTAC,ATCACACG,ILLUMINA,capture,GaleasHereditary,26SP-005Q0002,BRCA_Blend,T,RMH200Solid,none,,,NHS,0.5,Yes,No,,
+26SP-005Q0003,Promega_Pos,T,,260106_A00420_1455_LIAMTEST123,UDI096,ATATGCGC,CTGATCGT,ILLUMINA,capture,GaleasHereditary,26SP-005Q0003,Promega_Pos,T,RMH200Solid,none,,,NHS,0.5,Yes,No,,
+26SP-005M0001,510802933,T,,260106_A00420_1455_LIAMTEST123,UDI039,AGCACTTC,TTGGACGT,ILLUMINA,capture,GaleasHereditary,26SP-005M0001,510802933,T,JewishBRCAv1.0,none,,84,NHS,0.5,Yes,No,Male,510802933

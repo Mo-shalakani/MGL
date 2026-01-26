@@ -87,6 +87,13 @@ body {
 .table a { color: var(--accent); text-decoration: none; }
 .table a:hover { color: var(--accent-strong); text-decoration: underline; }
 
+/* Global link styles (override default purple visited) */
+a { color: var(--accent); text-decoration: none; }
+a:visited { color: var(--accent); }
+a:hover, a:focus { color: var(--accent-strong); text-decoration: underline; }
+a:active { color: var(--accent-strong); }
+a:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+
 /* Forms */
 .form {
   max-width: 360px; margin: 48px auto; padding: 24px; border: 1px solid var(--border); border-radius: 12px; background: rgba(20,42,69,0.8);
@@ -102,6 +109,7 @@ body {
 /* Badges */
 .badge { padding: 4px 10px; border-radius: 9999px; font-size: 12px; font-weight: 600; display: inline-block; }
 .badge--queued { background: rgba(96,165,250,0.20); color: #93c5fd; }
+.badge--sequencing { background: rgba(96,165,250,0.20); color: #93c5fd; }
 .badge--processing { background: rgba(251,191,36,0.20); color: var(--warn); }
 .badge--complete { background: rgba(52,211,153,0.20); color: var(--success); }
 .badge--failed { background: rgba(248,113,113,0.20); color: var(--danger); }
@@ -117,3 +125,48 @@ body {
 .tabs { display: flex; gap: 8px; }
 .tab { background: transparent; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
 .tab--active { background: rgba(255,255,255,0.06); border-color: var(--accent); }
+
+/* Modal (reusable) */
+/*
+  Teaching note:
+  - Keep modal overlay and dialog concerns separate.
+  - Use flex column on the dialog so header/footer stay visible while the body scrolls.
+  - Avoid inline styles where possible; prefer class-based styling for consistency.
+*/
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000; /* above cards and nav */
+  backdrop-filter: saturate(120%) blur(1px);
+}
+.modal__card {
+  width: 92%;
+  max-width: 1000px;
+  max-height: 90vh; /* constrain height to viewport */
+  display: flex;
+  flex-direction: column; /* keep header/footer visible */
+  position: relative; /* anchor close button if absolutely positioned */
+}
+.modal__body {
+  overflow: auto; /* scroll contents when too tall */
+}
+.modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.modal__title { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+.modal__close {
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.modal__close:hover { border-color: var(--accent); color: var(--accent); }

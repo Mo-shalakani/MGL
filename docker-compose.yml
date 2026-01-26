@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   db:
     build:
@@ -24,21 +22,23 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    environment:
-      # psycopg v3 (binary) URL; the app normalizes if needed
-      DATABASE_URL: postgresql+psycopg://mdx:mdx@db:5432/mdx
-      SECRET_KEY: change-me
-      API_KEY: dev-api-key
-      MULTIQC_ROOT: /data/MultiQC_data
-      QC_COVERAGE_ROOT: /data/qc-coverage-data
+    user: "1000:17657"
+    env_file:
+      - docker/app.env.dev
     depends_on:
       db:
         condition: service_healthy
     volumes:
       - ./MultiQC_data:/data/MultiQC_data:ro
       - ./qc-coverage-data:/data/qc-coverage-data:ro
-      - ./samplesheets:/data/samplesheets:ro
+      - ./samplesheets:/data/samplesheets
       - ./runs:/data/runs:ro
+      - ./7.resources:/app/7.resources:ro
+      # Mount only the reports output directory
+      - /mnt/sulley/001.reports:/data/001.reports
+      # External report generator (host path -> container)
+      # Update the host path to your actual location if different.
+      - /mnt/sulley/other/4.testing/ljohnson04/Report_generator:/ext/report_generator:ro
     ports:
-      - "8000:8000"
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+      - "8787:8787"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8787"]

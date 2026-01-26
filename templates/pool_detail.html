@@ -8,18 +8,201 @@
     <div class="card__header">
       <h2 class="card__title">Pool {{ pool.pool_code }}{% if pool.name %} — {{ pool.name }}{% endif %}</h2>
       <p class="muted">Recent samples in this pool.</p>
+      <div class="muted" style="margin-top:4px; font-size: 0.95em;">
+        Status: {{ ui.status_badge(pool.status) }}
+        <span style="margin-left:10px;">Pipeline: <span class="mono">{{ pool.pipeline or '—' }}</span></span>
+      </div>
+      {% if message == 'processed' %}
+        <p style="color: var(--ok); font-weight:600;">Pool Processed</p>
+      {% endif %}
+      <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline']) %}
+          <button class="btn" type="button" onclick="document.getElementById('confirm-box').style.display='block';">Process Pool</button>
+        {% else %}
+          {% if not pool.pipeline or (pool.pipeline|lower not in ['somatic','germline']) %}
+            <button class="btn" type="button" disabled title="Only available for Somatic or Germline pools">Process Pool</button>
+          {% else %}
+            <button class="btn" type="button" disabled title="Available when pool is Completed">Process Pool</button>
+          {% endif %}
+        {% endif %}
+        {% if pool.status and (pool.status|lower in ['completed','processed']) and ext_multiqc_url %}
+          <a class="btn" href="{{ ext_multiqc_url }}" target="_blank" rel="noopener" aria-label="Open MultiQC Report">Open MultiQC Report</a>
+        {% endif %}
+        {% if (proc_status and proc_status|length > 0) or germline_status %}
+          <button class="btn btn--ghost" type="button" id="btn-proc-status">View Processing Status</button>
+        {% endif %}
+      </div>
     </div>
     <div class="card__body">
+      {# Collapsible InterOp Run Summary #}
+      <div style="margin-bottom: 12px;">
+        {% if pool.run_folder_id %}
+          <details>
+            <summary style="cursor:pointer; font-weight:600;">
+              Run: <span class="mono">{{ pool.run_folder_id }}</span>
+              <span class="muted" style="font-weight:400;">(click for summary)</span>
+            </summary>
+            <div style="margin-top:8px;">
+              {% if run_summary %}
+                <div class="tabs" id="run-tabs">
+                  <div class="tabs__nav" role="tablist" style="display:flex; gap:6px; margin-bottom:8px; border-bottom: 1px solid var(--border, #ddd); padding-bottom:6px;">
+                    <button type="button" role="tab" id="tabbtn-sum" class="btn btn--small" data-tab="sum" aria-selected="true" aria-controls="tab-sum">Summary</button>
+                    <button type="button" role="tab" id="tabbtn-lanes" class="btn btn--small btn--ghost" data-tab="lanes" aria-selected="false" aria-controls="tab-lanes">Per-lane</button>
+                    {% if multiqc_url %}
+                      <button type="button" role="tab" id="tabbtn-mqc" class="btn btn--small btn--ghost" data-tab="mqc" aria-selected="false" aria-controls="tab-mqc">MultiQC</button>
+                    {% endif %}
+                  </div>
+                  <div class="tabs__panel" id="tab-sum">
+                    <table class="table table--compact">
+                      <thead>
+                        <tr>
+                          <th>% Q30</th>
+                          <th>% Aligned</th>
+                          <th>Error Rate</th>
+                          <th>Reads PF</th>
+                          <th>Reads (total)</th>
+                          <th>Yield (G)</th>
+                          <th>Projected Yield (G)</th>
+                          <th>Clusters PF</th>
+                          <th>1st Cycle Intensity</th>
+                          <th>Imported</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td>{{ (run_summary.percent_gt_q30|float)|round(2) ~ '%' if run_summary.percent_gt_q30 is not none else '—' }}</td>
+                          <td>{{ (run_summary.percent_aligned|float)|round(2) ~ '%' if run_summary.percent_aligned is not none else '—' }}</td>
+                          <td>{{ (run_summary.error_rate|float)|round(3) if run_summary.error_rate is not none else '—' }}</td>
+                          <td>{{ (run_summary.reads_pf|float)|round(2) if run_summary.reads_pf is not none else '—' }}</td>
+                          <td>{{ (run_summary.reads|float)|round(2) if run_summary.reads is not none else '—' }}</td>
+                          <td>{{ (run_summary.yield_g|float)|round(2) if run_summary.yield_g is not none else '—' }}</td>
+                          <td>{{ (run_summary.projected_yield_g|float)|round(2) if run_summary.projected_yield_g is not none else '—' }}</td>
+                          <td>{{ (run_summary.cluster_count_pf|float)|round(2) if run_summary.cluster_count_pf is not none else '—' }}</td>
+                          <td>{{ (run_summary.first_cycle_intensity|float)|round(2) if run_summary.first_cycle_intensity is not none else '—' }}</td>
+                          <td class="muted">{{ (run_summary.created_at | fmt_dt) if run_summary.created_at else '—' }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div class="tabs__panel" id="tab-lanes" style="display:none;">
+                    {% if run_lanes and run_lanes|length > 0 %}
+                      <table class="table table--compact">
+                        <thead>
+                          <tr>
+                            <th>Lane</th>
+                            <th>% Q30</th>
+                            <th>% Aligned</th>
+                            <th>Error Rate</th>
+                            <th>Reads PF</th>
+                            <th>Yield (G)</th>
+                            <th>1st Cycle Intensity</th>
+                            <th>Clusters PF</th>
+                            <th>Projected Yield (G)</th>
+                            <th>Imported</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {% for ln in run_lanes %}
+                          <tr>
+                            <td>{{ ln.lane }}</td>
+                            <td>{{ (ln.percent_gt_q30|float)|round(2) if ln.percent_gt_q30 is not none else '—' }}</td>
+                            <td>{{ (ln.percent_aligned|float)|round(2) if ln.percent_aligned is not none else '—' }}</td>
+                            <td>{{ (ln.error_rate|float)|round(3) if ln.error_rate is not none else '—' }}</td>
+                            <td>{{ (ln.reads_pf|float)|round(2) if ln.reads_pf is not none else '—' }}</td>
+                            <td>{{ (ln.yield_g|float)|round(2) if ln.yield_g is not none else '—' }}</td>
+                            <td>{{ (ln.first_cycle_intensity|float)|round(2) if ln.first_cycle_intensity is not none else '—' }}</td>
+                            <td>{{ (ln.cluster_count_pf|float)|round(2) if ln.cluster_count_pf is not none else '—' }}</td>
+                            <td>{{ (ln.projected_yield_g|float)|round(2) if ln.projected_yield_g is not none else '—' }}</td>
+                            <td class="muted">{{ (ln.created_at | fmt_dt) if ln.created_at else '—' }}</td>
+                          </tr>
+                          {% endfor %}
+                        </tbody>
+                      </table>
+                    {% else %}
+                      <p class="muted">No per-lane metrics found for this run.</p>
+                    {% endif %}
+                  </div>
+                  {% if multiqc_url %}
+                  <div class="tabs__panel" id="tab-mqc" style="display:none;">
+                    <p class="muted" style="margin-bottom:8px;">Open the MultiQC HTML report in a new browser tab.</p>
+                    <a class="btn" href="{{ multiqc_url }}" target="_blank" rel="noopener">Open MultiQC Report</a>
+                  </div>
+                  {% endif %}
+                </div>
+                <script>
+                  (function(){
+                    const root = document.getElementById('run-tabs');
+                    if (!root) return;
+                    const btns = root.querySelectorAll('[data-tab]');
+                    function select(tab){
+                      btns.forEach(b=>{
+                        const active = b.getAttribute('data-tab') === tab;
+                        b.classList.toggle('btn--ghost', !active);
+                        b.setAttribute('aria-selected', active ? 'true' : 'false');
+                      });
+                      root.querySelector('#tab-sum').style.display = (tab==='sum') ? '' : 'none';
+                      root.querySelector('#tab-lanes').style.display = (tab==='lanes') ? '' : 'none';
+                      const mqc = root.querySelector('#tab-mqc');
+                      if (mqc) mqc.style.display = (tab==='mqc') ? '' : 'none';
+                    }
+                    btns.forEach(b=> b.addEventListener('click', ()=> select(b.getAttribute('data-tab'))));
+                    select('sum');
+                  })();
+                </script>
+              {% else %}
+                <p class="muted">No InterOp totals found for this run yet.</p>
+              {% endif %}
+            </div>
+          </details>
+        {% else %}
+          <p class="muted">No run folder associated with this pool yet.</p>
+        {% endif %}
+      </div>
+
+      {% if pool.status and pool.status|lower == 'sequencing' %}
+      <div class="card card--danger" style="margin-bottom:12px;">
+        <div class="card__header">
+          <h3 class="card__title">Danger Zone</h3>
+          <p class="muted">Delete this pool and all associated samples. This action cannot be undone.</p>
+        </div>
+        <div class="card__body">
+          <form method="post" action="/pools/{{ pool.id }}/delete" onsubmit="return confirm('This will permanently delete the pool and its samples. Continue?');">
+            <label class="label">Type "DELETE" to confirm</label>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <input class="input" type="text" name="confirm_text" placeholder="DELETE" required />
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <button class="btn btn--danger" type="submit">Delete Pool</button>
+            </div>
+          </form>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline']) %}
+      <div id="confirm-box" style="display:none; margin-bottom: 12px;">
+        <form method="post" action="/pools/{{ pool.id }}/process" onsubmit="/*no-op*/">
+          <label class="label">Type "Confirm" to proceed</label>
+          <input class="input" type="text" name="confirm_text" placeholder="Confirm" required />
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button class="btn btn--small" type="submit">Confirm</button>
+        </form>
+      </div>
+      {% endif %}
+
       <table class="table">
         <thead>
           <tr>
             <th><a href="/pools/{{ pool.id }}?sort=sample_id&dir={{ 'asc' if sort_key!='sample_id' or sort_dir=='desc' else 'desc' }}">Sample ID</a></th>
-            <th><a href="/pools/{{ pool.id }}?sort=molecular_sample_id&dir={{ 'asc' if sort_key!='molecular_sample_id' or sort_dir=='desc' else 'desc' }}">Molecular ID</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=ngs_sample_name&dir={{ 'asc' if sort_key!='ngs_sample_name' or sort_dir=='desc' else 'desc' }}">NGS Sample</a></th>
-            <th><a href="/pools/{{ pool.id }}?sort=status&dir={{ 'asc' if sort_key!='status' or sort_dir=='desc' else 'desc' }}">Status</a></th>
+            <th><a href="/pools/{{ pool.id }}?sort=origin&dir={{ 'asc' if sort_key!='origin' or sort_dir=='desc' else 'desc' }}">Origin</a></th>
+            <th>Status</th>
             <th>Tumour</th>
             <th><a href="/pools/{{ pool.id }}?sort=tumour_content&dir={{ 'asc' if sort_key!='tumour_content' or sort_dir=='desc' else 'desc' }}">% Content</a></th>
-            <th><a href="/pools/{{ pool.id }}?sort=coverage&dir={{ 'asc' if sort_key!='coverage' or sort_dir=='desc' else 'desc' }}">Coverage</a></th>
+            <th><a href="/pools/{{ pool.id }}?sort=vpanel&dir={{ 'asc' if sort_key!='vpanel' or sort_dir=='desc' else 'desc' }}">VPanel</a></th>
+            <th>Target Bed</th>
+            <th>Cov Thr</th>
+            <th>Min Freq</th>
+            <th>Min Alt</th>
             <th><a href="/pools/{{ pool.id }}?sort=updated_at&dir={{ 'asc' if sort_key!='updated_at' or sort_dir=='desc' else 'desc' }}">Updated</a></th>
             <th><a href="/pools/{{ pool.id }}?sort=qc_outcome&dir={{ 'asc' if sort_key!='qc_outcome' or sort_dir=='desc' else 'desc' }}">QC</a></th>
           </tr>
@@ -28,20 +211,200 @@
           {% for s in samples %}
           <tr>
             <td><a href="/samples/{{ s.sample_id }}">{{ s.sample_id }}</a></td>
-            <td>{{ s.molecular_sample_id or '-' }}</td>
-            <td>{{ s.ngs_sample_name or '-' }}</td>
+            <td class="mono">{{ s.ngs_sample_name or '-' }}</td>
+            <td>{{ 'Technical' if s.external else 'Clinical' }}</td>
             <td>{{ ui.status_badge(s.status) }}</td>
             <td>{{ s.tumour_type or '-' }}</td>
             <td>{{ s.tumour_content or '-' }}</td>
-            <td>{{ s.coverage or '-' }}</td>
+            <form method="post" action="/pools/{{ pool.id }}/samples/{{ s.sample_id }}/thresholds" style="contents;">
+              <td>
+                {# Build allowed vpanel options per sample based on target_bed #}
+                {% set tb = (s.target_bed or '')|lower %}
+                {% set bed_canon = None %}
+                {% if tb in ['rmh200','rmh200solid'] %}
+                  {% set bed_canon = 'RMH200Solid' %}
+                {% elif tb == 'haemonc' %}
+                  {% set bed_canon = 'Haemonc' %}
+                {% elif tb == 'wgs' %}
+                  {% set bed_canon = 'WGS' %}
+                {% endif %}
+                {% set can_edit_vpanel = pool.status and pool.status|lower == 'sequencing' %}
+                <select name="vpanel_id" class="input" style="min-width:12rem;" {% if not can_edit_vpanel %}disabled title="Locked after sequencing"{% endif %}>
+                  <option value="" {% if not s.vpanel_id %}selected{% endif %}>— None —</option>
+                  {% for vp in vp_list %}
+                    {% set allow = (vp_allowed_map.get(vp.id) or []) %}
+                    {% set label = vp.name ~ ' v' ~ vp.version %}
+                    {% if bed_canon in ['RMH200Solid','Haemonc'] %}
+                      {% if bed_canon in allow %}
+                        <option value="{{ vp.id }}" {% if s.vpanel_id == vp.id %}selected{% endif %}>{{ label }}</option>
+                      {% endif %}
+                    {% else %}
+                      <option value="{{ vp.id }}" {% if s.vpanel_id == vp.id %}selected{% endif %}>{{ label }}</option>
+                    {% endif %}
+                  {% endfor %}
+                </select>
+                {% if not can_edit_vpanel %}
+                  <div class="muted" style="font-size: 0.85em;">(VPanel locked; pool not in Sequencing)</div>
+                {% endif %}
+              </td>
+              <td>{{ s.target_bed or '-' }}</td>
+              <td>
+                <input class="input" style="width: 5rem;" type="number" name="coverage" step="0.01" min="0" max="1" value="{{ s.cov_threshold if s.cov_threshold is not none else '' }}" placeholder="0.85" />
+              </td>
+              <td>
+                <input class="input" style="width: 5rem;" type="number" name="min_freq" step="0.01" min="0" max="1" value="{{ s.min_freq|fmt_num if s.min_freq is not none else '' }}" placeholder="0.05" />
+              </td>
+              <td>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <input class="input" style="width: 4rem;" type="number" name="min_alt" step="1" min="0" value="{{ s.min_alt if s.min_alt is not none else '' }}" placeholder="5" />
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                  <button class="btn btn--small" type="submit" formnovalidate>Save</button>
+                </div>
+              </td>
+            </form>
             <td class="muted">{{ s.updated_at | fmt_dt }}</td>
-            <td>
-              {{ ui.qc_badge(s.qc_outcome) }}
-            </td>
+            <td>{{ ui.qc_badge(s.qc_outcome) }}</td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
+      {% if (proc_status and proc_status|length > 0) or germline_status %}
+      <div id="proc-status-content" style="display:none;">
+        {% if proc_status and proc_status|length > 0 %}
+          {% set ns = namespace(ok=0, total=0) %}
+          {% for s in samples %}
+            {% set sid_label = (s.molecular_sample_id or '')|trim or (s.ngs_sample_name or '')|trim or (s.sample_id | string) %}
+            {% set st = proc_status.get(sid_label) %}
+            {% if st %}
+              {% set ns.total = ns.total + 1 %}
+              {% if st.get('report_ok') %}
+                {% set ns.ok = ns.ok + 1 %}
+              {% endif %}
+            {% endif %}
+          {% endfor %}
+          {% set all_ok = (ns.total > 0 and ns.ok == ns.total) %}
+          <p style="margin-bottom:8px;">
+            Files OK:
+            {% if ns.total == 0 %}
+              <span class="badge badge--muted">0/0</span>
+            {% elif all_ok %}
+              <span class="badge badge--ok">{{ ns.ok }}/{{ ns.total }}</span>
+            {% else %}
+              <span class="badge badge--warn">{{ ns.ok }}/{{ ns.total }}</span>
+            {% endif %}
+            samples
+          </p>
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Sample</th>
+                <th>Technical Report</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for s in samples %}
+                {% set sid_label = (s.molecular_sample_id or '')|trim or (s.ngs_sample_name or '')|trim or (s.sample_id | string) %}
+                {% set st = proc_status.get(sid_label) %}
+                {% if st %}
+                <tr>
+                  <td class="mono">{{ sid_label }}</td>
+                  <td>{% if st.get('report_ok') %}<span class="badge badge--ok">ok</span>{% else %}<span class="badge badge--warn">err</span>{% endif %}</td>
+                </tr>
+                {% endif %}
+              {% endfor %}
+            </tbody>
+          </table>
+        {% endif %}
+        {% if germline_status %}
+          <hr style="margin:10px 0;">
+          <h4>Germline Import</h4>
+          {% if germline_status.action == 'germline_import_failed_trial_lookup' %}
+            <p class="muted">Import aborted: one or more vpanel lookups failed.</p>
+            <table class="table table--compact">
+              <thead>
+                <tr><th>Sample</th><th>NGS Name</th><th>vPanel Label</th></tr>
+              </thead>
+              <tbody>
+                {% for m in germline_status.missing or [] %}
+                <tr>
+                  <td class="mono">{{ m.sample }}</td>
+                  <td class="mono">{{ m.ngs_sample_name }}</td>
+                  <td class="mono">{{ m.vpanel_label }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          {% elif germline_status.action in ['germline_import_plan','germline_import_result'] %}
+            <p class="muted">{{ 'Planned' if germline_status.action == 'germline_import_plan' else 'Submitted' }} samples: {{ (germline_status.samples or [])|length }}.</p>
+            <table class="table table--compact">
+              <thead>
+                <tr><th>Sample</th><th>NGS Name</th><th>vPanel</th><th>Trial ID</th><th>Method</th></tr>
+              </thead>
+              <tbody>
+                {% for m in germline_status.samples or [] %}
+                <tr>
+                  <td class="mono">{{ m.sample }}</td>
+                  <td class="mono">{{ m.ngs_sample_name }}</td>
+                  <td class="mono">{{ m.vpanel_label }}</td>
+                  <td class="mono">{{ m.trial_id or '—' }}</td>
+                  <td class="mono">{{ m.method or 'lookup' }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          {% elif germline_status.action == 'germline_import_summary' %}
+            {% if germline_status.aborted %}
+              <p class="muted">Import aborted: {{ germline_status.reason or 'unknown' }}.</p>
+            {% else %}
+              <p class="muted">Import {{ 'succeeded' if germline_status.ok else 'failed' }} (HTTP {{ germline_status.status }}). External Run ID: {{ germline_status.external_run_id or '—' }}</p>
+            {% endif %}
+            {% if germline_status.file_path %}
+              <p class="muted">Request JSON: <span class="mono">{{ germline_status.file_path }}</span></p>
+            {% endif %}
+          {% elif germline_status.action == 'germline_import_dry_run' %}
+            <p class="muted">Dry-run payload written. Samples with trial_id: {{ germline_status.samples_with_trial }}/{{ germline_status.samples }}.</p>
+            <p class="muted">Request JSON: <span class="mono">{{ germline_status.file_path }}</span></p>
+          {% endif %}
+        {% endif %}
+      </div>
+      <script>
+        (function(){
+          const btn = document.getElementById('btn-proc-status');
+          const content = document.getElementById('proc-status-content');
+          if (!btn || !content) return;
+          btn.addEventListener('click', function(){
+            const wrap = document.createElement('div');
+            wrap.id = 'proc-status-modal';
+            wrap.className = 'modal';
+            // Fallback inline overlay styles so it still pops if CSS cache is stale
+            wrap.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; z-index:1000; backdrop-filter:saturate(120%) blur(1px);';
+
+            const card = document.createElement('div');
+            card.className = 'card modal__card';
+            // Fallback dialog sizing/layout
+            card.style.cssText = 'width:92%; max-width:1000px; max-height:90vh; display:flex; flex-direction:column;';
+
+            card.innerHTML = `
+              <div class="card__header modal__header" style="display:flex; align-items:center; justify-content:space-between;">
+                <h3 class="card__title modal__title">Processing Status</h3>
+                <button type="button" class="modal__close js-close" aria-label="Close processing status">✕</button>
+              </div>
+              <div class="card__body modal__body" style="overflow:auto;">${content.innerHTML}</div>
+              <div class="card__footer" style="display:flex; justify-content:flex-end; gap:8px;">
+                <button class="btn btn--small js-close" type="button">Close</button>
+              </div>
+            `;
+            wrap.appendChild(card);
+            function close(){ if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap); document.removeEventListener('keydown', onKey); }
+            function onKey(e){ if (e.key === 'Escape') close(); }
+            wrap.addEventListener('click', (e)=>{ if(e.target===wrap) close(); });
+            card.querySelectorAll('.js-close').forEach(el => el.addEventListener('click', close));
+            document.addEventListener('keydown', onKey);
+            document.body.appendChild(wrap);
+          });
+        })();
+      </script>
+      {% endif %}
     </div>
   </section>
 {% endblock %}

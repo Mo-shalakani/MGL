@@ -4,15 +4,33 @@
   <section class="card">
     <div class="card__header">
       <h2 class="card__title">Pools</h2>
-      <p class="muted">Select a pool to view its samples.</p>
+      <p class="muted">Select a pool to view its samples, or upload a samplesheet.</p>
+      {% if message == 'uploaded' %}
+        <p style="color: var(--ok); font-weight:600;">Samplesheet uploaded and imported.</p>
+      {% endif %}
+      {% if message == 'pool_generated' %}
+        <p style="color: var(--ok); font-weight:600;">Generated Pool_ID {{ request.query_params.get('pool_code') }}.</p>
+      {% endif %}
     </div>
     <div class="card__body">
+      <div id="home-tabs-nav" role="tablist" style="display:inline-flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap: wrap;">
+        <button type="button" role="tab" class="btn btn--small" data-tab="list" aria-selected="true" aria-controls="panel-list">Pools</button>
+        <button type="button" role="tab" class="btn btn--small btn--ghost" data-tab="upload" aria-selected="false" aria-controls="panel-upload">Upload Samplesheet</button>
+        <button type="button" role="tab" class="btn btn--small btn--ghost" data-tab="vpanels" aria-selected="false" aria-controls="panel-vpanels">Variant Panels</button>
+      </div>
+      <div id="home-tabs-panels">
+        <div class="tabs__panel" id="panel-list">
+      <form method="post" action="/pools/generate" style="margin: 0 0 8px 0;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <button class="btn btn--small" type="submit">Generate Pool</button>
+      </form>
       <table class="table">
         <thead>
           <tr>
             <th>Pool Code</th>
             <th>Name</th>
             <th>Status</th>
+            <th>Pipeline</th>
             <th>RUN FOLDER</th>
             <th>Samples</th>
             <th>Last Run</th>
@@ -24,6 +42,7 @@
             <td><a href="/pools/{{ p.id }}">{{ p.pool_code }}</a></td>
             <td>{{ p.name or '-' }}</td>
             <td>{% from "_macros.html" import status_badge %}{{ status_badge(p.status) }}</td>
+            <td>{{ p.pipeline or '-' }}</td>
             <td class="mono">{{ p.run_folder_id or '-' }}</td>
             <td>{{ p.sample_count }}</td>
             <td class="muted">{{ (p.last_run_at | fmt_dt) if p.last_run_at else '-' }}</td>
@@ -31,6 +50,228 @@
           {% endfor %}
         </tbody>
       </table>
+        </div>
+        <div class="tabs__panel" id="panel-upload" style="display:none;">
+          {# Teaching note:
+             - Upload here will create/update pools, runs, and samples.
+             - CSRF token required.
+           #}
+          <form method="post" action="/pools/upload-samplesheet" enctype="multipart/form-data">
+            <div style="display:grid; grid-template-columns: 1fr 200px 200px; gap:10px; align-items:end;">
+              <div>
+                <label class="label" for="file">File</label>
+                <input class="input" type="file" id="file" name="file" accept=".csv,text/csv" required />
+              </div>
+              <div>
+                <label class="label" for="pipeline_type">Pipeline Type</label>
+                <select class="input" id="pipeline_type" name="pipeline_type" required>
+                  <option value="Somatic">Somatic</option>
+                  <option value="cfDNA">cfDNA</option>
+                  <option value="RNA">RNA</option>
+                  <option value="Germline">Germline</option>
+                  <option value="Mixed">Mixed</option>
+                </select>
+              </div>
+              <div>
+                <label class="label" for="pool_code">Pool_ID</label>
+                <input class="input" type="text" id="pool_code" name="pool_code" placeholder="e.g., Pool_3846" required />
+              </div>
+              <div style="grid-column: 1 / -1; display:flex; gap:8px;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                <button class="btn" type="submit">Upload</button>
+                <span class="muted">CSV must include columns for run_id, samp_id or samp_name, and optional tumour_type/tumour_content/vpanel.</span>
+              </div>
+            </div>
+          </form>
+      </div>
+        <div class="tabs__panel" id="panel-vpanels" style="display:none;">
+          <div class="card" style="box-shadow:none;">
+            <div class="card__header">
+              <h3 class="card__title">Variant Panels</h3>
+              <p class="muted">Define gene sets with a VAF threshold. Samples can reference a vpanel by code.</p>
+              {% if message == 'vpanel_created' %}
+                <p style="color: var(--ok); font-weight:600;">VPanel created.</p>
+              {% endif %}
+            </div>
+            <div class="card__body" style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items:start;">
+              <div>
+                <form method="get" action="/" style="margin-bottom:8px; display:flex; gap:8px; align-items:center;">
+                  <input type="hidden" name="select_tab" value="vpanels" />
+                  <label class="label" for="vp_genes" style="margin:0;">Search genes</label>
+                  <input class="input" type="text" id="vp_genes" name="vp_genes" placeholder="e.g., TP53, EGFR, BRCA1" value="{{ vp_gene_query or '' }}" style="max-width: 400px;" />
+                  <button class="btn btn--small" type="submit">Search</button>
+                  {% if vp_gene_query %}
+                    <a class="btn btn--small btn--ghost" href="/?select_tab=vpanels">Clear</a>
+                  {% endif %}
+                </form>
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Version</th>
+                      <th>VAF</th>
+                      <th>Genes</th>
+                      <th>Allowed Panels</th>
+                      <th>Status</th>
+                      <th>Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                  {% for vp in vpanels or [] %}
+                    <tr>
+                      <td>{{ vp.name }}</td>
+                      <td class="mono">{{ vp.version }}</td>
+                      <td class="mono">{{ '%.3f'|format(vp.vaf) }}</td>
+                      <td>
+                        {% set genes_text = (vp.genes or []) | join(', ') %}
+                        <a href="#" class="link js-gene-link" data-genes="{{ genes_text }}" data-title="{{ vp.name }} genes" title="View genes">{{ vp.gene_count }}</a>
+                      </td>
+                      <td class="mono">{{ (vp.allowed_panels or []) | join(', ') }}</td>
+                      <td>{% if vp.active %}<span class="badge badge--ok">active</span>{% else %}<span class="badge badge--muted">inactive</span>{% endif %}</td>
+                      <td class="muted">{{ (vp.updated_at | fmt_dt) if vp.updated_at else '-' }}</td>
+                    </tr>
+                  {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+              <div>
+                <form method="post" action="/vpanels" id="form-create-vpanel">
+                  <h4 style="margin-top:0">Add VPanel</h4>
+                  <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+                    <div>
+                      <label class="label" for="vp_name">Name</label>
+                      <input class="input" type="text" id="vp_name" name="name" placeholder="Human-friendly name (e.g., SOLID Core)" />
+                    </div>
+                    <div>
+                      <label class="label" for="vp_vaf">VAF (0..1)</label>
+                      <input class="input" type="number" id="vp_vaf" name="vaf" step="0.001" min="0" max="1" value="0.05" required />
+                    </div>
+                    <div>
+                      <label class="label" for="vp_active">Active</label>
+                      <select class="input" id="vp_active" name="active">
+                        <option value="1" selected>Active</option>
+                        <option value="0">Inactive</option>
+                      </select>
+                    </div>
+                    <div style="grid-column: 1 / -1;">
+                      <label class="label" for="vp_genes">Genes (comma or newline-separated)</label>
+                      <textarea class="input" id="vp_genes" name="genes" rows="6" placeholder="TP53, BRCA1, EGFR" required></textarea>
+                    </div>
+                    <div>
+                      <label class="label">Allowed Panels</label>
+                      <div style="display:flex; gap:12px; align-items:center; padding-top:6px;">
+                        <label style="display:flex; gap:6px; align-items:center;">
+                          <input type="checkbox" name="allowed_panels" value="RMH200Solid" />
+                          <span>RMH200Solid</span>
+                        </label>
+                        <label style="display:flex; gap:6px; align-items:center;">
+                          <input type="checkbox" name="allowed_panels" value="Haemonc" />
+                          <span>Haemonc</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div style="grid-column: 1 / -1; display:flex; gap:8px; align-items:center;">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                      <button class="btn" type="submit">Create VPanel</button>
+                    </div>
+                  </div>
+                </form>
+                <p class="muted" style="margin-top:8px">Teaching note: vpanels store genes as a single array. VAF is 0..1.</p>
+              </div>
+            </div>
+          </div>
+      </div>
+      {% if error_popup %}
+        <div id="modal" style="position:fixed; inset:0; background:rgba(0,0,0,0.45); display:flex; align-items:center; justify-content:center; z-index:1000;">
+          <div class="card" style="max-width: 800px; width: 90%;">
+            <div class="card__header">
+              <h3 class="card__title">Samplesheet Validation Errors</h3>
+            </div>
+            <div class="card__body">
+              <pre style="white-space:pre-wrap; max-height: 50vh; overflow:auto;">{{ error_popup }}</pre>
+            </div>
+            <div class="card__footer" style="display:flex; justify-content:flex-end; gap:8px;">
+              <button class="btn btn--small" type="button" onclick="document.getElementById('modal').remove()">Close</button>
+            </div>
+          </div>
+        </div>
+      {% endif %}
+      {% if message == 'pool_deleted' %}
+        <div class="card" style="margin-top:12px;">
+          <div class="card__body"><p style="color: var(--ok); font-weight:600;">Pool deleted.</p></div>
+        </div>
+      {% endif %}
+      <script>
+        (function(){
+          const nav = document.getElementById('home-tabs-nav');
+          const panels = document.getElementById('home-tabs-panels');
+          if (!nav || !panels) return;
+          const btns = nav.querySelectorAll('[data-tab]');
+          function sel(tab){
+            btns.forEach(b=>{
+              const on = b.getAttribute('data-tab')===tab;
+              b.classList.toggle('btn--ghost', !on);
+              b.setAttribute('aria-selected', on? 'true':'false');
+            });
+            panels.querySelector('#panel-list').style.display = (tab==='list')? '': 'none';
+            panels.querySelector('#panel-upload').style.display  = (tab==='upload')? '': 'none';
+            panels.querySelector('#panel-vpanels').style.display = (tab==='vpanels')? '': 'none';
+          }
+          btns.forEach(b=> b.addEventListener('click', ()=> sel(b.getAttribute('data-tab'))));
+          sel('{{ select_tab or request.query_params.get("select_tab") or "list" }}');
+        })();
+      </script>
+      <script>
+        (function(){
+          const panel = document.getElementById('panel-vpanels');
+          if (!panel) return;
+          // Confirm when creating a vpanel whose base name already exists: implies new version
+          const form = document.getElementById('form-create-vpanel');
+          if (form){
+            // Build a Set of existing base names from the table rows
+            const existing = new Set(Array.from(panel.querySelectorAll('tbody tr')).map(tr => (tr.children[1]?.textContent || '').trim()).filter(Boolean));
+            form.addEventListener('submit', function(ev){
+              const nameEl = document.getElementById('vp_name');
+              const raw = (nameEl?.value || '').trim();
+              if (!raw) return; // name optional; skip
+              const base = raw.replace(/\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$/i, '').trim();
+              if (base && existing.has(base)){
+                const ok = confirm(`A panel named "${base}" exists. Submitting will create a new version. Continue?`);
+                if (!ok){ ev.preventDefault(); return false; }
+              }
+            });
+          }
+          panel.addEventListener('click', function(ev){
+            const a = ev.target.closest('.js-gene-link');
+            if (!a) return;
+            ev.preventDefault();
+            const genes = a.getAttribute('data-genes') || '';
+            const title = a.getAttribute('data-title') || 'Genes';
+            const wrap = document.createElement('div');
+            wrap.id = 'gene-modal';
+            wrap.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; z-index:1000; backdrop-filter:saturate(120%) blur(1px);';
+            const card = document.createElement('div');
+            card.className = 'card';
+            card.style.cssText = 'max-width: 900px; width: 90%; background:#111; color:#f5f5f5; border:1px solid #2a2a2a; box-shadow: 0 10px 30px rgba(0,0,0,0.6);';
+            card.innerHTML = `
+              <div class="card__header"><h3 class="card__title" style="color:#fff;">${title}</h3></div>
+              <div class="card__body">
+                <div style="max-height: 50vh; overflow:auto; white-space:normal; line-height:1.5;">
+                  ${genes ? genes.split(',').map(g=>g.trim()).filter(Boolean).map(g=>`<span class="badge" style="margin:3px; display:inline-block; background:#2b2b2b; color:#f0f0f0; border:1px solid #444;">${g}</span>`).join(' ') : '<em class="muted" style="color:#ccc;">No genes</em>'}
+                </div>
+              </div>
+              <div class="card__footer" style="display:flex; justify-content:flex-end; gap:8px;">
+                <button class="btn btn--small js-close" type="button">Close</button>
+              </div>
+            `;
+            wrap.appendChild(card);
+            function close(){ document.body.removeChild(wrap); }
+            wrap.addEventListener('click', (e)=>{ if(e.target===wrap) close(); });
+            card.querySelector('.js-close').addEventListener('click', close);
+            document.body.appendChild(wrap);
+          });
+        })();
+      </script>
     </div>
   </section>
 {% endblock %}

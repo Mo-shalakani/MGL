@@ -105,7 +105,23 @@ BEGIN
 
   IF NOT EXISTS (SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
                  WHERE t.typname = 'pool_status' AND n.nspname = 'mdx') THEN
-    CREATE TYPE mdx.pool_status AS ENUM ('sequencing','pipeline','completed','failed');
+    CREATE TYPE mdx.pool_status AS ENUM ('sequencing','pipeline','completed','failed','processed');
+  END IF;
+END$$;
+
+-- Ensure 'processed' is present in mdx.pool_status for existing deployments
+DO $$
+DECLARE exists_val BOOLEAN;
+BEGIN
+  SELECT EXISTS (
+    SELECT 1
+    FROM pg_type t
+    JOIN pg_namespace ns ON ns.oid = t.typnamespace
+    JOIN pg_enum e ON e.enumtypid = t.oid
+    WHERE ns.nspname = 'mdx' AND t.typname = 'pool_status' AND e.enumlabel = 'processed'
+  ) INTO exists_val;
+  IF NOT exists_val THEN
+    EXECUTE 'ALTER TYPE mdx.pool_status ADD VALUE ''processed''';
   END IF;
 END$$;
 
@@ -182,14 +198,69 @@ BEGIN
   END IF;
 END$$;
 
+-- Add pipeline label on pools (e.g., Somatic/cfDNA/RNA/Mixed)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='pools' AND column_name='pipeline'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.pools ADD COLUMN pipeline VARCHAR(100)';
+  END IF;
+END$$;
+
+-- Add MultiQC submission timestamp to avoid duplicate submissions across workers
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='pools' AND column_name='multiqc_submitted_at'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.pools ADD COLUMN multiqc_submitted_at TIMESTAMPTZ';
+  END IF;
+END$$;
+
 CREATE TABLE IF NOT EXISTS mdx.panels (
   id                    BIGSERIAL PRIMARY KEY,
-  ngs_panel             VARCHAR(50) UNIQUE,
+  ngs_panel             VARCHAR(50),
   name                  VARCHAR(200),
   ngs_panel_full_name   VARCHAR(300),
-  ngs_bed_file          VARCHAR(300)
+  ngs_bed_file          VARCHAR(300),
+  version               VARCHAR(20) NOT NULL DEFAULT '1.0'
 );
 CREATE INDEX IF NOT EXISTS panels_ngs_bed_idx ON mdx.panels(ngs_bed_file);
+
+-- Ensure version column and unique (ngs_panel, version)
+DO $$
+DECLARE ctext text;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='panels' AND column_name='version'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.panels ADD COLUMN version VARCHAR(20) NOT NULL DEFAULT ''1.0''';
+  END IF;
+  -- Drop any unique constraint solely on ngs_panel
+  FOR ctext IN
+    SELECT conname FROM pg_constraint c
+    JOIN pg_class t ON t.oid=c.conrelid
+    JOIN pg_namespace n ON n.oid=t.relnamespace
+    WHERE n.nspname='mdx' AND t.relname='panels' AND c.contype='u'
+  LOOP
+    BEGIN
+      -- Avoid server-side format() to prevent client placeholder scanning; use quote_ident
+      EXECUTE 'ALTER TABLE mdx.panels DROP CONSTRAINT ' || quote_ident(ctext);
+    EXCEPTION WHEN undefined_object THEN
+      CONTINUE;
+    END;
+  END LOOP;
+  -- Create unique index on (ngs_panel, version)
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE schemaname='mdx' AND indexname='panels_panel_version_uniq'
+  ) THEN
+    EXECUTE 'CREATE UNIQUE INDEX panels_panel_version_uniq ON mdx.panels(ngs_panel, version)';
+  END IF;
+END$$;
 
 CREATE TABLE IF NOT EXISTS mdx.runs (
   id           BIGSERIAL PRIMARY KEY,
@@ -205,6 +276,21 @@ CREATE INDEX IF NOT EXISTS runs_setup_idx  ON mdx.runs(set_up_date);
 CREATE INDEX IF NOT EXISTS runs_panel_idx  ON mdx.runs(panel_id);
 CREATE INDEX IF NOT EXISTS runs_pool_idx   ON mdx.runs(pool_id);
 
+-- Pool ID counters (per-year sequential suffix for Pool_<YYYY><NNNN>)
+CREATE TABLE IF NOT EXISTS mdx.pool_counters (
+  year        INTEGER PRIMARY KEY,
+  last_suffix INTEGER NOT NULL DEFAULT 0
+);
+-- Backfill counters based on existing pools (idempotent, keeps the max)
+INSERT INTO mdx.pool_counters(year, last_suffix)
+SELECT CAST(SUBSTRING(pool_code FROM 6 FOR 4) AS int) AS y,
+       MAX(CAST(RIGHT(pool_code, 4) AS int))       AS last_suffix
+FROM mdx.pools
+WHERE pool_code ~ '^Pool_[0-9]{8}$'
+GROUP BY 1
+ON CONFLICT (year) DO UPDATE
+SET last_suffix = GREATEST(mdx.pool_counters.last_suffix, EXCLUDED.last_suffix);
+
 CREATE TABLE IF NOT EXISTS mdx.samples (
   id                    BIGSERIAL PRIMARY KEY,
   run_id                BIGINT REFERENCES mdx.runs(id)   ON DELETE CASCADE,
@@ -214,16 +300,18 @@ CREATE TABLE IF NOT EXISTS mdx.samples (
   sample_name_t         VARCHAR(100),
   sample_name_n         VARCHAR(100),
   tumour_type           VARCHAR(100),
+  -- target_bed: target/assay label from samplesheets (e.g., RMH200Solid/Haemonc/WGS)
+  target_bed            VARCHAR(100),
   tumour_content        NUMERIC(5,2),
-  coverage              NUMERIC(10,2),
-  min_freq              NUMERIC(6,4),
-  min_alt               INTEGER,
-  cnv_threshold         NUMERIC(6,3),
+  coverage              NUMERIC(10,2) DEFAULT 0.85,
+  min_freq              NUMERIC(6,4) DEFAULT 0.05,
+  min_alt               INTEGER       DEFAULT 5,
   amp                   NUMERIC(10,3),
   del                   NUMERIC(10,3),
+  external              BOOLEAN NOT NULL DEFAULT FALSE,
   status                mdx.sample_status NOT NULL DEFAULT 'queued',
   analysed              BOOLEAN NOT NULL DEFAULT FALSE,
-  trial_id              BIGINT,
+  vpanel                VARCHAR(100),
   metadata              JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -238,6 +326,98 @@ DROP TRIGGER IF EXISTS trg_samples_updated_at ON mdx.samples;
 CREATE TRIGGER trg_samples_updated_at
 BEFORE UPDATE ON mdx.samples
 FOR EACH ROW EXECUTE FUNCTION mdx.set_updated_at();
+
+-- Backfill: add 'external' column to samples if missing
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='external'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ADD COLUMN external BOOLEAN NOT NULL DEFAULT FALSE';
+  END IF;
+END$$;
+
+-- Backfill: add 'completed_at' timestamp to samples for watcher
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='completed_at'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ADD COLUMN completed_at TIMESTAMPTZ';
+  END IF;
+END$$;
+
+-- Helpful index for watcher queries
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE schemaname='mdx' AND indexname='samples_status_idx'
+  ) THEN
+    EXECUTE 'CREATE INDEX samples_status_idx ON mdx.samples(status)';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE schemaname='mdx' AND indexname='samples_pool_status_idx'
+  ) THEN
+    EXECUTE 'CREATE INDEX samples_pool_status_idx ON mdx.samples(pool_id, status)';
+  END IF;
+END$$;
+
+-- Backfill: add 'target_bed' to samples if missing
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='target_bed'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ADD COLUMN target_bed VARCHAR(100)';
+  END IF;
+END$$;
+
+-- Apply column default/backfill for existing deployments and drop deprecated column
+DO $$
+BEGIN
+  -- Drop cnv_threshold if it exists
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='cnv_threshold'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples DROP COLUMN cnv_threshold';
+  END IF;
+
+  -- Set defaults if not set and backfill NULLs
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='coverage'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ALTER COLUMN coverage SET DEFAULT 0.85';
+    EXECUTE 'UPDATE mdx.samples SET coverage = 0.85 WHERE coverage IS NULL';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='min_freq'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ALTER COLUMN min_freq SET DEFAULT 0.05';
+    EXECUTE 'UPDATE mdx.samples SET min_freq = 0.05 WHERE min_freq IS NULL';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='min_alt'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ALTER COLUMN min_alt SET DEFAULT 5';
+    EXECUTE 'UPDATE mdx.samples SET min_alt = 5 WHERE min_alt IS NULL';
+  END IF;
+  -- Rename trial_id -> vpanel (text) if needed
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='trial_id'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples RENAME COLUMN trial_id TO vpanel';
+    -- Ensure type is VARCHAR(100)
+    EXECUTE 'ALTER TABLE mdx.samples ALTER COLUMN vpanel TYPE VARCHAR(100) USING vpanel::text';
+  END IF;
+END$$;
 
 -- QC / Governance
 CREATE TABLE IF NOT EXISTS mdx.qc_events (
@@ -291,6 +471,139 @@ CREATE TABLE IF NOT EXISTS mdx.panel_fail_reports (
 );
 CREATE INDEX IF NOT EXISTS panel_fail_reports_panel_idx ON mdx.panel_fail_reports(panel_id);
 
+-- Variant Panels (vpanels)
+CREATE TABLE IF NOT EXISTS mdx.vpanels (
+  id           BIGSERIAL PRIMARY KEY,
+  name         VARCHAR(200),
+  version      VARCHAR(20) NOT NULL DEFAULT '1.0',
+  vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,
+  active       BOOLEAN NOT NULL DEFAULT TRUE,
+  genes        TEXT[] NOT NULL DEFAULT '{}'::text[],
+  allowed_panels TEXT[] NOT NULL DEFAULT '{}'::text[],
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_vpanels_updated_at ON mdx.vpanels;
+CREATE TRIGGER trg_vpanels_updated_at
+BEFORE UPDATE ON mdx.vpanels
+FOR EACH ROW EXECUTE FUNCTION mdx.set_updated_at();
+
+-- Backfill: add genes array on existing deployments and migrate from legacy vpanel_genes if present
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='genes'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD COLUMN genes TEXT[] NOT NULL DEFAULT ''{}''::text[]';
+  END IF;
+  -- Migrate from legacy mdx.vpanel_genes if table exists and any rows present
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema='mdx' AND table_name='vpanel_genes'
+  ) THEN
+    -- For each vpanel, set genes to aggregated array if currently empty
+    UPDATE mdx.vpanels v
+    SET genes = sub.genes
+    FROM (
+      SELECT vg.vpanel_id AS id, COALESCE(array_agg(vg.gene ORDER BY vg.gene), '{}') AS genes
+      FROM mdx.vpanel_genes vg
+      GROUP BY vg.vpanel_id
+    ) sub
+    WHERE v.id = sub.id AND (v.genes IS NULL OR cardinality(v.genes) = 0);
+    -- Drop legacy table now that data is migrated
+    EXECUTE 'DROP TABLE IF EXISTS mdx.vpanel_genes CASCADE';
+  END IF;
+END$$;
+
+-- Drop legacy code column if present (full migration to name+version)
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='code'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels DROP COLUMN code';
+  END IF;
+END$$;
+
+-- Ensure version column and uniqueness over (name, version)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='version'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD COLUMN version VARCHAR(20) NOT NULL DEFAULT ''1.0''';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE schemaname='mdx' AND indexname='vpanels_name_version_uniq'
+  ) THEN
+    EXECUTE 'CREATE UNIQUE INDEX vpanels_name_version_uniq ON mdx.vpanels(name, version)';
+  END IF;
+END$$;
+
+-- Backfill version from name suffix like "... v1.0" or "... V2"
+DO $$
+DECLARE r RECORD;
+BEGIN
+  FOR r IN SELECT id, name FROM mdx.vpanels LOOP
+    -- Extract version if present at end; case-insensitive 'v'
+    PERFORM 1;
+    BEGIN
+      -- Extract version part
+      UPDATE mdx.vpanels SET
+        version = COALESCE((regexp_match(name, '(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$'))[1], version),
+        name    = btrim(regexp_replace(name, '(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$', ''))
+      WHERE id = r.id;
+    EXCEPTION WHEN others THEN
+      -- Ignore regex failures; leave as-is
+      CONTINUE;
+    END;
+  END LOOP;
+END$$;
+
+-- Drop deprecated 'kind' column if present
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='kind'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels DROP COLUMN kind';
+  END IF;
+END$$;
+
+-- Enforce presence of genes (non-empty array)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace
+    WHERE c.conname = 'vpanels_genes_presence' AND n.nspname='mdx'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD CONSTRAINT vpanels_genes_presence CHECK (cardinality(genes) >= 1)';
+  END IF;
+END$$;
+
+-- Ensure allowed_panels column and subset constraint exist
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='allowed_panels'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD COLUMN allowed_panels TEXT[] NOT NULL DEFAULT ''{}''::text[]';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace
+    WHERE c.conname = 'vpanels_allowed_subset' AND n.nspname='mdx'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD CONSTRAINT vpanels_allowed_subset ' ||
+            'CHECK (allowed_panels <@ ARRAY[''RMH200Solid'',''Haemonc'']::text[])';
+  END IF;
+END$$;
+
 -- Audit logs
 CREATE TABLE IF NOT EXISTS mdx.audit_logs (
   id            BIGSERIAL PRIMARY KEY,
@@ -303,8 +616,73 @@ CREATE TABLE IF NOT EXISTS mdx.audit_logs (
 );
 CREATE INDEX IF NOT EXISTS audit_logs_entity_idx ON mdx.audit_logs(entity_type, entity_id);
 
+-- Drop dependent views before recreating to allow column set changes
+DROP VIEW IF EXISTS mdx.v_sample_detail;
+DROP VIEW IF EXISTS mdx.v_pool_samples;
+DROP VIEW IF EXISTS mdx.v_pool_summary;
+DROP VIEW IF EXISTS mdx.vpanels_agg;
+
 -- Views
-CREATE OR REPLACE VIEW mdx.v_pool_summary AS
+-- Add vpanel_id to samples if missing and backfill from legacy values
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='samples' AND column_name='vpanel_id'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.samples ADD COLUMN vpanel_id BIGINT NULL REFERENCES mdx.vpanels(id) ON DELETE SET NULL';
+  END IF;
+
+  -- 1) Backfill via legacy vpanels.code if the column still exists
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='code'
+  ) THEN
+    EXECUTE 'UPDATE mdx.samples s SET vpanel_id = v.id FROM mdx.vpanels v WHERE s.vpanel_id IS NULL AND s.vpanel IS NOT NULL AND s.vpanel = v.code';
+  END IF;
+
+  -- 2) Backfill using name+version parsed from samples.vpanel (supports "Namev1.0" or just "Name")
+  -- 2a) Exact version present
+  EXECUTE $bv$
+    WITH parsed AS (
+      SELECT s.id AS sid,
+             btrim(regexp_replace(s.vpanel, '(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$', '')) AS base,
+             (regexp_match(s.vpanel, '(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$'))[1] AS ver
+      FROM mdx.samples s
+      WHERE s.vpanel_id IS NULL AND s.vpanel IS NOT NULL
+    )
+    UPDATE mdx.samples s
+    SET vpanel_id = v.id
+    FROM parsed p
+    JOIN mdx.vpanels v ON v.name = p.base AND v.version = p.ver
+    WHERE s.id = p.sid AND p.ver IS NOT NULL
+  $bv$;
+
+  -- 2b) No version present: pick latest major version for the name
+  EXECUTE $bnv$
+    WITH parsed AS (
+      SELECT s.id AS sid,
+             btrim(s.vpanel) AS base
+      FROM mdx.samples s
+      WHERE s.vpanel_id IS NULL AND s.vpanel IS NOT NULL AND NOT (s.vpanel ~* '\\bv\\s*[0-9]+(\\.[0-9]+)?\\s*$')
+    ), latest AS (
+      SELECT v1.id, v1.name
+      FROM mdx.vpanels v1
+      JOIN (
+        SELECT name, MAX(COALESCE(NULLIF(split_part(version, '.', 1), '')::int, 0)) AS maj
+        FROM mdx.vpanels
+        GROUP BY name
+      ) m ON m.name = v1.name AND COALESCE(NULLIF(split_part(v1.version, '.', 1), '')::int, 0) = m.maj
+    )
+    UPDATE mdx.samples s
+    SET vpanel_id = l.id
+    FROM parsed p
+    JOIN latest l ON l.name = p.base
+    WHERE s.id = p.sid
+  $bnv$;
+END$$;
+
+CREATE VIEW mdx.v_pool_summary AS
 SELECT
   p.id,
   p.pool_code,
@@ -317,7 +695,7 @@ LEFT JOIN mdx.runs r ON r.pool_id = p.id
 LEFT JOIN mdx.samples s ON s.pool_id = p.id
 GROUP BY p.id;
 
-CREATE OR REPLACE VIEW mdx.v_pool_samples AS
+CREATE VIEW mdx.v_pool_samples AS
 SELECT
   p.id    AS pool_id,
   s.id    AS sample_id,
@@ -327,22 +705,60 @@ SELECT
   s.sample_name_n,
   s.status,
   s.tumour_type,
+  s.target_bed,
   s.tumour_content,
   s.coverage,
-  s.updated_at
+  s.min_freq,
+  s.min_alt,
+  s.vpanel,
+  s.vpanel_id,
+  s.updated_at,
+  s.external
 FROM mdx.pools p
 JOIN mdx.samples s ON s.pool_id = p.id;
 
-CREATE OR REPLACE VIEW mdx.v_sample_detail AS
+CREATE VIEW mdx.v_sample_detail AS
 SELECT
-  s.*,
-  r.run_name,
-  r.set_up_date,
-  pn.name      AS panel_name,
-  pn.ngs_panel AS panel_short
+  s.id,
+  s.run_id,
+  s.pool_id,
+  s.molecular_sample_id,
+  s.ngs_sample_name,
+  s.sample_name_t,
+  s.sample_name_n,
+  s.tumour_type,
+  s.target_bed,
+  s.tumour_content,
+  s.coverage,
+  s.min_freq,
+  s.min_alt,
+  s.amp,
+  s.del,
+  s.vpanel,
+  s.vpanel_id,
+  s.external,
+  s.status,
+  s.analysed,
+  s.metadata,
+  s.created_at,
+  s.updated_at,
+  r.run_name
 FROM mdx.samples s
-LEFT JOIN mdx.runs   r  ON r.id  = s.run_id
-LEFT JOIN mdx.panels pn ON pn.id = r.panel_id;
+LEFT JOIN mdx.runs r ON r.id = s.run_id;
+
+-- Aggregated vpanels view (genes column already stores array)
+CREATE VIEW mdx.vpanels_agg AS
+SELECT
+  v.id,
+  v.name,
+  v.version,
+  v.vaf,
+  v.active,
+  v.allowed_panels,
+  v.created_at,
+  v.updated_at,
+  v.genes
+FROM mdx.vpanels v;
 
 -- === MultiQC ingestion table ==============================================
 -- We store the full MultiQC JSON as a single JSONB document per import.
@@ -610,23 +1026,31 @@ def main() -> None:
                         tc = float(tc_raw) if tc_raw not in (None, "") else None
                     except Exception:
                         tc = None
+                    msid_val = r.get("samp_id")
+                    ngs_val = r.get("samp_name") or msid_val
+                    is_external = False
+                    for s in (msid_val, ngs_val):
+                        if s and ("-25LM-" in s or "-25S" in s):
+                            is_external = True
+                            break
                     conn.execute(
                         text(
                             """
                             INSERT INTO mdx.samples (
                               run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                              tumour_type, tumour_content, status, analysed, metadata
-                            ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, 'processing', TRUE, '{}'::jsonb)
+                              tumour_type, tumour_content, external, status, analysed, metadata
+                            ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, '{}'::jsonb)
                             ON CONFLICT DO NOTHING
                             """
                         ),
                         {
                             "run": rid,
                             "pool": pool_id,
-                            "msid": r.get("samp_id"),
-                            "ngs": r.get("samp_name") or r.get("samp_id"),
+                            "msid": msid_val,
+                            "ngs": ngs_val,
                             "tt": tumour_type,
                             "tc": tc,
+                            "external": is_external,
                         },
                     )
                 print(f"Seeded pool {pool_code} with {len(rows)} samples across {len(run_ids)} run(s) from samplesheet")

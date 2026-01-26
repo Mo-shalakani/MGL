@@ -170,6 +170,11 @@ def main() -> None:
                 continue
             msid = r.get("samp_id")
             ngs = r.get("samp_name") or msid
+            is_external = False
+            for s in (msid, ngs):
+                if s and ("-25LM-" in s or "-25S" in s):
+                    is_external = True
+                    break
             tumour_type = r.get("tumour_type") or None
             tc = None
             try:
@@ -191,11 +196,21 @@ def main() -> None:
                     """
                     INSERT INTO samples (
                       run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                      tumour_type, tumour_content, status, analysed, metadata
-                    ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, 'processing', TRUE, '{}'::jsonb)
+                      tumour_type, tumour_content, external, status, analysed, vpanel, target_bed, metadata
+                    ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, :tbed, '{}'::jsonb)
                     """
                 ),
-                {"run": rid, "pool": pool_id, "msid": msid, "ngs": ngs, "tt": tumour_type, "tc": tc},
+                {
+                    "run": rid,
+                    "pool": pool_id,
+                    "msid": msid,
+                    "ngs": ngs,
+                    "tt": tumour_type,
+                    "tc": tc,
+                    "external": is_external,
+                    "vpanel": r.get("vpanel") or None,
+                    "tbed": r.get("target_bed") or None,
+                },
             )
             inserted += 1
 

@@ -28,6 +28,23 @@ BEGIN
     CREATE TYPE sample_status AS ENUM ('queued','processing','complete','failed');
   END IF;
 
+  -- Extend sample_status with 'imported' and 'error' if missing
+  BEGIN
+    EXECUTE 'ALTER TYPE sample_status ADD VALUE IF NOT EXISTS '|| quote_literal('imported');
+  EXCEPTION WHEN undefined_object THEN
+    -- For older PG without IF NOT EXISTS, try plain ADD and ignore duplicate
+    BEGIN
+      EXECUTE 'ALTER TYPE sample_status ADD VALUE '|| quote_literal('imported');
+    EXCEPTION WHEN duplicate_object THEN NULL; END;
+  END;
+  BEGIN
+    EXECUTE 'ALTER TYPE sample_status ADD VALUE IF NOT EXISTS '|| quote_literal('error');
+  EXCEPTION WHEN undefined_object THEN
+    BEGIN
+      EXECUTE 'ALTER TYPE sample_status ADD VALUE '|| quote_literal('error');
+    EXCEPTION WHEN duplicate_object THEN NULL; END;
+  END;
+
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'qc_role') THEN
     CREATE TYPE qc_role AS ENUM ('checker','approver');
   END IF;
@@ -92,12 +109,21 @@ CREATE INDEX IF NOT EXISTS pools_name_idx ON pools(name);
 
 CREATE TABLE IF NOT EXISTS panels (
   id                    BIGSERIAL PRIMARY KEY,
-  ngs_panel             VARCHAR(50) UNIQUE,   -- widened from 10
+  ngs_panel             VARCHAR(50),   -- widened from 10
   name                  VARCHAR(200),
   ngs_panel_full_name   VARCHAR(300),
-  ngs_bed_file          VARCHAR(300)
+  ngs_bed_file          VARCHAR(300),
+  version               VARCHAR(20) NOT NULL DEFAULT '1.0'
 );
 CREATE INDEX IF NOT EXISTS panels_ngs_bed_idx ON panels(ngs_bed_file);
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE indexname = 'panels_panel_version_uniq'
+  ) THEN
+    EXECUTE 'CREATE UNIQUE INDEX panels_panel_version_uniq ON panels(ngs_panel, version)';
+  END IF;
+END$$;
 
 CREATE TABLE IF NOT EXISTS runs (
   id           BIGSERIAL PRIMARY KEY,
@@ -122,20 +148,54 @@ CREATE TABLE IF NOT EXISTS samples (
   sample_name_t         VARCHAR(100),
   sample_name_n         VARCHAR(100),
   tumour_type           VARCHAR(100),
+  -- Teaching note: target_bed captures the target/assay label from samplesheets (e.g., RMH200Solid/Haemonc/WGS)
+  target_bed            VARCHAR(100),
   tumour_content        NUMERIC(5,2),      -- 0..100 (%), adjust as needed
-  coverage              NUMERIC(10,2),
-  min_freq              NUMERIC(6,4),
-  min_alt               INTEGER,
-  cnv_threshold         NUMERIC(6,3),
+  coverage              NUMERIC(10,2) DEFAULT 0.85,
+  min_freq              NUMERIC(6,4) DEFAULT 0.05,
+  min_alt               INTEGER       DEFAULT 5,
   amp                   NUMERIC(10,3),
   del                   NUMERIC(10,3),
   status                sample_status NOT NULL DEFAULT 'queued',
   analysed              BOOLEAN NOT NULL DEFAULT FALSE,
-  trial_id              BIGINT,
+  vpanel                VARCHAR(100),
+  vpanel_id            BIGINT REFERENCES vpanels(id) ON DELETE SET NULL,
   metadata              JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Track last external import details (germline importer)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'mdx' AND table_name = 'samples' AND column_name = 'last_import_trial_id'
+  ) THEN
+    ALTER TABLE samples ADD COLUMN last_import_trial_id BIGINT;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'mdx' AND table_name = 'samples' AND column_name = 'last_imported_at'
+  ) THEN
+    ALTER TABLE samples ADD COLUMN last_imported_at TIMESTAMPTZ;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'mdx' AND table_name = 'samples' AND column_name = 'last_import_status'
+  ) THEN
+    ALTER TABLE samples ADD COLUMN last_import_status VARCHAR(50);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'mdx' AND table_name = 'samples' AND column_name = 'last_import_external_run_id'
+  ) THEN
+    ALTER TABLE samples ADD COLUMN last_import_external_run_id VARCHAR(100);
+  END IF;
+END$$;
 CREATE INDEX IF NOT EXISTS samples_run_idx        ON samples(run_id);
 CREATE INDEX IF NOT EXISTS samples_pool_idx       ON samples(pool_id);
 CREATE INDEX IF NOT EXISTS samples_molecular_idx  ON samples(molecular_sample_id);
@@ -187,6 +247,72 @@ CREATE TABLE IF NOT EXISTS panel_fail_reports (
 );
 CREATE INDEX IF NOT EXISTS panel_fail_reports_panel_idx ON panel_fail_reports(panel_id);
 
+-- === Variant Panels (vpanels) ==============================================
+-- Teaching note:
+-- - A "vpanel" is a named set of genes with an associated VAF threshold
+--   that can be referenced by samples (samples.vpanel stores the code/name).
+-- - We keep the gene list normalized in vpanel_genes for easy joins.
+CREATE TABLE IF NOT EXISTS vpanels (
+  id           BIGSERIAL PRIMARY KEY,
+  name         VARCHAR(200),                  -- human-friendly name (without version suffix)
+  version      VARCHAR(20) NOT NULL DEFAULT '1.0', -- semantic version like 1.0, 2.0
+  vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,  -- expressed as 0..1
+  active       BOOLEAN NOT NULL DEFAULT TRUE,
+  genes        TEXT[] NOT NULL DEFAULT '{}'::text[],  -- single array of genes per vpanel
+  allowed_panels TEXT[] NOT NULL DEFAULT '{}'::text[], -- subset of {RMH200Solid, Haemonc}
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DROP TRIGGER IF EXISTS trg_vpanels_updated_at ON vpanels;
+CREATE TRIGGER trg_vpanels_updated_at
+BEFORE UPDATE ON vpanels
+FOR EACH ROW EXECUTE FUNCTION mdx.set_updated_at();
+
+-- Ensure genes array is non-empty
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'vpanels_genes_presence'
+  ) THEN
+    EXECUTE 'ALTER TABLE vpanels ADD CONSTRAINT vpanels_genes_presence CHECK (cardinality(genes) >= 1)';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'vpanels_allowed_subset'
+  ) THEN
+    EXECUTE 'ALTER TABLE vpanels ADD CONSTRAINT vpanels_allowed_subset ' ||
+            'CHECK (allowed_panels <@ ARRAY[''RMH200Solid'',''Haemonc'']::text[])';
+  END IF;
+END$$;
+
+-- Ensure unique (name, version)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE indexname = 'vpanels_name_version_uniq'
+  ) THEN
+    EXECUTE 'CREATE UNIQUE INDEX vpanels_name_version_uniq ON vpanels(name, version)';
+  END IF;
+END$$;
+
+-- Deprecated normalized table (kept for legacy data migration if present)
+-- Remove deprecated table if present (fresh schema installs won't have it)
+DROP TABLE IF EXISTS vpanel_genes CASCADE;
+
+-- Convenience view: one row per vpanel (genes already stored as array)
+CREATE OR REPLACE VIEW vpanels_agg AS
+SELECT
+  v.id,
+  v.name,
+  v.version,
+  v.vaf,
+  v.active,
+  v.allowed_panels,
+  v.created_at,
+  v.updated_at,
+  v.genes
+FROM vpanels v;
+
 -- === Audit logs ============================================================
 CREATE TABLE IF NOT EXISTS audit_logs (
   id            BIGSERIAL PRIMARY KEY,
@@ -222,22 +348,23 @@ SELECT
   s.sample_name_n,
   s.status,
   s.tumour_type,
+  s.target_bed,
   s.tumour_content,
   s.coverage,
+  s.min_freq,
+  s.min_alt,
+  s.vpanel,
+  s.vpanel_id,
   s.updated_at
 FROM pools p
 JOIN samples s ON s.pool_id = p.id;
 
 CREATE OR REPLACE VIEW v_sample_detail AS
 SELECT
-  s.*,
-  r.run_name,
-  r.set_up_date,
-  pn.name      AS panel_name,
-  pn.ngs_panel AS panel_short
+  s.*, s.vpanel_id,
+  r.run_name
 FROM samples s
-LEFT JOIN runs   r  ON r.id  = s.run_id
-LEFT JOIN panels pn ON pn.id = r.panel_id;
+LEFT JOIN runs r ON r.id = s.run_id;
 
 -- ===========================================================================
 -- End of schema

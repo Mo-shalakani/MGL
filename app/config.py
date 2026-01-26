@@ -51,7 +51,103 @@ class Settings:
     # Samplesheets root for server-side samplesheet import via API
     samplesheets_root: str = os.getenv("SAMPLESHEETS_ROOT", "/data/samplesheets")
     # Illumina InterOp run folders root (mounted inside container)
-    interop_root: str = os.getenv("INTEROP_ROOT", "/data/runs")
+    # Teaching note: this is where InterOp files (e.g., InterOp/, RunInfo.xml) live.
+    # For local dev we often keep these under a project-relative "runs/" folder.
+    interop_root: str = os.getenv("INTEROP_ROOT", "runs")
+
+    # Background watcher for run completion
+    # Teaching note: watcher checks for RTAComplete.txt in run folders and, when found,
+    # triggers InterOp import and advances status to 'pipeline'.
+    runs_watch_enabled: bool = os.getenv("RUNS_WATCH_ENABLED", "true").lower() == "true"
+    runs_watch_root: str = os.getenv("RUNS_WATCH_ROOT", "runs")
+    # Default lowered to 10s to ease local testing; set env to override in prod
+    runs_watch_interval_seconds: int = int(os.getenv("RUNS_WATCH_INTERVAL_SECONDS", "10"))
+
+    # Remote submission (optional)
+    remote_enabled: bool = os.getenv("REMOTE_SUBMIT_ENABLED", "false").lower() == "true"
+    remote_host: str = os.getenv("REMOTE_SSH_HOST", "")
+    remote_port: int = int(os.getenv("REMOTE_SSH_PORT", "22"))
+    remote_user: str = os.getenv("REMOTE_SSH_USER", "")
+    remote_password: str = os.getenv("REMOTE_SSH_PASSWORD", "")
+    # Absolute path of the pipeline wrapper script on the remote host
+    # The app will invoke this over SSH with: python3 <REMOTE_SCRIPT_PATH> <POOL_ID> <PIPELINE_TYPE>
+    remote_script_path: str = os.getenv(
+        "REMOTE_SCRIPT_PATH",
+        "/mnt/sulley/other/4.testing/ljohnson04/Pipeline_wrapper/run_pipeline_wrapper.py",
+    )
+    # Python interpreter to use on the remote host when invoking the wrapper
+    remote_python_cmd: str = os.getenv("REMOTE_PYTHON", "python3")
+    # Path to the technical reports script on the remote host (host system with Apptainer)      
+
+
+    # Optional: a distinct SSH host specifically for running the tech reports script
+    # If provided, Process Pool will prefer these values to execute the script on
+    # a separate host (e.g., the web server with Apptainer installed).
+    remote_webserver_host: str = os.getenv("REMOTE_SSH_WEBSERVER_HOST", "")
+    remote_webserver_port: int = int(os.getenv("REMOTE_SSH_WEBSERVER_PORT", "22"))
+    remote_webserver_user: str = os.getenv("REMOTE_SSH_WEBSERVER_USER", "")
+    remote_webserver_password: str = os.getenv("REMOTE_SSH_WEBSERVER_PASSWORD", "")
+    remote_webserver_python_cmd: str = os.getenv("REMOTE_WEBSERVER_PYTHON", "python3")
+    # Path to the technical reports script on the remote host (host system with Apptainer)
+    remote_webserver_tech_reports_script: str = os.getenv(
+        "REMOTE_WEBSERVER_TECH_REPORTS_SCRIPT_PATH",
+        "",
+    )
+
+    # Pipeline completion watcher (remote SLURM queue)
+    # Teaching note: checks the remote queue for jobs matching a pattern and
+    # advances pools in 'pipeline' to 'completed' when no matching jobs remain.
+    pipeline_watch_enabled: bool = os.getenv("PIPELINE_WATCH_ENABLED", "true").lower() == "true"
+    pipeline_watch_interval_seconds: int = int(os.getenv("PIPELINE_WATCH_INTERVAL_SECONDS", "60"))
+
+    # Sample completion watcher (SSH squeue)
+    samples_watch_enabled: bool = os.getenv("SAMPLES_WATCH_ENABLED", "true").lower() == "true"
+    samples_watch_interval_seconds: int = int(os.getenv("SAMPLES_WATCH_INTERVAL_SECONDS", "60"))
+
+    # External report formatter integration
+    # Teaching note:
+    # - The path should be mounted into the container via docker-compose volumes.
+    # - We call `python3 <root>/bin/format_reports.py -p <POOL> -s <SAMPLE>` per sample
+    #   when the user presses the "Process" button on a Completed pool.
+    report_generator_enabled: bool = os.getenv("REPORT_GENERATOR_ENABLED", "true").lower() == "true"
+    report_generator_root: str = os.getenv("REPORT_GENERATOR_ROOT", "/ext/report_generator")
+    report_generator_timeout_seconds: int = int(os.getenv("REPORT_GENERATOR_TIMEOUT_SECONDS", "300"))
+    # Report formatter output root (parent of 001.reports)
+    report_formatter_root: str = os.getenv("REPORT_FORMATTER_ROOT", "/data")
+
+    # Resources root (BEDs and other static assay files)
+    resources_root: str = os.getenv("RESOURCES_LOCATION", "/app/7.resources")
+
+    # Analysis output root for pipeline-prep artifacts (e.g., genelist files)
+    # Default under /data to align with container mounts; override via ANALYSIS_ROOT.
+    analysis_root: str = os.getenv("ANALYSIS_ROOT", "/data/3.analysis")
+
+    # External MultiQC viewer base URL (served by external reporter, not this app)
+    # Example: https://marsgenreporter.icr.ac.uk/sulley-data
+    # Final link per pool: <BASE>/<Pool_ID>/Stats/MultiQC/<Pool_ID>.multiqc.report.html
+    external_multiqc_base_url: str = os.getenv(
+        "EXTERNAL_MQC_BASE_URL",
+        "https://marsgenreporter.icr.ac.uk/sulley-data",
+    )
+
+    # External Reporter API (germline import)
+    # Teaching note:
+    # - These control the importer that sends completed germline runs to the
+    #   external reporting application. Dry-run writes the constructed JSON to
+    #   a file under 001.reports/<Pool>/imports/ without performing the POST.
+    germline_import_enabled: bool = os.getenv("GERMLINE_IMPORT_ENABLED", "true").lower() == "true"
+    external_api_base_url: str = os.getenv(
+        "EXTERNAL_API_BASE_URL",
+        "https://marsgenreporter-test.icr.ac.uk",
+    )
+    external_api_username: str = os.getenv("EXTERNAL_API_USER", "mgl@icr.ac.uk")
+    external_api_password: str = os.getenv("EXTERNAL_API_PASSWORD", "MarsGenLab2026")
+    external_api_timeout_seconds: int = int(os.getenv("EXTERNAL_API_TIMEOUT_SECONDS", "20"))
+    external_api_dry_run: bool = os.getenv("EXTERNAL_API_DRY_RUN", "true").lower() == "true"
+    # Constant mappings required by the external API
+    germline_import_pipeline_value: str = os.getenv("GERMLINE_IMPORT_PIPELINE_VALUE", "fullanalysis")
+    external_panel_id: int = int(os.getenv("EXTERNAL_PANEL_ID", "11"))
+    external_analysed_value: int = int(os.getenv("EXTERNAL_ANALYSED_VALUE", "1000"))
 
 
 def get_settings() -> Settings:

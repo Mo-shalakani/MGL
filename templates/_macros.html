@@ -1,13 +1,19 @@
 {% macro status_badge(status) -%}
   {%- set s = (status or '')|lower -%}
   {%- set cls = 'badge' -%}
+  {# Teaching note:
+     - Use distinct colors for pool statuses as requested:
+       sequencing = blue, pipeline = yellow (amber), completed = green.
+       Avoid red except for explicit failure states.
+   #}
   {%- if s == 'queued' -%}{% set cls = 'badge badge--queued' %}
   {%- elif s == 'processing' -%}{% set cls = 'badge badge--processing' %}
   {%- elif s == 'complete' -%}{% set cls = 'badge badge--complete' %}
   {%- elif s == 'failed' -%}{% set cls = 'badge badge--failed' %}
-  {%- elif s == 'sequencing' -%}{% set cls = 'badge badge--processing' %}
+  {%- elif s == 'sequencing' -%}{% set cls = 'badge badge--sequencing' %}
   {%- elif s == 'pipeline' -%}{% set cls = 'badge badge--processing' %}
   {%- elif s == 'completed' -%}{% set cls = 'badge badge--complete' %}
+  {%- elif s == 'processed' -%}{% set cls = 'badge badge--complete' %}
   {%- endif -%}
   <span class="{{ cls }}">{{ s|upper if s else '—' }}</span>
 {%- endmacro %}
