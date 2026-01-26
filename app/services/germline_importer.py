@@ -242,11 +242,11 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
                 "min_alt": int(r.get("min_alt") or 5),
                 "CNV_threshold": 2,
             }
-            # Optional numeric fields if present
-            if r.get("amp") is not None:
-                item["amp"] = float(r.get("amp"))
-            if r.get("del") is not None:
-                item["del"] = float(r.get("del"))
+            # Always include CNV amplitude/deletion with defaults if DB values are missing
+            amp_val = r.get("amp")
+            del_val = r.get("del")
+            item["amp"] = (float(amp_val) if amp_val is not None else 2.5)
+            item["del"] = (float(del_val) if del_val is not None else 0.5)
             if trial_id is not None:
                 item["trial_id"] = str(trial_id)
             body_samples.append(item)
