@@ -16,11 +16,11 @@
         <p style="color: var(--ok); font-weight:600;">Pool Processed</p>
       {% endif %}
       <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and pool.pipeline|lower == 'somatic' %}
+        {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline']) %}
           <button class="btn" type="button" onclick="document.getElementById('confirm-box').style.display='block';">Process Pool</button>
         {% else %}
-          {% if not pool.pipeline or pool.pipeline|lower != 'somatic' %}
-            <button class="btn" type="button" disabled title="Only available for Somatic pools">Process Pool</button>
+          {% if not pool.pipeline or (pool.pipeline|lower not in ['somatic','germline']) %}
+            <button class="btn" type="button" disabled title="Only available for Somatic or Germline pools">Process Pool</button>
           {% else %}
             <button class="btn" type="button" disabled title="Available when pool is Completed">Process Pool</button>
           {% endif %}
@@ -28,7 +28,7 @@
         {% if pool.status and (pool.status|lower in ['completed','processed']) and ext_multiqc_url %}
           <a class="btn" href="{{ ext_multiqc_url }}" target="_blank" rel="noopener" aria-label="Open MultiQC Report">Open MultiQC Report</a>
         {% endif %}
-        {% if proc_status and proc_status|length > 0 %}
+        {% if (proc_status and proc_status|length > 0) or germline_status %}
           <button class="btn btn--ghost" type="button" id="btn-proc-status">View Processing Status</button>
         {% endif %}
       </div>
@@ -268,52 +268,86 @@
           {% endfor %}
         </tbody>
       </table>
-      {% if proc_status and proc_status|length > 0 %}
+      {% if (proc_status and proc_status|length > 0) or germline_status %}
       <div id="proc-status-content" style="display:none;">
-        {% set ns = namespace(ok=0, total=0) %}
-        {% for s in samples %}
-          {% set sid_label = (s.molecular_sample_id or '')|trim or (s.ngs_sample_name or '')|trim or (s.sample_id | string) %}
-          {% set st = proc_status.get(sid_label) %}
-          {% if st %}
-            {% set ns.total = ns.total + 1 %}
-            {# Success now depends only on the report generator script outcome #}
-            {% if st.get('report_ok') %}
-              {% set ns.ok = ns.ok + 1 %}
-            {% endif %}
-          {% endif %}
-        {% endfor %}
-        {% set all_ok = (ns.total > 0 and ns.ok == ns.total) %}
-        <p style="margin-bottom:8px;">
-          Files OK:
-          {% if ns.total == 0 %}
-            <span class="badge badge--muted">0/0</span>
-          {% elif all_ok %}
-            <span class="badge badge--ok">{{ ns.ok }}/{{ ns.total }}</span>
-          {% else %}
-            <span class="badge badge--warn">{{ ns.ok }}/{{ ns.total }}</span>
-          {% endif %}
-          samples
-        </p>
-        <table class="table">
-          <thead>
-            <tr>
-              <th>Sample</th>
-              <th>Technical Report</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for s in samples %}
-              {% set sid_label = (s.molecular_sample_id or '')|trim or (s.ngs_sample_name or '')|trim or (s.sample_id | string) %}
-              {% set st = proc_status.get(sid_label) %}
-              {% if st %}
-              <tr>
-                <td class="mono">{{ sid_label }}</td>
-                <td>{% if st.get('report_ok') %}<span class="badge badge--ok">ok</span>{% else %}<span class="badge badge--warn">err</span>{% endif %}</td>
-              </tr>
+        {% if proc_status and proc_status|length > 0 %}
+          {% set ns = namespace(ok=0, total=0) %}
+          {% for s in samples %}
+            {% set sid_label = (s.molecular_sample_id or '')|trim or (s.ngs_sample_name or '')|trim or (s.sample_id | string) %}
+            {% set st = proc_status.get(sid_label) %}
+            {% if st %}
+              {% set ns.total = ns.total + 1 %}
+              {% if st.get('report_ok') %}
+                {% set ns.ok = ns.ok + 1 %}
               {% endif %}
-            {% endfor %}
-          </tbody>
-        </table>
+            {% endif %}
+          {% endfor %}
+          {% set all_ok = (ns.total > 0 and ns.ok == ns.total) %}
+          <p style="margin-bottom:8px;">
+            Files OK:
+            {% if ns.total == 0 %}
+              <span class="badge badge--muted">0/0</span>
+            {% elif all_ok %}
+              <span class="badge badge--ok">{{ ns.ok }}/{{ ns.total }}</span>
+            {% else %}
+              <span class="badge badge--warn">{{ ns.ok }}/{{ ns.total }}</span>
+            {% endif %}
+            samples
+          </p>
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Sample</th>
+                <th>Technical Report</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for s in samples %}
+                {% set sid_label = (s.molecular_sample_id or '')|trim or (s.ngs_sample_name or '')|trim or (s.sample_id | string) %}
+                {% set st = proc_status.get(sid_label) %}
+                {% if st %}
+                <tr>
+                  <td class="mono">{{ sid_label }}</td>
+                  <td>{% if st.get('report_ok') %}<span class="badge badge--ok">ok</span>{% else %}<span class="badge badge--warn">err</span>{% endif %}</td>
+                </tr>
+                {% endif %}
+              {% endfor %}
+            </tbody>
+          </table>
+        {% endif %}
+        {% if germline_status %}
+          <hr style="margin:10px 0;">
+          <h4>Germline Import</h4>
+          {% if germline_status.action == 'germline_import_failed_trial_lookup' %}
+            <p class="muted">Import aborted: one or more vpanel lookups failed.</p>
+            <table class="table table--compact">
+              <thead>
+                <tr><th>Sample</th><th>NGS Name</th><th>vPanel Label</th></tr>
+              </thead>
+              <tbody>
+                {% for m in germline_status.missing or [] %}
+                <tr>
+                  <td class="mono">{{ m.sample }}</td>
+                  <td class="mono">{{ m.ngs_sample_name }}</td>
+                  <td class="mono">{{ m.vpanel_label }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          {% elif germline_status.action == 'germline_import_summary' %}
+            {% if germline_status.aborted %}
+              <p class="muted">Import aborted: {{ germline_status.reason or 'unknown' }}.</p>
+            {% else %}
+              <p class="muted">Import {{ 'succeeded' if germline_status.ok else 'failed' }} (HTTP {{ germline_status.status }}). External Run ID: {{ germline_status.external_run_id or '—' }}</p>
+            {% endif %}
+            {% if germline_status.file_path %}
+              <p class="muted">Request JSON: <span class="mono">{{ germline_status.file_path }}</span></p>
+            {% endif %}
+          {% elif germline_status.action == 'germline_import_dry_run' %}
+            <p class="muted">Dry-run payload written. Samples with trial_id: {{ germline_status.samples_with_trial }}/{{ germline_status.samples }}.</p>
+            <p class="muted">Request JSON: <span class="mono">{{ germline_status.file_path }}</span></p>
+          {% endif %}
+        {% endif %}
       </div>
       <script>
         (function(){

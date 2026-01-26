@@ -147,6 +147,38 @@ CREATE TABLE IF NOT EXISTS samples (
   created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Track last external import details (germline importer)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'mdx' AND table_name = 'samples' AND column_name = 'last_import_trial_id'
+  ) THEN
+    ALTER TABLE samples ADD COLUMN last_import_trial_id BIGINT;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'mdx' AND table_name = 'samples' AND column_name = 'last_imported_at'
+  ) THEN
+    ALTER TABLE samples ADD COLUMN last_imported_at TIMESTAMPTZ;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'mdx' AND table_name = 'samples' AND column_name = 'last_import_status'
+  ) THEN
+    ALTER TABLE samples ADD COLUMN last_import_status VARCHAR(50);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = 'mdx' AND table_name = 'samples' AND column_name = 'last_import_external_run_id'
+  ) THEN
+    ALTER TABLE samples ADD COLUMN last_import_external_run_id VARCHAR(100);
+  END IF;
+END$$;
 CREATE INDEX IF NOT EXISTS samples_run_idx        ON samples(run_id);
 CREATE INDEX IF NOT EXISTS samples_pool_idx       ON samples(pool_id);
 CREATE INDEX IF NOT EXISTS samples_molecular_idx  ON samples(molecular_sample_id);

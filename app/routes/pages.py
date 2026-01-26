@@ -409,6 +409,31 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     except Exception:
         proc_status = {}
 
+    # Load latest germline import status (dry-run/failed/summary)
+    germline_status: dict | None = None
+    try:
+        ga = db.execute(
+            text(
+                """
+                SELECT action, details
+                FROM mdx.audit_logs
+                WHERE entity_type='pool' AND entity_id=:pid
+                  AND action IN ('germline_import_failed_trial_lookup','germline_import_dry_run','germline_import_summary')
+                ORDER BY created_at DESC
+                LIMIT 1
+                """
+            ),
+            {"pid": pool_id},
+        ).mappings().first()
+        if ga:
+            det = ga.get("details")
+            if not isinstance(det, dict):
+                import json as _j
+                det = _j.loads(det)
+            germline_status = {"action": ga.get("action"), **(det or {})}
+    except Exception:
+        germline_status = None
+
     # Load active vpanels for inline editing; pass list of {id, name, version} and map id->allowed_panels
     vp_rows = db.execute(text("SELECT id, name, version, allowed_panels FROM mdx.vpanels WHERE active = TRUE ORDER BY name, version")).mappings().all()
     vp_list = [dict(r) for r in vp_rows]
@@ -498,6 +523,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "sort_dir": sort_dir,
             "csrf_token": csrf_token,
             "message": msg,
+            "germline_status": germline_status,
         },
     )
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
@@ -606,23 +632,25 @@ def process_pool(
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="Pool must be Completed to process")
 
-    # Limit processing to Somatic pipeline only for now
+    # Branch processing by pipeline type
     pipeline_label = (prow.get("pipeline") or "").strip()
-    if (pipeline_label or "").lower() != "somatic":
+    pl = (pipeline_label or "").lower()
+    if pl not in ("somatic", "germline"):
         # Record an audit note and return with a friendly message
         try:
             det = _json.dumps({"by": user.get("email") or "user", "pool_code": pool_code, "pipeline": pipeline_label})
             db.execute(
-                text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'process_skip_non_somatic', CAST(:det AS jsonb))"),
+                text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'process_skip_unknown_pipeline', CAST(:det AS jsonb))"),
                 {"uid": user.get("id"), "pid": pool_id, "det": det},
             )
             db.commit()
         except Exception:
             pass
         from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=f"/pools/{pool_id}?msg=process_not_somatic", status_code=303)
+        return RedirectResponse(url=f"/pools/{pool_id}?msg=process_unknown_pipeline", status_code=303)
 
-    # Teaching note: We run the technical report generator as a background task
+    # Teaching note: We run the technical report generator (somatic) or the
+    # germline importer as a background task so the request returns immediately.
     # so the request returns immediately. The generator script will itself
     # filter to ONLY technical samples (samples.external = TRUE).
 
@@ -722,9 +750,14 @@ def process_pool(
         finally:
             tdb.close()
 
-    # Kick off background task
+    # Kick off background task based on pipeline
     if background_tasks is not None:
-        background_tasks.add_task(_run_generate_tech_reports, pool_id, pool_code, user.get("id"))
+        if pl == "somatic":
+            background_tasks.add_task(_run_generate_tech_reports, pool_id, pool_code, user.get("id"))
+        elif pl == "germline":
+            # Defer to importer service
+            from ..services.germline_importer import import_germline_for_pool
+            background_tasks.add_task(import_germline_for_pool, pool_id, pool_code, user.get("id"))
 
     # Update pool status to 'processed' immediately after user initiates processing.
     # This removes the Process button on reload and communicates the state in UI.
