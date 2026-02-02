@@ -338,16 +338,15 @@
             <p class="muted">{{ 'Planned' if germline_status.action == 'germline_import_plan' else 'Submitted' }} samples: {{ (germline_status.samples or [])|length }}.</p>
             <table class="table table--compact">
               <thead>
-                <tr><th>Sample</th><th>NGS Name</th><th>vPanel</th><th>Trial ID</th><th>Method</th></tr>
+                <tr><th>Sample</th><th>NGS Name</th><th>vPanel</th><th>Target Bed</th></tr>
               </thead>
               <tbody>
                 {% for m in germline_status.samples or [] %}
                 <tr>
                   <td class="mono">{{ m.sample }}</td>
                   <td class="mono">{{ m.ngs_sample_name }}</td>
-                  <td class="mono">{{ m.vpanel_label }}</td>
-                  <td class="mono">{{ m.trial_id or '—' }}</td>
-                  <td class="mono">{{ m.method or 'lookup' }}</td>
+                  <td class="mono">{{ m.vpanel or '—' }}</td>
+                  <td class="mono">{{ m.target_bed or '—' }}</td>
                 </tr>
                 {% endfor %}
               </tbody>
@@ -362,7 +361,7 @@
               <p class="muted">Request JSON: <span class="mono">{{ germline_status.file_path }}</span></p>
             {% endif %}
           {% elif germline_status.action == 'germline_import_dry_run' %}
-            <p class="muted">Dry-run payload written. Samples with trial_id: {{ germline_status.samples_with_trial }}/{{ germline_status.samples }}.</p>
+            <p class="muted">Dry-run payload written. Samples with vpanel: {{ germline_status.samples_with_vpanel }}/{{ germline_status.samples }}.</p>
             <p class="muted">Request JSON: <span class="mono">{{ germline_status.file_path }}</span></p>
           {% endif %}
         {% endif %}

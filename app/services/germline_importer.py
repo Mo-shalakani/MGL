@@ -16,7 +16,7 @@ import os
 from dataclasses import dataclass
 from datetime import timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import requests
 from sqlalchemy import text
@@ -34,7 +34,7 @@ class ImportResult:
     external_run_id: Optional[str] = None
     error: Optional[str] = None
     samples_total: int = 0
-    samples_with_trial: int = 0
+    samples_with_vpanel: int = 0
 
 
 def _choose_sample_id(row: dict) -> str:
@@ -103,51 +103,11 @@ def _login(base: str, username: str, password: str, timeout: int) -> str:
     raise RuntimeError("Login succeeded but token not found in response")
 
 
-def _resolve_trial_ids(base: str, token: Optional[str], timeout: int, labels: List[str]) -> Dict[str, Optional[str]]:
-    """Resolve external vpanel ids (trial_id) by label using /vpanels?name="Label".
-
-    Returns a mapping {label: trial_id or None}.
-    """
-    headers = {"Accept": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    out: Dict[str, Optional[str]] = {}
-    for label in labels:
-        try:
-            url = base.rstrip("/") + "/vpanels"
-            # 1) First try plain name (no quotes)
-            resp1 = requests.get(url, params={"name": label}, headers=headers, timeout=timeout)
-            resp1.raise_for_status()
-            arr = resp1.json() if resp1.content else []
-            vid: Optional[str] = None
-            if isinstance(arr, list) and arr:
-                match = next((x for x in arr if (x.get("name") or "") == label), None)
-                rec = match or arr[0]
-                val = rec.get("id")
-                vid = str(val) if val is not None else None
-            # 2) If not found, try raw-quoted pattern name="Label" (no percent-encoding)
-            if not vid:
-                qurl = f"{url}?name=\"{label}\""
-                resp2 = requests.get(qurl, headers=headers, timeout=timeout)
-                resp2.raise_for_status()
-                arr2 = resp2.json() if resp2.content else []
-                if isinstance(arr2, list) and arr2:
-                    match2 = next((x for x in arr2 if (x.get("name") or "") == label), None)
-                    rec2 = match2 or arr2[0]
-                    val2 = rec2.get("id")
-                    vid = str(val2) if val2 is not None else None
-            out[label] = vid
-        except Exception:
-            out[label] = None
-    return out
-
-
 def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int]) -> ImportResult:
     """Main entry: import a completed germline pool to external Reporter.
 
     Behavior:
     - Loads run and sample details from DB.
-    - Resolves trial_id per sample from external vpanel endpoint.
     - In dry-run: writes JSON payload to file and audits; no POST.
     - In live mode: performs POST /add_new_run, updates per-sample last-import fields, audits summary.
     """
@@ -176,12 +136,13 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         run_name = run.get("run_name") or pool_code
         set_up_date = _iso_date(run.get("set_up_date"))
 
-        # Load samples with vpanel info
+        # Load samples with vpanel and target_bed info
         rows = db.execute(
             text(
                 """
                 SELECT s.id, s.molecular_sample_id, s.ngs_sample_name, s.sample_name_t, s.sample_name_n,
                        s.tumour_type, s.tumour_content, s.coverage, s.min_freq, s.min_alt, s.amp, s.del,
+                       s.target_bed,
                        s.vpanel AS vpanel_text, s.vpanel_id,
                        vp.name AS vp_name, vp.version AS vp_version
                 FROM mdx.samples s
@@ -193,51 +154,35 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
             {"pid": pool_id},
         ).mappings().all()
 
-        # Build label set, resolve trial ids (do network lookups also in dry-run for fidelity)
-        labels = sorted({(_vpanel_label(r) or "").strip() for r in rows if r})
-        label_to_trial: Dict[str, Optional[str]] = {}
-
         token: Optional[str] = None
-        do_network = True  # allow lookups in dry-run; skip only the final POST
-        if do_network:
-            try:
-                token = _login(settings.external_api_base_url, settings.external_api_username, settings.external_api_password, settings.external_api_timeout_seconds)
-            except Exception:
-                token = None
-            if labels:
-                label_to_trial = _resolve_trial_ids(settings.external_api_base_url, token, settings.external_api_timeout_seconds, labels)
+        try:
+            token = _login(
+                settings.external_api_base_url,
+                settings.external_api_username,
+                settings.external_api_password,
+                settings.external_api_timeout_seconds,
+            )
+        except Exception:
+            token = None
 
         # Build request body for add_new_run
         body_samples: List[Dict[str, Any]] = []
-        samples_with_trial = 0
-        missing: List[Dict[str, Any]] = []
+        samples_with_vpanel = 0
         plan_samples: List[Dict[str, Any]] = []
-        import re as _rebase
         for r in rows:
             sid = _choose_sample_id(r)
             vlabel = _vpanel_label(r)
-            trial_id = (label_to_trial.get(vlabel) if vlabel else None)
-            # Special-case: if the vpanel represents an allowed panel not stored externally,
-            # set trial_id to 0 and treat as resolved.
-            base_lbl = _rebase.sub(r"v\d.*$", "", vlabel or "", flags=_rebase.I)
-            base_norm = (base_lbl or "").strip().lower()
-            if (not trial_id) and base_norm in {"rmh200solid", "haemonc"}:
-                trial_id = "0"
-            if trial_id:
-                samples_with_trial += 1
-            else:
-                missing.append({
+            target_bed = (r.get("target_bed") or "").strip()
+            if vlabel:
+                samples_with_vpanel += 1
+            plan_samples.append(
+                {
                     "sample": sid,
                     "ngs_sample_name": r.get("ngs_sample_name") or sid,
-                    "vpanel_label": vlabel,
-                })
-            plan_samples.append({
-                "sample": sid,
-                "ngs_sample_name": r.get("ngs_sample_name") or sid,
-                "vpanel_label": vlabel,
-                "trial_id": (str(trial_id) if trial_id is not None else None),
-                "method": ("special_case" if base_norm in {"rmh200solid", "haemonc"} else "lookup"),
-            })
+                    "vpanel": vlabel or None,
+                    "target_bed": target_bed or None,
+                }
+            )
             item: Dict[str, Any] = {
                 "molecular_sample_id": sid,
                 "ngs_sample_name": r.get("ngs_sample_name") or sid,
@@ -249,14 +194,14 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
                 "min_freq": float(r.get("min_freq") or 0.01),
                 "min_alt": int(r.get("min_alt") or 5),
                 "CNV_threshold": 2,
+                "target_bed": target_bed or None,
+                "vpanel": vlabel or None,
             }
             # Always include CNV amplitude/deletion with defaults if DB values are missing
             amp_val = r.get("amp")
             del_val = r.get("del")
             item["amp"] = (float(amp_val) if amp_val is not None else 2.5)
             item["del"] = (float(del_val) if del_val is not None else 0.5)
-            if trial_id is not None:
-                item["trial_id"] = str(trial_id)
             body_samples.append(item)
 
         req_body = {
@@ -293,54 +238,6 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         )
         db.commit()
 
-        # If any trial_id lookups failed: record fatal and stop (do not POST)
-        if missing:
-            miss_det = json.dumps({
-                "action": "germline_import_failed_trial_lookup",
-                "pool_code": pool_code,
-                "run_name": run_name,
-                "missing": missing,
-                "resolved_count": samples_with_trial,
-                "total": len(body_samples),
-            })
-            db.execute(
-                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_failed_trial_lookup', CAST(:det AS jsonb))"),
-                {"pid": pool_id, "det": miss_det},
-            )
-            db.commit()
-            # In dry-run mode, still write the JSON so the payload can be inspected
-            ts = __import__("datetime").datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%SZ")
-            out_fp = reports_root / f"{run_name}__add_new_run__{ts}.json"
-            try:
-                with out_fp.open("w", encoding="utf-8") as fh:
-                    json.dump(req_body, fh, indent=2, ensure_ascii=False)
-            except Exception:
-                out_fp = None
-            det = json.dumps({
-                "action": "germline_import_dry_run" if settings.external_api_dry_run else "germline_import_aborted",
-                "pool_code": pool_code,
-                "run_name": run_name,
-                "file_path": (str(out_fp) if out_fp else None),
-                "samples": len(body_samples),
-                "samples_with_trial": samples_with_trial,
-                "aborted": True,
-                "reason": "missing_trial_ids",
-            })
-            db.execute(
-                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_summary', CAST(:det AS jsonb))"),
-                {"pid": pool_id, "det": det},
-            )
-            db.commit()
-            return ImportResult(
-                ok=False,
-                pool_code=pool_code,
-                run_name=run_name,
-                file_path=(str(out_fp) if out_fp else None),
-                samples_total=len(body_samples),
-                samples_with_trial=samples_with_trial,
-                error="missing_trial_ids",
-            )
-
         # Dry-run: write JSON to file and audit
         ts = __import__("datetime").datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%SZ")
         out_fp = reports_root / f"{run_name}__add_new_run__{ts}.json"
@@ -353,14 +250,21 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
                 "run_name": run_name,
                 "file_path": str(out_fp),
                 "samples": len(body_samples),
-                "samples_with_trial": samples_with_trial,
+                "samples_with_vpanel": samples_with_vpanel,
             })
             db.execute(
                 text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_dry_run', CAST(:det AS jsonb))"),
                 {"pid": pool_id, "det": det},
             )
             db.commit()
-            return ImportResult(ok=True, pool_code=pool_code, run_name=run_name, file_path=str(out_fp), samples_total=len(body_samples), samples_with_trial=samples_with_trial)
+            return ImportResult(
+                ok=True,
+                pool_code=pool_code,
+                run_name=run_name,
+                file_path=str(out_fp),
+                samples_total=len(body_samples),
+                samples_with_vpanel=samples_with_vpanel,
+            )
 
         # Live mode: POST add_new_run
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -380,13 +284,11 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         try:
             if ok:
                 for r in rows:
-                    vlabel = _vpanel_label(r)
-                    trial_id = (label_to_trial.get(vlabel) if vlabel else None)
                     db.execute(
                         text(
                             "UPDATE mdx.samples SET last_import_trial_id = :tid, last_imported_at = NOW(), last_import_status = :st, last_import_external_run_id = :rid, status = 'imported'::sample_status WHERE id = :sid"
                         ),
-                        {"tid": (int(trial_id) if (trial_id and trial_id.isdigit()) else None), "st": "ok", "rid": external_run_id, "sid": int(r.get("id"))},
+                        {"tid": None, "st": "ok", "rid": external_run_id, "sid": int(r.get("id"))},
                     )
                 db.commit()
             else:
@@ -433,4 +335,12 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         except Exception:
             db.rollback()
 
-        return ImportResult(ok=ok, pool_code=pool_code, run_name=run_name, external_run_id=external_run_id, samples_total=len(body_samples), samples_with_trial=samples_with_trial, error=None if ok else f"HTTP {resp.status_code}")
+        return ImportResult(
+            ok=ok,
+            pool_code=pool_code,
+            run_name=run_name,
+            external_run_id=external_run_id,
+            samples_total=len(body_samples),
+            samples_with_vpanel=samples_with_vpanel,
+            error=None if ok else f"HTTP {resp.status_code}",
+        )
