@@ -92,6 +92,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
             "message": msg,
         },
     )
+    resp.headers["Cache-Control"] = "no-store"
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return resp
 
@@ -552,6 +553,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         "somatic_status": somatic_status,
         },
     )
+    resp.headers["Cache-Control"] = "no-store"
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return resp
 
@@ -1235,6 +1237,7 @@ def sample_detail(sample_id: int, request: Request, user = Depends(require_auth)
             "csrf_token": csrf_token,
         },
     )
+    resp.headers["Cache-Control"] = "no-store"
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return resp
 
