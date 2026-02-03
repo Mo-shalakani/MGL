@@ -50,6 +50,7 @@ def _vpanel_label(row: dict) -> str:
 
     - Removes spaces.
     - If samples.vpanel free-text already has a version suffix (like v5.1), keep it.
+    - Special rule: RMH200Solid and Haemonc must NOT carry a version suffix in the external API.
     """
     import re
     name = (row.get("vp_name") or "").strip()
@@ -63,7 +64,16 @@ def _vpanel_label(row: dict) -> str:
             label = txt
         else:
             label = txt or (name + ("v" + ver if ver else ""))
-    return re.sub(r"\s+", "", label)
+    label = re.sub(r"\s+", "", label)
+
+    # External API rule: these vpanels must be unversioned.
+    # Accept either base name or a version-suffixed token in the input.
+    m = re.match(r"(?i)^(rmh200solid|haemonc)(?:v[\d.]+)?$", label)
+    if m:
+        base = m.group(1).lower()
+        return "RMH200Solid" if base == "rmh200solid" else "Haemonc"
+
+    return label
 
 
 def _iso_date(date_val) -> str:

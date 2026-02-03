@@ -3,6 +3,8 @@ MultiQC_data/
 qc-coverage-data/
 runs/
 
+.DS_Store
+
 runfolder*.csv
 *.ipynb
 *.hpc.csv
