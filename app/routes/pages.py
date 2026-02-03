@@ -1565,6 +1565,8 @@ async def upload_samplesheet_root(
         )
         from ..security.csrf import CSRF_COOKIE_NAME as _CN
         resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+        # End the read-only transaction to avoid idle-in-transaction workers.
+        db.rollback()
         return resp
 
     # Save the uploaded file to configured samplesheets_root for traceability/reuse
@@ -1658,6 +1660,8 @@ async def upload_samplesheet_root(
                 )
                 from ..security.csrf import CSRF_COOKIE_NAME as _CN
                 resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+                # End the read-only transaction to avoid idle-in-transaction workers.
+                db.rollback()
                 return resp
             try:
                 from scripts.convert_samplesheet_new_to_old import convert_rows as _conv_rows
@@ -1847,6 +1851,8 @@ async def upload_samplesheet_root(
         )
         from ..security.csrf import CSRF_COOKIE_NAME as _CN
         resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+        # End the read-only transaction to avoid idle-in-transaction workers.
+        db.rollback()
         return resp
 
     # Determine runs present
@@ -1922,6 +1928,8 @@ async def upload_samplesheet_root(
             )
             from ..security.csrf import CSRF_COOKIE_NAME as _CN
             resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+            # End the read-only transaction to avoid idle-in-transaction workers.
+            db.rollback()
             return resp
     except Exception:
         # Do not block import on unexpected exceptions here; continue
@@ -1964,6 +1972,8 @@ async def upload_samplesheet_root(
             )
             from ..security.csrf import CSRF_COOKIE_NAME as _CN
             resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+            # End the read-only transaction to avoid idle-in-transaction workers.
+            db.rollback()
             return resp
 
     # Persist the HPC CSV and generate the demultiplex CSV now that validations passed
@@ -2021,209 +2031,213 @@ async def upload_samplesheet_root(
         )
         from ..security.csrf import CSRF_COOKIE_NAME as _CN
         resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
+        # End the read-only transaction to avoid idle-in-transaction workers.
+        db.rollback()
         return resp
 
-    # 3) Upsert pool by effective code and record pipeline selection on the current pool row
-    pid = db.execute(
-        text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
-        {"c": effective_pool_code, "n": effective_pool_code},
-    ).scalar()
-    if pid is None:
-        pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": effective_pool_code}).scalar_one()
-    target_pool_id = int(pid)
-
-    # Update pipeline label on this pool and ensure status is 'sequencing'
-    db.execute(
-        text("UPDATE mdx.pools SET pipeline=:p, status='sequencing'::mdx.pool_status WHERE id=:pid"),
-        {"p": pipeline_type, "pid": target_pool_id},
-    )
-    # Ensure name is set (match pool_code) if absent
-    db.execute(
-        text("UPDATE mdx.pools SET name=pool_code WHERE id=:pid AND (name IS NULL OR name='')"),
-        {"pid": target_pool_id},
-    )
-
-    # Panels (parse base name + version from vpanel string; default version 1.0)
-    import re as _pre
-    panels: dict[str, int] = {}
-    distinct_panels = sorted({r.get("vpanel") for r in rows if r.get("vpanel")})
-    for vp in distinct_panels:
-        raw = (vp or "").strip()
-        base = raw
-        ver = None
-        m = _pre.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base)
-        if m:
-            ver = m.group(1)
-            base = _pre.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base).strip()
-        ver = ver or "1.0"
-        p = db.execute(
-            text("INSERT INTO mdx.panels (ngs_panel, name, version) VALUES (:p,:p,:v) ON CONFLICT (ngs_panel, version) DO NOTHING RETURNING id"),
-            {"p": base or raw, "v": ver},
+    # End the validation transaction and open a clean write transaction.
+    # Teaching note: this prevents "idle in transaction" workers if we return early.
+    db.rollback()
+    with db.begin():
+        # 3) Upsert pool by effective code and record pipeline selection on the current pool row
+        pid = db.execute(
+            text("INSERT INTO mdx.pools (pool_code, name) VALUES (:c,:n) ON CONFLICT (pool_code) DO NOTHING RETURNING id"),
+            {"c": effective_pool_code, "n": effective_pool_code},
         ).scalar()
-        if p is None:
-            p = db.execute(text("SELECT id FROM mdx.panels WHERE ngs_panel=:p AND version=:v"), {"p": base or raw, "v": ver}).scalar_one()
-        panels[vp] = int(p)
+        if pid is None:
+            pid = db.execute(text("SELECT id FROM mdx.pools WHERE pool_code=:c"), {"c": effective_pool_code}).scalar_one()
+        target_pool_id = int(pid)
 
-    # Runs (tag with chosen pipeline)
-    run_ids: dict[str, int] = {}
-    for rn in run_names:
-        sub = [r for r in rows if r.get("run_id") == rn]
-        sub_panels = sorted({r.get("vpanel") for r in sub if r.get("vpanel")})
-        panel_id = panels.get(sub_panels[0]) if len(sub_panels) == 1 else None
-        rid = db.execute(
-            text(
-                """
-                INSERT INTO mdx.runs (run_name, set_up_date, pool_id, pipeline, panel_id, analysed)
-                VALUES (:r, NOW(), :pool, :pipe, :panel, TRUE)
-                ON CONFLICT (run_name) DO NOTHING
-                RETURNING id
-                """
-            ),
-            {"r": rn, "pool": target_pool_id, "pipe": pipeline_type, "panel": panel_id},
-        ).scalar()
-        if rid is None:
-            rid = db.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": rn}).scalar_one()
-        run_ids[rn] = int(rid)
-        # Ensure run is associated to this pool even if it existed already
+        # Update pipeline label on this pool and ensure status is 'sequencing'
         db.execute(
-            text("UPDATE mdx.runs SET pool_id=:p WHERE run_name=:r AND (pool_id IS DISTINCT FROM :p)"),
-            {"p": target_pool_id, "r": rn},
+            text("UPDATE mdx.pools SET pipeline=:p, status='sequencing'::mdx.pool_status WHERE id=:pid"),
+            {"p": pipeline_type, "pid": target_pool_id},
         )
-        # Denormalized pointer on pool to this run (latest seen wins)
-        db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": rn, "pid": target_pool_id})
+        # Ensure name is set (match pool_code) if absent
+        db.execute(
+            text("UPDATE mdx.pools SET name=pool_code WHERE id=:pid AND (name IS NULL OR name='')"),
+            {"pid": target_pool_id},
+        )
 
-    # Samples
-    inserted = 0
-    for r in rows:
-        rn = r.get("run_id")
-        rid = run_ids.get(rn)
-        if not rid:
-            continue
-        msid = r.get("samp_id")
-        ngs = r.get("samp_name") or msid
-        # External logic (parity with API): mark external (technical origin)
-        # if the 2nd hyphen-delimited chunk starts with 25LM/25S/26LM/26S.
-        # We also retain the legacy substring check for '-25LM-'/'-25S'.
-        is_external = False
-        for sname in (msid, ngs):
-            if not sname:
-                continue
-            # Legacy quick check
-            if ("-25LM-" in sname) or ("-25S" in sname):
-                is_external = True
-                break
-            # Structured check on the second chunk
-            parts = sname.split('-')
-            if len(parts) >= 2:
-                second = parts[1].strip().upper()
-                if second.startswith(('25LM', '25S', '26LM', '26S')):
-                    is_external = True
-                    break
-        tumour_type = r.get("tumour_type") or None
-        # tumour_content is optional numeric
-        tc = None
-        try:
-            tc_raw = r.get("tumour_content")
-            tc = float(tc_raw) if tc_raw not in (None, "") else None
-        except Exception:
-            tc = None
-
-        exists = db.execute(text("SELECT 1 FROM mdx.samples WHERE run_id=:run AND ngs_sample_name=:ngs LIMIT 1"), {"run": rid, "ngs": ngs}).first()
-        if exists:
-            continue
-        # Resolve vpanel_id from provided vpanel string (supports "NamevVersion" or base name → latest)
-        vpanel_raw = (r.get("vpanel") or "").strip()
-        vpanel_id_val = None
-        vpanel_vaf_val = None
-        if vpanel_raw:
-            import re as _vre
-            base = vpanel_raw
+        # Panels (parse base name + version from vpanel string; default version 1.0)
+        import re as _pre
+        panels: dict[str, int] = {}
+        distinct_panels = sorted({r.get("vpanel") for r in rows if r.get("vpanel")})
+        for vp in distinct_panels:
+            raw = (vp or "").strip()
+            base = raw
             ver = None
-            m = _vre.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base)
+            m = _pre.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base)
             if m:
                 ver = m.group(1)
-                base = _vre.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base).strip()
-            if ver:
-                row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n AND version=:v LIMIT 1"), {"n": base, "v": ver}).mappings().first()
-            else:
-                row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n ORDER BY version DESC LIMIT 1"), {"n": base}).mappings().first()
-            if row_vp:
-                vpanel_id_val = row_vp.get("id")
-                vpanel_vaf_val = row_vp.get("vaf")
+                base = _pre.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base).strip()
+            ver = ver or "1.0"
+            p = db.execute(
+                text("INSERT INTO mdx.panels (ngs_panel, name, version) VALUES (:p,:p,:v) ON CONFLICT (ngs_panel, version) DO NOTHING RETURNING id"),
+                {"p": base or raw, "v": ver},
+            ).scalar()
+            if p is None:
+                p = db.execute(text("SELECT id FROM mdx.panels WHERE ngs_panel=:p AND version=:v"), {"p": base or raw, "v": ver}).scalar_one()
+            panels[vp] = int(p)
 
-        # Determine min_freq to use: CSV value if provided, else vpanel VAF if available, else leave None (DB default)
-        mf_csv = (r.get("min_freq") if isinstance(r.get("min_freq"), str) else None)
-        desired_min_freq = None
-        try:
-            if mf_csv is not None and mf_csv.strip() != "":
-                desired_min_freq = float(mf_csv)
-            elif vpanel_vaf_val is not None:
-                desired_min_freq = float(vpanel_vaf_val)
-        except Exception:
-            desired_min_freq = None
+        # Runs (tag with chosen pipeline)
+        run_ids: dict[str, int] = {}
+        for rn in run_names:
+            sub = [r for r in rows if r.get("run_id") == rn]
+            sub_panels = sorted({r.get("vpanel") for r in sub if r.get("vpanel")})
+            panel_id = panels.get(sub_panels[0]) if len(sub_panels) == 1 else None
+            rid = db.execute(
+                text(
+                    """
+                    INSERT INTO mdx.runs (run_name, set_up_date, pool_id, pipeline, panel_id, analysed)
+                    VALUES (:r, NOW(), :pool, :pipe, :panel, TRUE)
+                    ON CONFLICT (run_name) DO NOTHING
+                    RETURNING id
+                    """
+                ),
+                {"r": rn, "pool": target_pool_id, "pipe": pipeline_type, "panel": panel_id},
+            ).scalar()
+            if rid is None:
+                rid = db.execute(text("SELECT id FROM mdx.runs WHERE run_name=:r"), {"r": rn}).scalar_one()
+            run_ids[rn] = int(rid)
+            # Ensure run is associated to this pool even if it existed already
+            db.execute(
+                text("UPDATE mdx.runs SET pool_id=:p WHERE run_name=:r AND (pool_id IS DISTINCT FROM :p)"),
+                {"p": target_pool_id, "r": rn},
+            )
+            # Denormalized pointer on pool to this run (latest seen wins)
+            db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": rn, "pid": target_pool_id})
 
-        # Build metadata: capture all fields not mapped to typed columns; include empty values
-        used_keys = {
-            "run_id","pool_id","proj_id","samp_id","samp_name","tumour_type","tumour_content",
-            "vpanel","target_bed","vpanel_id"
-        }
-        md: dict[str, dict] = {}
-        orig_map = r.get("__orig_headers") or {}
-        for k, v in r.items():
-            if k == "__orig_headers" or k in used_keys:
+        # Samples
+        inserted = 0
+        for r in rows:
+            rn = r.get("run_id")
+            rid = run_ids.get(rn)
+            if not rid:
                 continue
-            md[k] = {
-                "value": (v if v is not None else ""),
-                "source": orig_map.get(k, k),
-                "source_norm": k,
+            msid = r.get("samp_id")
+            ngs = r.get("samp_name") or msid
+            # External logic (parity with API): mark external (technical origin)
+            # if the 2nd hyphen-delimited chunk starts with 25LM/25S/26LM/26S.
+            # We also retain the legacy substring check for '-25LM-'/'-25S'.
+            is_external = False
+            for sname in (msid, ngs):
+                if not sname:
+                    continue
+                # Legacy quick check
+                if ("-25LM-" in sname) or ("-25S" in sname):
+                    is_external = True
+                    break
+                # Structured check on the second chunk
+                parts = sname.split('-')
+                if len(parts) >= 2:
+                    second = parts[1].strip().upper()
+                    if second.startswith(('25LM', '25S', '26LM', '26S')):
+                        is_external = True
+                        break
+            tumour_type = r.get("tumour_type") or None
+            # tumour_content is optional numeric
+            tc = None
+            try:
+                tc_raw = r.get("tumour_content")
+                tc = float(tc_raw) if tc_raw not in (None, "") else None
+            except Exception:
+                tc = None
+
+            exists = db.execute(text("SELECT 1 FROM mdx.samples WHERE run_id=:run AND ngs_sample_name=:ngs LIMIT 1"), {"run": rid, "ngs": ngs}).first()
+            if exists:
+                continue
+            # Resolve vpanel_id from provided vpanel string (supports "NamevVersion" or base name → latest)
+            vpanel_raw = (r.get("vpanel") or "").strip()
+            vpanel_id_val = None
+            vpanel_vaf_val = None
+            if vpanel_raw:
+                import re as _vre
+                base = vpanel_raw
+                ver = None
+                m = _vre.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base)
+                if m:
+                    ver = m.group(1)
+                    base = _vre.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base).strip()
+                if ver:
+                    row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n AND version=:v LIMIT 1"), {"n": base, "v": ver}).mappings().first()
+                else:
+                    row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n ORDER BY version DESC LIMIT 1"), {"n": base}).mappings().first()
+                if row_vp:
+                    vpanel_id_val = row_vp.get("id")
+                    vpanel_vaf_val = row_vp.get("vaf")
+
+            # Determine min_freq to use: CSV value if provided, else vpanel VAF if available, else leave None (DB default)
+            mf_csv = (r.get("min_freq") if isinstance(r.get("min_freq"), str) else None)
+            desired_min_freq = None
+            try:
+                if mf_csv is not None and mf_csv.strip() != "":
+                    desired_min_freq = float(mf_csv)
+                elif vpanel_vaf_val is not None:
+                    desired_min_freq = float(vpanel_vaf_val)
+            except Exception:
+                desired_min_freq = None
+
+            # Build metadata: capture all fields not mapped to typed columns; include empty values
+            used_keys = {
+                "run_id","pool_id","proj_id","samp_id","samp_name","tumour_type","tumour_content",
+                "vpanel","target_bed","vpanel_id"
             }
+            md: dict[str, dict] = {}
+            orig_map = r.get("__orig_headers") or {}
+            for k, v in r.items():
+                if k == "__orig_headers" or k in used_keys:
+                    continue
+                md[k] = {
+                    "value": (v if v is not None else ""),
+                    "source": orig_map.get(k, k),
+                    "source_norm": k,
+                }
 
+            db.execute(
+                text(
+                    """
+                    INSERT INTO mdx.samples (
+                      run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
+                      tumour_type, tumour_content, min_freq, external, status, analysed, vpanel, vpanel_id, target_bed, metadata
+                    ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :min_freq, :external, 'processing', TRUE, :vpanel, :vpanel_id, :tbed, CAST(:metadata AS jsonb))
+                    """
+                ),
+                {
+                    "run": rid,
+                    "pool": target_pool_id,
+                    "msid": msid,
+                    "ngs": ngs,
+                    "tt": tumour_type,
+                    "tc": tc,
+                    "min_freq": desired_min_freq,
+                    "external": is_external,
+                    "vpanel": vpanel_raw or None,
+                    "vpanel_id": int(vpanel_id_val) if vpanel_id_val else None,
+                    "tbed": r.get("target_bed") or None,
+                    "metadata": _json.dumps(md),
+                },
+            )
+            inserted += 1
+
+        # Audit
+        det_obj = {
+            "filename": file.filename,
+            "pipeline": pipeline_type,
+            "rows": len(rows),
+            "runs": len(run_names),
+            "effective_pool": effective_pool_code,
+            "by": user.get("email") or "user",
+        }
+        if saved_path_str:
+            det_obj["saved_path"] = saved_path_str
+        if 'original_epic_path' in locals() and original_epic_path:
+            det_obj["epic_original_path"] = original_epic_path
+        det = _json.dumps(det_obj)
         db.execute(
-            text(
-                """
-                INSERT INTO mdx.samples (
-                  run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                  tumour_type, tumour_content, min_freq, external, status, analysed, vpanel, vpanel_id, target_bed, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :min_freq, :external, 'processing', TRUE, :vpanel, :vpanel_id, :tbed, CAST(:metadata AS jsonb))
-                """
-            ),
-            {
-                "run": rid,
-                "pool": target_pool_id,
-                "msid": msid,
-                "ngs": ngs,
-                "tt": tumour_type,
-                "tc": tc,
-                "min_freq": desired_min_freq,
-                "external": is_external,
-                "vpanel": vpanel_raw or None,
-                "vpanel_id": int(vpanel_id_val) if vpanel_id_val else None,
-                "tbed": r.get("target_bed") or None,
-                "metadata": _json.dumps(md),
-            },
+            text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'upload_samplesheet', CAST(:det AS jsonb))"),
+            {"uid": user.get("id"), "pid": target_pool_id, "det": det},
         )
-        inserted += 1
-
-    # Audit
-    det_obj = {
-        "filename": file.filename,
-        "pipeline": pipeline_type,
-        "rows": len(rows),
-        "runs": len(run_names),
-        "effective_pool": effective_pool_code,
-        "by": user.get("email") or "user",
-    }
-    if saved_path_str:
-        det_obj["saved_path"] = saved_path_str
-    if 'original_epic_path' in locals() and original_epic_path:
-        det_obj["epic_original_path"] = original_epic_path
-    det = _json.dumps(det_obj)
-    db.execute(
-        text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'upload_samplesheet', CAST(:det AS jsonb))"),
-        {"uid": user.get("id"), "pid": target_pool_id, "det": det},
-    )
-
-    db.commit()
 
     from fastapi.responses import RedirectResponse
     return RedirectResponse(url=f"/?msg=uploaded", status_code=303)
