@@ -81,11 +81,19 @@ def _scan_once() -> None:
     # 2) For pools in 'pipeline', find processing samples and mark complete when absent
     db = SessionLocal()
     try:
+        # Leader lock: only one worker should run the watcher loop at a time.
+        # Advisory locks are process-scoped and auto-release on connection close.
+        got_lock = db.execute(text("SELECT pg_try_advisory_lock(982343)")).scalar()
+        if not got_lock:
+            return
+
         pools = db.execute(
             text("SELECT id, pool_code FROM mdx.pools WHERE status = 'pipeline'::mdx.pool_status")
         ).mappings().all()
         if not pools:
             return
+        # End the read-only transaction before remote IO to avoid idle-in-transaction.
+        db.rollback()
 
         for p in pools:
             pid = int(p["id"])
@@ -138,5 +146,8 @@ def _scan_once() -> None:
                         pass
             db.commit()
     finally:
+        try:
+            db.execute(text("SELECT pg_advisory_unlock(982343)"))
+        except Exception:
+            pass
         db.close()
-

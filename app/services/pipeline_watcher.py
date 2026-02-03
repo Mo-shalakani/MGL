@@ -81,9 +81,17 @@ def _scan_once() -> None:
     #    import MultiQC+coverage and advance.
     db = SessionLocal()
     try:
+        # Leader lock: only one worker should run the watcher loop at a time.
+        # Advisory locks are process-scoped and auto-release on connection close.
+        got_lock = db.execute(text("SELECT pg_try_advisory_lock(982342)")).scalar()
+        if not got_lock:
+            return
+
         rows = db.execute(text("SELECT id, pool_code, pipeline FROM mdx.pools WHERE status = 'pipeline'::mdx.pool_status")).mappings().all()
         if not rows:
             return
+        # End the read-only transaction before remote IO to avoid idle-in-transaction.
+        db.rollback()
 
         for r in rows:
             pid = int(r["id"]) ; pool_code = r["pool_code"] ; pipeline_type = (r.get("pipeline") or "")
@@ -193,4 +201,8 @@ def _scan_once() -> None:
                 db.rollback()
                 log.exception("Pool %s: submission/import step failed", pool_code)
     finally:
+        try:
+            db.execute(text("SELECT pg_advisory_unlock(982342)"))
+        except Exception:
+            pass
         db.close()
