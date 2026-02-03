@@ -334,28 +334,16 @@
                 {% endfor %}
               </tbody>
             </table>
-          {% elif germline_status.action in ['germline_import_plan','germline_import_result'] %}
-            <p class="muted">{{ 'Planned' if germline_status.action == 'germline_import_plan' else 'Submitted' }} samples: {{ (germline_status.samples or [])|length }}.</p>
-            <table class="table table--compact">
-              <thead>
-                <tr><th>Sample</th><th>NGS Name</th><th>vPanel</th><th>Target Bed</th></tr>
-              </thead>
-              <tbody>
-                {% for m in germline_status.samples or [] %}
-                <tr>
-                  <td class="mono">{{ m.sample }}</td>
-                  <td class="mono">{{ m.ngs_sample_name }}</td>
-                  <td class="mono">{{ m.vpanel or '—' }}</td>
-                  <td class="mono">{{ m.target_bed or '—' }}</td>
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table>
           {% elif germline_status.action == 'germline_import_summary' %}
             {% if germline_status.aborted %}
               <p class="muted">Import aborted: {{ germline_status.reason or 'unknown' }}.</p>
             {% else %}
-              <p class="muted">Import {{ 'succeeded' if germline_status.ok else 'failed' }} (HTTP {{ germline_status.status }}). External Run ID: {{ germline_status.external_run_id or '—' }}</p>
+              {% if germline_status.ok %}
+                <p class="muted"><strong>Import success for {{ germline_status.samples_total or 0 }}/{{ germline_status.samples_total or 0 }} samples.</strong></p>
+              {% else %}
+                <p class="muted"><strong>IMPORT FAILED (HTTP {{ germline_status.status }}).</strong></p>
+              {% endif %}
+              <p class="muted">External Run ID: {{ germline_status.external_run_id or '—' }}</p>
             {% endif %}
             {% if germline_status.file_path %}
               <p class="muted">Request JSON: <span class="mono">{{ germline_status.file_path }}</span></p>
@@ -384,28 +372,16 @@
                 {% endfor %}
               </tbody>
             </table>
-          {% elif somatic_status.action in ['somatic_import_plan','somatic_import_result'] %}
-            <p class="muted">{{ 'Planned' if somatic_status.action == 'somatic_import_plan' else 'Submitted' }} samples: {{ (somatic_status.samples or [])|length }}.</p>
-            <table class="table table--compact">
-              <thead>
-                <tr><th>Sample</th><th>NGS Name</th><th>vPanel</th><th>Target Bed</th></tr>
-              </thead>
-              <tbody>
-                {% for m in somatic_status.samples or [] %}
-                <tr>
-                  <td class="mono">{{ m.sample }}</td>
-                  <td class="mono">{{ m.ngs_sample_name }}</td>
-                  <td class="mono">{{ m.vpanel or '—' }}</td>
-                  <td class="mono">{{ m.target_bed or '—' }}</td>
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table>
           {% elif somatic_status.action == 'somatic_import_summary' %}
             {% if somatic_status.aborted %}
               <p class="muted">Import aborted: {{ somatic_status.reason or 'unknown' }}.</p>
             {% else %}
-              <p class="muted">Import {{ 'succeeded' if somatic_status.ok else 'failed' }} (HTTP {{ somatic_status.status }}). External Run ID: {{ somatic_status.external_run_id or '—' }}</p>
+              {% if somatic_status.ok %}
+                <p class="muted"><strong>Import success for {{ somatic_status.samples_total or 0 }}/{{ somatic_status.samples_total or 0 }} samples.</strong></p>
+              {% else %}
+                <p class="muted"><strong>IMPORT FAILED (HTTP {{ somatic_status.status }}).</strong></p>
+              {% endif %}
+              <p class="muted">External Run ID: {{ somatic_status.external_run_id or '—' }}</p>
             {% endif %}
             {% if somatic_status.file_path %}
               <p class="muted">Request JSON: <span class="mono">{{ somatic_status.file_path }}</span></p>

@@ -327,6 +327,7 @@ def _import_pool_for_external(
             "ok": ok,
             "status": resp.status_code,
             "external_run_id": external_run_id,
+            "samples_total": len(body_samples),
             "response": (rj if isinstance(rj, dict) else {"body": rj})
         })
         db.execute(
@@ -343,6 +344,7 @@ def _import_pool_for_external(
                 "run_name": run_name,
                 "ok": ok,
                 "samples": plan_samples,
+                "samples_total": len(body_samples),
             })
             db.execute(
                 text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, :act, CAST(:det AS jsonb))"),

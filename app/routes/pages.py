@@ -786,7 +786,7 @@ def process_pool(
             try:
                 settings = get_settings()
                 if settings.somatic_import_enabled:
-                    from ..services.germline_importer import import_somatic_for_pool
+                    from ..services.external_importer import import_somatic_for_pool
                     background_tasks.add_task(import_somatic_for_pool, pool_id, pool_code, user.get("id"))
             except Exception:
                 pass
@@ -795,7 +795,7 @@ def process_pool(
             try:
                 settings = get_settings()
                 if settings.germline_import_enabled:
-                    from ..services.germline_importer import import_germline_for_pool
+                    from ..services.external_importer import import_germline_for_pool
                     background_tasks.add_task(import_germline_for_pool, pool_id, pool_code, user.get("id"))
             except Exception:
                 pass
