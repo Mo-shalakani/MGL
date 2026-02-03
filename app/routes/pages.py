@@ -434,6 +434,31 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     except Exception:
         germline_status = None
 
+    # Load latest somatic import status (plan/result/failed/summary)
+    somatic_status: dict | None = None
+    try:
+        sa = db.execute(
+            text(
+                """
+                SELECT action, details
+                FROM mdx.audit_logs
+                WHERE entity_type='pool' AND entity_id=:pid
+                  AND action IN ('somatic_import_plan','somatic_import_result','somatic_import_failed_trial_lookup','somatic_import_dry_run','somatic_import_summary')
+                ORDER BY created_at DESC
+                LIMIT 1
+                """
+            ),
+            {"pid": pool_id},
+        ).mappings().first()
+        if sa:
+            det = sa.get("details")
+            if not isinstance(det, dict):
+                import json as _j
+                det = _j.loads(det)
+            somatic_status = {"action": sa.get("action"), **(det or {})}
+    except Exception:
+        somatic_status = None
+
     # Load active vpanels for inline editing; pass list of {id, name, version} and map id->allowed_panels
     vp_rows = db.execute(text("SELECT id, name, version, allowed_panels FROM mdx.vpanels WHERE active = TRUE ORDER BY name, version")).mappings().all()
     vp_list = [dict(r) for r in vp_rows]
@@ -523,7 +548,8 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "sort_dir": sort_dir,
             "csrf_token": csrf_token,
             "message": msg,
-            "germline_status": germline_status,
+        "germline_status": germline_status,
+        "somatic_status": somatic_status,
         },
     )
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
@@ -754,10 +780,23 @@ def process_pool(
     if background_tasks is not None:
         if pl == "somatic":
             background_tasks.add_task(_run_generate_tech_reports, pool_id, pool_code, user.get("id"))
+            # Optionally also send to external Reporter API
+            try:
+                settings = get_settings()
+                if settings.somatic_import_enabled:
+                    from ..services.germline_importer import import_somatic_for_pool
+                    background_tasks.add_task(import_somatic_for_pool, pool_id, pool_code, user.get("id"))
+            except Exception:
+                pass
         elif pl == "germline":
             # Defer to importer service
-            from ..services.germline_importer import import_germline_for_pool
-            background_tasks.add_task(import_germline_for_pool, pool_id, pool_code, user.get("id"))
+            try:
+                settings = get_settings()
+                if settings.germline_import_enabled:
+                    from ..services.germline_importer import import_germline_for_pool
+                    background_tasks.add_task(import_germline_for_pool, pool_id, pool_code, user.get("id"))
+            except Exception:
+                pass
 
     # Update pool status to 'processed' immediately after user initiates processing.
     # This removes the Process button on reload and communicates the state in UI.

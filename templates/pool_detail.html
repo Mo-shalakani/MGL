@@ -365,6 +365,56 @@
             <p class="muted">Request JSON: <span class="mono">{{ germline_status.file_path }}</span></p>
           {% endif %}
         {% endif %}
+        {% if somatic_status %}
+          <hr style="margin:10px 0;">
+          <h4>Somatic Import</h4>
+          {% if somatic_status.action == 'somatic_import_failed_trial_lookup' %}
+            <p class="muted">Import aborted: one or more vpanel lookups failed.</p>
+            <table class="table table--compact">
+              <thead>
+                <tr><th>Sample</th><th>NGS Name</th><th>vPanel Label</th></tr>
+              </thead>
+              <tbody>
+                {% for m in somatic_status.missing or [] %}
+                <tr>
+                  <td class="mono">{{ m.sample }}</td>
+                  <td class="mono">{{ m.ngs_sample_name }}</td>
+                  <td class="mono">{{ m.vpanel_label }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          {% elif somatic_status.action in ['somatic_import_plan','somatic_import_result'] %}
+            <p class="muted">{{ 'Planned' if somatic_status.action == 'somatic_import_plan' else 'Submitted' }} samples: {{ (somatic_status.samples or [])|length }}.</p>
+            <table class="table table--compact">
+              <thead>
+                <tr><th>Sample</th><th>NGS Name</th><th>vPanel</th><th>Target Bed</th></tr>
+              </thead>
+              <tbody>
+                {% for m in somatic_status.samples or [] %}
+                <tr>
+                  <td class="mono">{{ m.sample }}</td>
+                  <td class="mono">{{ m.ngs_sample_name }}</td>
+                  <td class="mono">{{ m.vpanel or '—' }}</td>
+                  <td class="mono">{{ m.target_bed or '—' }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          {% elif somatic_status.action == 'somatic_import_summary' %}
+            {% if somatic_status.aborted %}
+              <p class="muted">Import aborted: {{ somatic_status.reason or 'unknown' }}.</p>
+            {% else %}
+              <p class="muted">Import {{ 'succeeded' if somatic_status.ok else 'failed' }} (HTTP {{ somatic_status.status }}). External Run ID: {{ somatic_status.external_run_id or '—' }}</p>
+            {% endif %}
+            {% if somatic_status.file_path %}
+              <p class="muted">Request JSON: <span class="mono">{{ somatic_status.file_path }}</span></p>
+            {% endif %}
+          {% elif somatic_status.action == 'somatic_import_dry_run' %}
+            <p class="muted">Dry-run payload written. Samples with vpanel: {{ somatic_status.samples_with_vpanel }}/{{ somatic_status.samples }}.</p>
+            <p class="muted">Request JSON: <span class="mono">{{ somatic_status.file_path }}</span></p>
+          {% endif %}
+        {% endif %}
       </div>
       <script>
         (function(){

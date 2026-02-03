@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 """
-Germline importer service
+External Reporter importer service
 
 Teaching note:
-- Encapsulates the logic to push a completed germline pool to the external
-  Reporter API. Supports a dry-run mode that writes the JSON body used for
-  add_new_run into the 001.reports tree so you can review it without making
+- Encapsulates the logic to push a completed pool (germline or somatic) to the
+  external Reporter API. Supports a dry-run mode that writes the JSON body used
+  for add_new_run into the 001.reports tree so you can review it without making
   external calls.
 - Keeps network IO, payload building, and DB writes separated for clarity.
 """
@@ -113,8 +113,15 @@ def _login(base: str, username: str, password: str, timeout: int) -> str:
     raise RuntimeError("Login succeeded but token not found in response")
 
 
-def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int]) -> ImportResult:
-    """Main entry: import a completed germline pool to external Reporter.
+def _import_pool_for_external(
+    pool_id: int,
+    pool_code: str,
+    user_id: Optional[int],
+    *,
+    action_prefix: str,
+    pipeline_value: str,
+) -> ImportResult:
+    """Main entry: import a completed pool to external Reporter.
 
     Behavior:
     - Loads run and sample details from DB.
@@ -135,10 +142,10 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         ).mappings().first()
         if not run:
             # Audit and bail
-            det = json.dumps({"action": "germline_import", "ok": False, "reason": "no_run_for_pool"})
+            det = json.dumps({"action": f"{action_prefix}_import", "ok": False, "reason": "no_run_for_pool"})
             db.execute(
-                text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'germline_import_error', CAST(:det AS jsonb))"),
-                {"uid": user_id, "pid": pool_id, "det": det},
+                text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, :act, CAST(:det AS jsonb))"),
+                {"uid": user_id, "pid": pool_id, "act": f"{action_prefix}_import_error", "det": det},
             )
             db.commit()
             return ImportResult(ok=False, pool_code=pool_code, run_name="", error="No run found for pool")
@@ -218,7 +225,7 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
             "run_name": run_name,
             "set_up_date": set_up_date,
             "ngs_pool_id": pool_code,
-            "pipeline": settings.germline_import_pipeline_value,
+            "pipeline": pipeline_value,
             "panel_id": settings.external_panel_id,
             "analysed": settings.external_analysed_value,
             "samples": body_samples,
@@ -226,25 +233,25 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
 
         # Write audit start + per-sample plan
         start_det = json.dumps({
-            "action": "germline_import_start",
+            "action": f"{action_prefix}_import_start",
             "pool_code": pool_code,
             "run_name": run_name,
             "samples": len(body_samples),
             "dry_run": bool(settings.external_api_dry_run),
         })
         db.execute(
-            text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'germline_import_start', CAST(:det AS jsonb))"),
-            {"uid": user_id, "pid": pool_id, "det": start_det},
+            text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, :act, CAST(:det AS jsonb))"),
+            {"uid": user_id, "pid": pool_id, "act": f"{action_prefix}_import_start", "det": start_det},
         )
         plan_det = json.dumps({
-            "action": "germline_import_plan",
+            "action": f"{action_prefix}_import_plan",
             "pool_code": pool_code,
             "run_name": run_name,
             "samples": plan_samples,
         })
         db.execute(
-            text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_plan', CAST(:det AS jsonb))"),
-            {"pid": pool_id, "det": plan_det},
+            text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, :act, CAST(:det AS jsonb))"),
+            {"pid": pool_id, "act": f"{action_prefix}_import_plan", "det": plan_det},
         )
         db.commit()
 
@@ -255,7 +262,7 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
             with out_fp.open("w", encoding="utf-8") as fh:
                 json.dump(req_body, fh, indent=2, ensure_ascii=False)
             det = json.dumps({
-                "action": "germline_import_dry_run",
+                "action": f"{action_prefix}_import_dry_run",
                 "pool_code": pool_code,
                 "run_name": run_name,
                 "file_path": str(out_fp),
@@ -263,8 +270,8 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
                 "samples_with_vpanel": samples_with_vpanel,
             })
             db.execute(
-                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_dry_run', CAST(:det AS jsonb))"),
-                {"pid": pool_id, "det": det},
+                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, :act, CAST(:det AS jsonb))"),
+                {"pid": pool_id, "act": f"{action_prefix}_import_dry_run", "det": det},
             )
             db.commit()
             return ImportResult(
@@ -314,7 +321,7 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
 
         # Audit response summary
         det = json.dumps({
-            "action": "germline_import_submit",
+            "action": f"{action_prefix}_import_submit",
             "pool_code": pool_code,
             "run_name": run_name,
             "ok": ok,
@@ -323,23 +330,23 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
             "response": (rj if isinstance(rj, dict) else {"body": rj})
         })
         db.execute(
-            text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_summary', CAST(:det AS jsonb))"),
-            {"pid": pool_id, "det": det},
+            text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, :act, CAST(:det AS jsonb))"),
+            {"pid": pool_id, "act": f"{action_prefix}_import_summary", "det": det},
         )
         db.commit()
 
         # Per-sample result echo (mirrors plan; external API does not return per-sample statuses)
         try:
             res_det = json.dumps({
-                "action": "germline_import_result",
+                "action": f"{action_prefix}_import_result",
                 "pool_code": pool_code,
                 "run_name": run_name,
                 "ok": ok,
                 "samples": plan_samples,
             })
             db.execute(
-                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_result', CAST(:det AS jsonb))"),
-                {"pid": pool_id, "det": res_det},
+                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, :act, CAST(:det AS jsonb))"),
+                {"pid": pool_id, "act": f"{action_prefix}_import_result", "det": res_det},
             )
             db.commit()
         except Exception:
@@ -354,3 +361,27 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
             samples_with_vpanel=samples_with_vpanel,
             error=None if ok else f"HTTP {resp.status_code}",
         )
+
+
+def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int]) -> ImportResult:
+    """Import a completed germline pool to external Reporter."""
+    settings = get_settings()
+    return _import_pool_for_external(
+        pool_id,
+        pool_code,
+        user_id,
+        action_prefix="germline",
+        pipeline_value=settings.germline_import_pipeline_value,
+    )
+
+
+def import_somatic_for_pool(pool_id: int, pool_code: str, user_id: Optional[int]) -> ImportResult:
+    """Import a completed somatic pool to external Reporter."""
+    settings = get_settings()
+    return _import_pool_for_external(
+        pool_id,
+        pool_code,
+        user_id,
+        action_prefix="somatic",
+        pipeline_value=settings.somatic_import_pipeline_value,
+    )
