@@ -52,6 +52,14 @@ def canonical_allowed_panel_label(raw: str | None) -> Optional[str]:
     return parsed.canonical if parsed else None
 
 
+def canonical_allowed_panel_label_versioned(raw: str | None) -> Optional[str]:
+    """Return canonical label only if a version is provided."""
+    parsed = parse_allowed_panel_label(raw)
+    if not parsed or not parsed.version:
+        return None
+    return parsed.canonical
+
+
 def base_from_allowed_panel_label(raw: str | None) -> Optional[str]:
     """Extract canonical base (e.g., 'RMH200Solid') from a label."""
     parsed = parse_allowed_panel_label(raw)

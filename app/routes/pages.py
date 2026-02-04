@@ -12,7 +12,7 @@ from ..config import get_settings
 from ..security.auth import require_auth
 from ..templates import templates
 from ..security.csrf import CSRF_COOKIE_NAME, ensure_csrf_cookie
-from ..vpanel_labels import canonical_allowed_panel_label, parse_allowed_panel_label, base_from_allowed_panel_label
+from ..vpanel_labels import canonical_allowed_panel_label_versioned, parse_allowed_panel_label, base_from_allowed_panel_label
 import json as _json
 
 
@@ -79,15 +79,8 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
         # If tables not yet created (older DB), degrade gracefully
         vpanels = []
     # Build allowed panel choices for VPanel creation.
-    # Teaching note:
-    # - We offer an "auto" option (base name only) that tries latest-first with fallback.
-    # - Versioned options pin to a specific reference build (e.g., hg19 vs hg38).
+    # Teaching note: only versioned options are allowed to pin a reference build.
     allowed_panel_choices: list[dict[str, str]] = []
-    base_panels = ["RMH200Solid", "Haemonc"]
-    for base in base_panels:
-        allowed_panel_choices.append(
-            {"value": base, "label": f"{base} (auto: latest then fallback)"}
-        )
     try:
         rows = db.execute(
             text(
@@ -257,12 +250,12 @@ def create_vpanel(
 
     # Insert vpanel + genes within a transaction
 
-    # Normalize allowed_panels values (supports versioned labels).
+    # Normalize allowed_panels values (version required).
     ap_norm: list[str] = []
     invalid_allowed: list[str] = []
     if allowed_panels:
         for ap in allowed_panels:
-            canon = canonical_allowed_panel_label(ap)
+            canon = canonical_allowed_panel_label_versioned(ap)
             if not canon:
                 invalid_allowed.append(str(ap))
                 continue
@@ -270,32 +263,28 @@ def create_vpanel(
                 ap_norm.append(canon)
 
     # If constrained to RMH200Solid/Haemonc, ensure every gene is present in the
-    # corresponding master panel(s). Latest-first with fallback unless pinned.
+    # corresponding master panel(s), pinned by version.
     if ap_norm or invalid_allowed:
         missing_msgs: list[str] = []
         if invalid_allowed:
-            missing_msgs.append(f"invalid allowed_panels entry: {', '.join(invalid_allowed)}")
+            missing_msgs.append(f"invalid allowed_panels entry (version required): {', '.join(invalid_allowed)}")
         for label in ap_norm:
             parsed = parse_allowed_panel_label(label)
             if not parsed:
                 missing_msgs.append(f"{label}: invalid label")
                 continue
-            if parsed.version:
-                rows = db.execute(
-                    text("SELECT version, genes FROM mdx.vpanels WHERE name = :n AND version = :v LIMIT 1"),
-                    {"n": parsed.base, "v": parsed.version},
-                ).mappings().all()
-            else:
-                rows = db.execute(
-                    text("SELECT version, genes FROM mdx.vpanels WHERE name = :n ORDER BY version DESC"),
-                    {"n": parsed.base},
-                ).mappings().all()
+            if not parsed.version:
+                missing_msgs.append(f"{label}: version required")
+                continue
+            rows = db.execute(
+                text("SELECT version, genes FROM mdx.vpanels WHERE name = :n AND version = :v LIMIT 1"),
+                {"n": parsed.base, "v": parsed.version},
+            ).mappings().all()
             if not rows:
                 missing_msgs.append(f"{label}: no master panel found")
                 continue
 
             matched = False
-            per_version: list[str] = []
             for r in rows:
                 canon_genes = set((r.get("genes") or []))
                 canon_genes = {str(g).strip().upper() for g in canon_genes if g}
@@ -303,12 +292,10 @@ def create_vpanel(
                 if not missing:
                     matched = True
                     break
-                per_version.append(f"v{r.get('version')}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
             if not matched:
-                if parsed.version:
-                    missing_msgs.append(f"{label}: {per_version[0] if per_version else 'missing genes'}")
-                else:
-                    missing_msgs.append(f"{parsed.base}: " + "; ".join(per_version[:2]))
+                missing_msgs.append(
+                    f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}"
+                )
         if missing_msgs:
             # Re-render home with descriptive error and keep VPanels tab selected
             pools = []
