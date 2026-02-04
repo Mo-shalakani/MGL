@@ -586,7 +586,7 @@ BEGIN
   END IF;
 END$$;
 
--- Ensure allowed_panels column and subset constraint exist
+-- Ensure allowed_panels column exists; remove old subset constraint to allow versioned labels
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -595,12 +595,11 @@ BEGIN
   ) THEN
     EXECUTE 'ALTER TABLE mdx.vpanels ADD COLUMN allowed_panels TEXT[] NOT NULL DEFAULT ''{}''::text[]';
   END IF;
-  IF NOT EXISTS (
+  IF EXISTS (
     SELECT 1 FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace
     WHERE c.conname = 'vpanels_allowed_subset' AND n.nspname='mdx'
   ) THEN
-    EXECUTE 'ALTER TABLE mdx.vpanels ADD CONSTRAINT vpanels_allowed_subset ' ||
-            'CHECK (allowed_panels <@ ARRAY[''RMH200Solid'',''Haemonc'']::text[])';
+    EXECUTE 'ALTER TABLE mdx.vpanels DROP CONSTRAINT vpanels_allowed_subset';
   END IF;
 END$$;
 

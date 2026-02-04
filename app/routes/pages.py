@@ -12,6 +12,7 @@ from ..config import get_settings
 from ..security.auth import require_auth
 from ..templates import templates
 from ..security.csrf import CSRF_COOKIE_NAME, ensure_csrf_cookie
+from ..vpanel_labels import canonical_allowed_panel_label, parse_allowed_panel_label, base_from_allowed_panel_label
 import json as _json
 
 
@@ -77,6 +78,43 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
     except Exception:
         # If tables not yet created (older DB), degrade gracefully
         vpanels = []
+    # Build allowed panel choices for VPanel creation.
+    # Teaching note:
+    # - We offer an "auto" option (base name only) that tries latest-first with fallback.
+    # - Versioned options pin to a specific reference build (e.g., hg19 vs hg38).
+    allowed_panel_choices: list[dict[str, str]] = []
+    base_panels = ["RMH200Solid", "Haemonc"]
+    for base in base_panels:
+        allowed_panel_choices.append(
+            {"value": base, "label": f"{base} (auto: latest then fallback)"}
+        )
+    try:
+        rows = db.execute(
+            text(
+                """
+                SELECT name, version
+                FROM mdx.vpanels
+                WHERE lower(name) LIKE '%rmh200%' OR lower(name) LIKE '%haemonc%'
+                ORDER BY name, version
+                """
+            )
+        ).mappings().all()
+    except Exception:
+        rows = []
+    seen_vals = {c["value"] for c in allowed_panel_choices}
+    for r in rows:
+        nm = (r.get("name") or "").strip()
+        ver = (r.get("version") or "").strip()
+        if not nm or not ver:
+            continue
+        label = f"{nm}v{ver}"
+        parsed = parse_allowed_panel_label(label)
+        if not parsed:
+            continue
+        if label not in seen_vals:
+            allowed_panel_choices.append({"value": label, "label": f"{nm} v{ver}"})
+            seen_vals.add(label)
+
     # Ensure CSRF for upload form on this page
     csrf_token = ensure_csrf_cookie(request)
     msg = request.query_params.get("msg")
@@ -87,6 +125,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
             "user": user,
             "pools": pools,
             "vpanels": vpanels,
+            "allowed_panel_choices": allowed_panel_choices,
             "vp_gene_query": (request.query_params.get("vp_genes") or ""),
             "csrf_token": csrf_token,
             "message": msg,
@@ -218,30 +257,58 @@ def create_vpanel(
 
     # Insert vpanel + genes within a transaction
 
-    # Normalize allowed_panels values (subset of RMH200Solid, Haemonc)
+    # Normalize allowed_panels values (supports versioned labels).
     ap_norm: list[str] = []
+    invalid_allowed: list[str] = []
     if allowed_panels:
-        amap = {"rmh200solid": "RMH200Solid", "haemonc": "Haemonc"}
         for ap in allowed_panels:
-            ap0 = (ap or "").strip().lower()
-            if ap0 in amap and amap[ap0] not in ap_norm:
-                ap_norm.append(amap[ap0])
+            canon = canonical_allowed_panel_label(ap)
+            if not canon:
+                invalid_allowed.append(str(ap))
+                continue
+            if canon not in ap_norm:
+                ap_norm.append(canon)
 
     # If constrained to RMH200Solid/Haemonc, ensure every gene is present in the
-    # corresponding master panel(s). This prevents creating inconsistent vpanels.
-    if ap_norm:
+    # corresponding master panel(s). Latest-first with fallback unless pinned.
+    if ap_norm or invalid_allowed:
         missing_msgs: list[str] = []
+        if invalid_allowed:
+            missing_msgs.append(f"invalid allowed_panels entry: {', '.join(invalid_allowed)}")
         for label in ap_norm:
-            row = db.execute(
-                text("SELECT genes FROM mdx.vpanels WHERE name = :n ORDER BY version DESC LIMIT 1"),
-                {"n": label},
-            ).mappings().first()
-            canon_genes = set((row.get("genes") or [])) if row else set()
-            # Normalize to uppercase to match earlier normalization
-            canon_genes = {str(g).strip().upper() for g in canon_genes if g}
-            missing = [g for g in gene_list if g not in canon_genes]
-            if missing:
-                missing_msgs.append(f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
+            parsed = parse_allowed_panel_label(label)
+            if not parsed:
+                missing_msgs.append(f"{label}: invalid label")
+                continue
+            if parsed.version:
+                rows = db.execute(
+                    text("SELECT version, genes FROM mdx.vpanels WHERE name = :n AND version = :v LIMIT 1"),
+                    {"n": parsed.base, "v": parsed.version},
+                ).mappings().all()
+            else:
+                rows = db.execute(
+                    text("SELECT version, genes FROM mdx.vpanels WHERE name = :n ORDER BY version DESC"),
+                    {"n": parsed.base},
+                ).mappings().all()
+            if not rows:
+                missing_msgs.append(f"{label}: no master panel found")
+                continue
+
+            matched = False
+            per_version: list[str] = []
+            for r in rows:
+                canon_genes = set((r.get("genes") or []))
+                canon_genes = {str(g).strip().upper() for g in canon_genes if g}
+                missing = [g for g in gene_list if g not in canon_genes]
+                if not missing:
+                    matched = True
+                    break
+                per_version.append(f"v{r.get('version')}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
+            if not matched:
+                if parsed.version:
+                    missing_msgs.append(f"{label}: {per_version[0] if per_version else 'missing genes'}")
+                else:
+                    missing_msgs.append(f"{parsed.base}: " + "; ".join(per_version[:2]))
         if missing_msgs:
             # Re-render home with descriptive error and keep VPanels tab selected
             pools = []
@@ -1127,6 +1194,11 @@ def update_sample_thresholds(
                 from fastapi import HTTPException
                 raise HTTPException(status_code=400, detail=f"Unknown or inactive vpanel")
             allowed = set(row.get("allowed_panels") or [])
+            allowed_bases = {
+                base_from_allowed_panel_label(a) or str(a)
+                for a in allowed
+                if a is not None
+            }
             # Canonicalize target_bed to RMH200Solid/Haemonc/WGS
             tb_raw = (cur.get("target_bed") or "").strip().lower()
             bed_canon = None
@@ -1137,7 +1209,7 @@ def update_sample_thresholds(
             elif tb_raw == "wgs":
                 bed_canon = "WGS"
             # Enforce only when target_bed is one of the special enforced labels
-            if bed_canon in ("RMH200Solid", "Haemonc") and bed_canon not in allowed:
+            if bed_canon in ("RMH200Solid", "Haemonc") and bed_canon not in allowed_bases:
                 from fastapi import HTTPException
                 raise HTTPException(status_code=422, detail=f"Selected vpanel not allowed for target_bed '{bed_canon}'")
         updates["vpanel_id"] = vp_id_new

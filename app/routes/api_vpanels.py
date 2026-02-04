@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..config import get_settings
+from ..vpanel_labels import canonical_allowed_panel_label, parse_allowed_panel_label
 from pydantic import BaseModel, Field
 import re
 
@@ -118,29 +119,61 @@ def create_vpanel(
 
     # No code usage in new model; ignore raw_code if provided
 
-    # Normalize allowed_panels up-front (optional)
+    # Normalize allowed_panels up-front (optional).
+    # Teaching note: allow versioned labels like "RMH200Solidv1.3" to pin reference builds.
     aps: list[str] = []
     if body.allowed_panels is not None:
-        allowed_map = {"rmh200solid": "RMH200Solid", "rmh200": "RMH200Solid", "haemonc": "Haemonc"}
         for ap in body.allowed_panels:
-            key = (ap or "").strip().lower()
-            if key not in allowed_map:
+            canon = canonical_allowed_panel_label(ap)
+            if not canon:
                 raise HTTPException(status_code=422, detail=f"invalid allowed_panels entry: {ap}")
-            canon = allowed_map[key]
             if canon not in aps:
                 aps.append(canon)
 
     # Validate genes against selected allowed panels (if provided). Every gene
-    # must exist in the corresponding master panel(s) latest definition.
+    # must exist in the corresponding master panel(s), latest-first with fallback
+    # unless a specific version is pinned.
     if aps:
         problems: list[str] = []
         for label in aps:
-            row = db.execute(text("SELECT genes FROM mdx.vpanels WHERE name = :n ORDER BY version DESC LIMIT 1"), {"n": label}).mappings().first()
-            canon = set((row.get("genes") or [])) if row else set()
-            canon = {str(g).strip().upper() for g in canon if g}
-            missing = [g for g in norm_genes if g not in canon]
-            if missing:
-                problems.append(f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
+            parsed = parse_allowed_panel_label(label)
+            if not parsed:
+                problems.append(f"{label}: invalid label")
+                continue
+            # Pull candidate master panel versions. If a version is specified,
+            # only that exact version is allowed. Otherwise, try latest-first
+            # and fall back to older versions (hg38 -> hg19).
+            if parsed.version:
+                rows = db.execute(
+                    text("SELECT version, genes FROM mdx.vpanels WHERE name = :n AND version = :v LIMIT 1"),
+                    {"n": parsed.base, "v": parsed.version},
+                ).mappings().all()
+            else:
+                rows = db.execute(
+                    text("SELECT version, genes FROM mdx.vpanels WHERE name = :n ORDER BY version DESC"),
+                    {"n": parsed.base},
+                ).mappings().all()
+            if not rows:
+                problems.append(f"{label}: no master panel found")
+                continue
+
+            matched = False
+            missing_msgs: list[str] = []
+            for r in rows:
+                canon = set((r.get("genes") or []))
+                canon = {str(g).strip().upper() for g in canon if g}
+                missing = [g for g in norm_genes if g not in canon]
+                if not missing:
+                    matched = True
+                    break
+                # Keep error context concise (max 10 genes)
+                missing_msgs.append(f"v{r.get('version')}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
+            if not matched:
+                if parsed.version:
+                    problems.append(f"{label}: {missing_msgs[0] if missing_msgs else 'missing genes'}")
+                else:
+                    # Show latest + one fallback to make the hg38/hg19 behavior explicit.
+                    problems.append(f"{parsed.base}: " + "; ".join(missing_msgs[:2]))
         if problems:
             raise HTTPException(status_code=422, detail="; ".join(problems))
 
