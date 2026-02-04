@@ -517,7 +517,15 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     # Load active vpanels for inline editing; pass list of {id, name, version} and map id->allowed_panels
     vp_rows = db.execute(text("SELECT id, name, version, allowed_panels FROM mdx.vpanels WHERE active = TRUE ORDER BY name, version")).mappings().all()
     vp_list = [dict(r) for r in vp_rows]
-    vp_allowed_map = {int(r["id"]): (r.get("allowed_panels") or []) for r in vp_rows}
+    vp_allowed_map = {}
+    for r in vp_rows:
+        allowed = r.get("allowed_panels") or []
+        allowed_bases = [
+            base_from_allowed_panel_label(a) or str(a)
+            for a in allowed
+            if a is not None
+        ]
+        vp_allowed_map[int(r["id"])] = allowed_bases
 
     # InterOp run summary for this pool's canonical run folder (if any)
     run_summary = None
