@@ -135,8 +135,10 @@ def create_vpanel(
 
     # Validate genes against selected allowed panels (if provided). Every gene
     # must exist in the corresponding master panel(s), pinned by version.
+    warnings: list[str] = []
     if aps:
         problems: list[str] = []
+        aps_ok: list[str] = []
         for label in aps:
             parsed = parse_allowed_panel_label(label)
             if not parsed:
@@ -150,7 +152,7 @@ def create_vpanel(
                 {"n": parsed.base, "v": parsed.version},
             ).mappings().all()
             if not rows:
-                problems.append(f"{label}: no master panel found")
+                warnings.append(f"{label}: no master panel found")
                 continue
 
             matched = False
@@ -162,11 +164,16 @@ def create_vpanel(
                     matched = True
                     break
             if not matched:
-                problems.append(
+                warnings.append(
                     f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}"
                 )
+            else:
+                aps_ok.append(label)
         if problems:
             raise HTTPException(status_code=422, detail="; ".join(problems))
+        if not aps_ok:
+            raise HTTPException(status_code=422, detail="; ".join(warnings) if warnings else "No allowed_panels matched")
+        aps = aps_ok
 
     # Derive version and base name
     import re as _re
@@ -231,7 +238,10 @@ def create_vpanel(
 
     # Return the created vpanel
     row = db.execute(text("SELECT v.id, v.name AS name, v.version, v.vaf, v.active, v.genes, v.allowed_panels, v.updated_at FROM mdx.vpanels v WHERE v.id = :id"), {"id": vp_id}).mappings().first()
-    return dict(row)
+    resp = dict(row)
+    if warnings:
+        resp["warnings"] = warnings
+    return resp
 
 
 class VPanelActiveUpdate(BaseModel):
