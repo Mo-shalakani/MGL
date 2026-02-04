@@ -1830,6 +1830,8 @@ async def upload_samplesheet_root(
             original_epic_path = None
     except Exception:
         # Non-fatal: proceed with in-memory import even if saving fails
+        # but clear any aborted transaction from failed DB lookups.
+        db.rollback()
         saved_path_str = None
         original_epic_path = None
         pending_hpc_path = None
@@ -1902,6 +1904,8 @@ async def upload_samplesheet_root(
     from ..validators.validate_samplesheet import SamplesheetValidator  # type: ignore
     error_lines: list[str] = []
     # Build vpanel mapping for validator: accept both "NAME" and "NAMEvVERSION" keys
+    # Defensive rollback: earlier DB lookups in this request may have failed.
+    db.rollback()
     vp_map_rows = db.execute(text("SELECT name, version, allowed_panels FROM mdx.vpanels")).mappings().all()
     vp_allowed_map = {}
     for r in vp_map_rows:

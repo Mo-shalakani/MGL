@@ -471,6 +471,14 @@ CREATE TABLE IF NOT EXISTS mdx.panel_fail_reports (
 );
 CREATE INDEX IF NOT EXISTS panel_fail_reports_panel_idx ON mdx.panel_fail_reports(panel_id);
 
+-- Epic specimen source mapping (Epic ID -> PCGR code + description)
+CREATE TABLE IF NOT EXISTS mdx.epic_specimen_source (
+  specimen_source_id INTEGER PRIMARY KEY,
+  specimen_source_description VARCHAR(300),
+  pcgrcode VARCHAR(100)
+);
+CREATE INDEX IF NOT EXISTS epic_specimen_source_pcgr_idx ON mdx.epic_specimen_source(pcgrcode);
+
 -- Variant Panels (vpanels)
 CREATE TABLE IF NOT EXISTS mdx.vpanels (
   id           BIGSERIAL PRIMARY KEY,
@@ -906,6 +914,44 @@ def _parse_samplesheet(path: Path) -> list[dict]:
     return rows
 
 
+def _seed_epic_specimen_source(conn) -> None:
+    """Seed mdx.epic_specimen_source from local CSV if present."""
+    import csv
+    csv_path = ROOT / "7.resources" / "EpicSpecimenSource.csv"
+    if not csv_path.exists():
+        return
+    rows = []
+    with csv_path.open("r", newline="") as fh:
+        reader = csv.DictReader(fh)
+        for r in reader:
+            sid = (r.get("SpecimenSourceID") or "").strip()
+            desc = (r.get("SpecimenSourceDescription") or "").strip() or None
+            pcgr = (r.get("PCGRcode") or "").strip() or None
+            if not sid:
+                continue
+            try:
+                sid_i = int(sid)
+            except Exception:
+                continue
+            rows.append({"sid": sid_i, "desc": desc, "pcgr": pcgr})
+    if not rows:
+        return
+    # Upsert to make reruns idempotent
+    for r in rows:
+        conn.execute(
+            text(
+                """
+                INSERT INTO mdx.epic_specimen_source (specimen_source_id, specimen_source_description, pcgrcode)
+                VALUES (:sid, :desc, :pcgr)
+                ON CONFLICT (specimen_source_id)
+                DO UPDATE SET specimen_source_description = EXCLUDED.specimen_source_description,
+                              pcgrcode = EXCLUDED.pcgrcode
+                """
+            ),
+            r,
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Initialize MarsGenLab demo database")
     parser.add_argument(
@@ -958,6 +1004,7 @@ def main() -> None:
             ),
             {"email": admin_email, "ph": hash_password(admin_password)},
         )
+        _seed_epic_specimen_source(conn)
 
         # Rebuild test dataset from a samplesheet if explicitly provided.
         # Teaching note:

@@ -247,6 +247,14 @@ CREATE TABLE IF NOT EXISTS panel_fail_reports (
 );
 CREATE INDEX IF NOT EXISTS panel_fail_reports_panel_idx ON panel_fail_reports(panel_id);
 
+-- Epic specimen source mapping (Epic ID -> PCGR code + description)
+CREATE TABLE IF NOT EXISTS epic_specimen_source (
+  specimen_source_id INTEGER PRIMARY KEY,
+  specimen_source_description VARCHAR(300),
+  pcgrcode VARCHAR(100)
+);
+CREATE INDEX IF NOT EXISTS epic_specimen_source_pcgr_idx ON epic_specimen_source(pcgrcode);
+
 -- === Variant Panels (vpanels) ==============================================
 -- Teaching note:
 -- - A "vpanel" is a named set of genes with an associated VAF threshold
