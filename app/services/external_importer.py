@@ -255,12 +255,18 @@ def _import_pool_for_external(
         )
         db.commit()
 
-        # Dry-run: write JSON to file and audit
         ts = __import__("datetime").datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%SZ")
         out_fp = reports_root / f"{run_name}__add_new_run__{ts}.json"
-        if settings.external_api_dry_run:
+        # Always write request JSON (even in live mode or on failures)
+        try:
             with out_fp.open("w", encoding="utf-8") as fh:
                 json.dump(req_body, fh, indent=2, ensure_ascii=False)
+        except Exception:
+            # Non-fatal: proceed without blocking external submission
+            pass
+
+        # Dry-run: write JSON to file and audit
+        if settings.external_api_dry_run:
             det = json.dumps({
                 "action": f"{action_prefix}_import_dry_run",
                 "pool_code": pool_code,
