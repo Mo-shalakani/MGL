@@ -22,7 +22,12 @@ from sqlalchemy import text
 
 from ..config import get_settings
 from ..db import SessionLocal
-from ..routes.api_import import import_interop, InteropImportRequest
+from ..routes.api_import import (
+    import_interop,
+    import_interop_lanes,
+    InteropImportRequest,
+    InteropLaneOverallRequest,
+)
 
 
 log = logging.getLogger(__name__)
@@ -113,13 +118,41 @@ def _scan_once(root: Path) -> None:
                 continue
 
             log.info("Detected RTAComplete.txt for run %s (pool %s)", run_folder, pool_code)
-            # Import InterOp and advance status to 'pipeline' using existing route logic
+            # Import InterOp lanes + summary and advance status to 'pipeline' using existing route logic
             try:
-                req = InteropImportRequest(run_folder=run_folder, pool_code=pool_code, advance_status=True)
-                # Call with the server's API key to satisfy the route's dependency
-                import_interop(req, db=db, x_api_key=settings.api_key)
+                # 1) Per-lane aggregates
+                lanes_res = import_interop_lanes(
+                    InteropLaneOverallRequest(run_folder=run_folder, pool_code=pool_code, advance_status=False),
+                    db=db,
+                    x_api_key=settings.api_key,
+                )
+                # 2) Summary (also advances status to pipeline)
+                summary_res = import_interop(
+                    InteropImportRequest(run_folder=run_folder, pool_code=pool_code, advance_status=True),
+                    db=db,
+                    x_api_key=settings.api_key,
+                )
+                # Audit the combined auto-import as a single action on the pool
+                det = {
+                    "by": "watcher",
+                    "run_folder": run_folder,
+                    "interop_lanes": lanes_res,
+                    "interop_summary": summary_res,
+                }
+                pid_row = db.execute(
+                    text("SELECT id FROM mdx.pools WHERE pool_code=:c"),
+                    {"c": pool_code},
+                ).mappings().first()
+                if pid_row:
+                    db.execute(
+                        text(
+                            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                            "VALUES (NULL, 'pool', :pid, 'interop_auto_import', CAST(:det AS jsonb))"
+                        ),
+                        {"pid": int(pid_row["id"]), "det": __import__('json').dumps(det)},
+                    )
                 db.commit()
-                log.info("InterOp imported for run %s; pool %s advanced to pipeline", run_folder, pool_code)
+                log.info("InterOp lanes+summary imported for run %s; pool %s advanced to pipeline", run_folder, pool_code)
             except Exception:
                 db.rollback()
                 log.exception("Interop import failed for run %s (pool %s)", run_folder, pool_code)
