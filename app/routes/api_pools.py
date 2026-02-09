@@ -36,6 +36,7 @@ ALLOWED_TRANSITIONS = {
 class PoolStatusUpdate(BaseModel):
     status: str
     reason: Optional[str] = None
+    force: bool = False
 
 
 @router.patch("/{pool_code}/status")
@@ -74,7 +75,7 @@ def update_pool_status(
     remote_submission: dict | None = None
     if new_status != current:
         allowed = ALLOWED_TRANSITIONS.get(current, set())
-        if new_status not in allowed:
+        if not body.force and new_status not in allowed:
             raise HTTPException(
                 status_code=409,
                 detail=f"Invalid transition {current} -> {new_status}",
@@ -244,6 +245,7 @@ def update_pool_status(
         "to": new_status,
         "reason": body.reason,
         "by": "api",
+        "force": bool(body.force),
     }
     db.execute(
         text(
