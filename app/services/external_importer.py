@@ -68,6 +68,19 @@ def _vpanel_label(row: dict) -> str:
     return label
 
 
+def _somatic_panel_v3(value: str) -> Optional[str]:
+    """Return forced v3 panel token for somatic exports when recognized."""
+    import re
+    val = (value or "").strip()
+    if not val:
+        return None
+    m = re.search(r"(?i)\b(rmh200solid|haemonc)(?:v[\d.]+)?\b", val)
+    if not m:
+        return None
+    base = m.group(1).lower()
+    return "RMH200Solidv3" if base == "rmh200solid" else "Haemoncv3"
+
+
 def _iso_date(date_val) -> str:
     """Return YYYY-MM-DD from a datetime/date, defaulting to today if missing."""
     from datetime import datetime, date
@@ -125,6 +138,7 @@ def _import_pool_for_external(
     reports_root.mkdir(parents=True, exist_ok=True)
 
     with SessionLocal() as db:
+        is_somatic_import = action_prefix == "somatic"
         # Load run (most recent for this pool)
         run = db.execute(
             text(
@@ -182,6 +196,14 @@ def _import_pool_for_external(
             sid = _choose_sample_id(r)
             vlabel = _vpanel_label(r)
             target_bed = (r.get("target_bed") or "").strip()
+            # Somatic-only normalization rule requested by operations:
+            # if either target_bed or vpanel indicates RMH200Solid/Haemonc,
+            # force both outgoing JSON fields to the corresponding v3 token.
+            if is_somatic_import:
+                forced = _somatic_panel_v3(target_bed) or _somatic_panel_v3(vlabel)
+                if forced:
+                    target_bed = forced
+                    vlabel = forced
             if vlabel:
                 samples_with_vpanel += 1
             plan_samples.append(
