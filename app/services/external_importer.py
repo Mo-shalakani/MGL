@@ -263,11 +263,13 @@ def _import_pool_for_external(
             text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, :act, CAST(:det AS jsonb))"),
             {"uid": user_id, "pid": pool_id, "act": f"{action_prefix}_import_start", "det": start_det},
         )
+        # Keep plan audit compact; full per-sample detail is emitted only on failures.
         plan_det = json.dumps({
             "action": f"{action_prefix}_import_plan",
             "pool_code": pool_code,
             "run_name": run_name,
-            "samples": plan_samples,
+            "samples_total": len(plan_samples),
+            "samples_with_vpanel": samples_with_vpanel,
         })
         db.execute(
             text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, :act, CAST(:det AS jsonb))"),
@@ -364,14 +366,17 @@ def _import_pool_for_external(
 
         # Per-sample result echo (mirrors plan; external API does not return per-sample statuses)
         try:
-            res_det = json.dumps({
+            res_obj: Dict[str, Any] = {
                 "action": f"{action_prefix}_import_result",
                 "pool_code": pool_code,
                 "run_name": run_name,
                 "ok": ok,
-                "samples": plan_samples,
                 "samples_total": len(body_samples),
-            })
+            }
+            # Emit bulky per-sample payload only when import fails.
+            if not ok:
+                res_obj["samples"] = plan_samples
+            res_det = json.dumps(res_obj)
             db.execute(
                 text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, :act, CAST(:det AS jsonb))"),
                 {"pid": pool_id, "act": f"{action_prefix}_import_result", "det": res_det},

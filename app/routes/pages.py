@@ -994,18 +994,29 @@ def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:
                 except Exception as e:
                     report_stderr = f"Exception: {e}"
 
-            results.append(
-                {
-                    "sample": sid,
-                    "gene_method": gene_method,
-                    "genelist_ok": genelist_ok,
-                    "genelist_path": genelist_path,
-                    "genelist_err": genelist_err,
-                    "returncode": report_rc,
-                    "stdout": report_stdout,
-                    "stderr": report_stderr,
-                }
-            )
+            # Keep success entries compact for audit log size.
+            # UI compatibility note:
+            # - Pool page currently reads sample/genelist_ok/returncode from this
+            #   audit payload to show per-sample report status badges.
+            # - We retain those keys for all samples, and include bulky diagnostics
+            #   only when a sample fails.
+            item = {
+                "sample": sid,
+                "genelist_ok": genelist_ok,
+                "returncode": report_rc,
+            }
+            sample_failed = (not genelist_ok) or (report_rc != 0)
+            if sample_failed:
+                item.update(
+                    {
+                        "gene_method": gene_method,
+                        "genelist_path": genelist_path,
+                        "genelist_err": genelist_err,
+                        "stdout": report_stdout,
+                        "stderr": report_stderr,
+                    }
+                )
+            results.append(item)
 
         # Write a single audit log entry summarizing all invocations
         det = _json.dumps(
@@ -1015,6 +1026,8 @@ def _run_report_formatter_for_pool(pool_id: int, pool_code: str) -> None:
                 "script_cwd": script_root,
                 "script": script_rel,
                 "only_external": True,
+                "samples_total": len(results),
+                "samples_failed": sum(1 for r in results if ((not bool(r.get("genelist_ok"))) or (r.get("returncode") != 0))),
                 "results": results,
             }
         )
