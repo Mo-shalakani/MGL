@@ -197,13 +197,16 @@ def _import_pool_for_external(
             vlabel = _vpanel_label(r)
             target_bed = (r.get("target_bed") or "").strip()
             # Somatic-only normalization rule requested by operations:
-            # if either target_bed or vpanel indicates RMH200Solid/Haemonc,
-            # force both outgoing JSON fields to the corresponding v3 token.
+            # - Normalize target_bed independently from the target_bed value.
+            # - Normalize vpanel only when the original vpanel itself indicates
+            #   RMH200Solid/Haemonc.
             if is_somatic_import:
-                forced = _somatic_panel_v3(target_bed) or _somatic_panel_v3(vlabel)
-                if forced:
-                    target_bed = forced
-                    vlabel = forced
+                forced_bed = _somatic_panel_v3(target_bed)
+                if forced_bed:
+                    target_bed = forced_bed
+                forced_vpanel = _somatic_panel_v3(vlabel)
+                if forced_vpanel:
+                    vlabel = forced_vpanel
             if vlabel:
                 samples_with_vpanel += 1
             plan_samples.append(
