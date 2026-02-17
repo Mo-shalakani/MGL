@@ -1926,12 +1926,22 @@ async def upload_samplesheet_root(
         except Exception:
             return False
     validator = SamplesheetValidator(vp_allowed_map, pool_exists_fn=_pool_exists)
+    # Somatic-specific bedfile guard:
+    # if user selected Somatic pipeline on upload, each row must use one of
+    # the two accepted bed labels in the sheet.
+    is_somatic_upload = (pipeline_type or "").strip().lower() == "somatic"
+    somatic_allowed_beds = {"rmh200solid", "haemonc"}
     # Line numbers start at 2 (header is line 1)
     for i, rr in enumerate(rows, start=2):
         try:
             errs = validator.validate_row(rr)
         except Exception as e:
             errs = [f"validator_exception: {e}"]
+        if is_somatic_upload:
+            bed_val = (rr.get("target_bed") or "").strip().lower()
+            if bed_val not in somatic_allowed_beds:
+                # Keep wording explicit for UI and operators triaging uploads.
+                error_lines.append(f"Not somatic bedfile row {i}")
         if errs:
             error_lines.append(f"Line {i}: {', '.join(errs)}")
 
