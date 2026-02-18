@@ -147,7 +147,7 @@ class Settings:
     external_api_username: str = os.getenv("EXTERNAL_API_USER", "mgl@icr.ac.uk")
     external_api_password: str = os.getenv("EXTERNAL_API_PASSWORD", "MarsGenLab2026")
     external_api_timeout_seconds: int = int(os.getenv("EXTERNAL_API_TIMEOUT_SECONDS", "20"))
-    external_api_dry_run: bool = os.getenv("EXTERNAL_API_DRY_RUN", "true").lower() == "true"
+    external_api_dry_run: bool = os.getenv("EXTERNAL_API_DRY_RUN", "false").lower() == "true"
     # Constant mappings required by the external API
     germline_import_pipeline_value: str = os.getenv("GERMLINE_IMPORT_PIPELINE_VALUE", "fullanalysis")
     somatic_import_pipeline_value: str = os.getenv("SOMATIC_IMPORT_PIPELINE_VALUE", "fullanalysis")
