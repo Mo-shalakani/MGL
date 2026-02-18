@@ -725,7 +725,7 @@ def process_pool(
     # Branch processing by pipeline type
     pipeline_label = (prow.get("pipeline") or "").strip()
     pl = (pipeline_label or "").lower()
-    if pl not in ("somatic", "germline"):
+    if pl not in ("somatic", "germline", "cfdna"):
         # Record an audit note and return with a friendly message
         try:
             det = _json.dumps({"by": user.get("email") or "user", "pool_code": pool_code, "pipeline": pipeline_label})
@@ -859,6 +859,15 @@ def process_pool(
                 if settings.germline_import_enabled:
                     from ..services.external_importer import import_germline_for_pool
                     background_tasks.add_task(import_germline_for_pool, pool_id, pool_code, user.get("id"))
+            except Exception:
+                pass
+        elif pl == "cfdna":
+            # cfDNA processing currently performs external API export only (no report generation).
+            try:
+                settings = get_settings()
+                if settings.cfdna_import_enabled:
+                    from ..services.external_importer import import_cfdna_for_pool
+                    background_tasks.add_task(import_cfdna_for_pool, pool_id, pool_code, user.get("id"))
             except Exception:
                 pass
 
@@ -2123,21 +2132,33 @@ async def upload_samplesheet_root(
         dm_root = Path(get_settings().samplesheets_root)
         dm_root.mkdir(parents=True, exist_ok=True)
         dm_path = dm_root / f"{effective_pool_code}.demultiplex.csv"
-        with dm_path.open("w", newline="", encoding="utf-8") as fh:
-            fh.write("[Header]\n")
-            fh.write("FileFormatVersion,2\n")
-            fh.write("[BCLConvert_Settings]\n")
-            fh.write("AdapterBehavior,trim\n")
-            fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
-            fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
-            fh.write("[BCLConvert_Data]\n")
-            fh.write("Sample_ID,index,index2\n")
-            _wr = csv.writer(fh)
-            for rr in rows:
-                sid = (rr.get("samp_id") or "").strip()
-                if not sid:
-                    continue
-                _wr.writerow([sid, (rr.get("index") or "").strip(), (rr.get("index2") or "").strip()])
+
+        def _write_standard_demultiplex_csv(path: Path) -> None:
+            with path.open("w", newline="", encoding="utf-8") as fh:
+                fh.write("[Header]\n")
+                fh.write("FileFormatVersion,2\n")
+                fh.write("[BCLConvert_Settings]\n")
+                fh.write("AdapterBehavior,trim\n")
+                fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
+                fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
+                fh.write("[BCLConvert_Data]\n")
+                fh.write("Sample_ID,index,index2\n")
+                _wr = csv.writer(fh)
+                for rr in rows:
+                    sid = (rr.get("samp_id") or "").strip()
+                    if not sid:
+                        continue
+                    _wr.writerow([sid, (rr.get("index") or "").strip(), (rr.get("index2") or "").strip()])
+
+        def _write_cfdna_demultiplex_csv(path: Path) -> None:
+            # Bridge point for cfDNA-specific demultiplex structure.
+            # For now we intentionally keep parity with the standard writer.
+            _write_standard_demultiplex_csv(path)
+
+        if (pipeline_type or "").strip().lower() == "cfdna":
+            _write_cfdna_demultiplex_csv(dm_path)
+        else:
+            _write_standard_demultiplex_csv(dm_path)
     except Exception as e:
         sql = (
             """

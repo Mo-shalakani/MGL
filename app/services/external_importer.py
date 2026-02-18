@@ -418,3 +418,15 @@ def import_somatic_for_pool(pool_id: int, pool_code: str, user_id: Optional[int]
         action_prefix="somatic",
         pipeline_value=settings.somatic_import_pipeline_value,
     )
+
+
+def import_cfdna_for_pool(pool_id: int, pool_code: str, user_id: Optional[int]) -> ImportResult:
+    """Import a completed cfDNA pool to external Reporter."""
+    settings = get_settings()
+    return _import_pool_for_external(
+        pool_id,
+        pool_code,
+        user_id,
+        action_prefix="cfdna",
+        pipeline_value=settings.cfdna_import_pipeline_value,
+    )

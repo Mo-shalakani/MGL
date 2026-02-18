@@ -16,17 +16,21 @@
         <p style="color: var(--ok); font-weight:600;">Pool Processed</p>
       {% endif %}
       <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline']) %}
+        {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline','cfdna']) %}
           <button class="btn" type="button" onclick="document.getElementById('confirm-box').style.display='block';">Process Pool</button>
         {% else %}
-          {% if not pool.pipeline or (pool.pipeline|lower not in ['somatic','germline']) %}
-            <button class="btn" type="button" disabled title="Only available for Somatic or Germline pools">Process Pool</button>
+          {% if not pool.pipeline or (pool.pipeline|lower not in ['somatic','germline','cfdna']) %}
+            <button class="btn" type="button" disabled title="Only available for Somatic, Germline, or cfDNA pools">Process Pool</button>
           {% else %}
             <button class="btn" type="button" disabled title="Available when pool is Completed">Process Pool</button>
           {% endif %}
         {% endif %}
         {% if pool.status and (pool.status|lower in ['completed','processed']) and ext_multiqc_url %}
           <a class="btn" href="{{ ext_multiqc_url }}" target="_blank" rel="noopener" aria-label="Open MultiQC Report">Open MultiQC Report</a>
+        {% endif %}
+        {% if pool.status and (pool.status|lower in ['completed','processed']) %}
+          <a class="btn" href="https://marsgenreporter.icr.ac.uk/fastqs/{{ pool.pool_code }}/" target="_blank" rel="noopener" aria-label="Open fastq data">fastq data</a>
+          <a class="btn" href="https://marsgenreporter.icr.ac.uk/sulley-data/{{ pool.pool_code }}/" target="_blank" rel="noopener" aria-label="Open Sulley data">Sulley data</a>
         {% endif %}
         {% if (proc_status and proc_status|length > 0) or germline_status %}
           <button class="btn btn--ghost" type="button" id="btn-proc-status">View Processing Status</button>
@@ -178,7 +182,7 @@
       </div>
       {% endif %}
 
-      {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline']) %}
+      {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline','cfdna']) %}
       <div id="confirm-box" style="display:none; margin-bottom: 12px;">
         <form method="post" action="/pools/{{ pool.id }}/process" onsubmit="/*no-op*/">
           <label class="label">Type "Confirm" to proceed</label>
