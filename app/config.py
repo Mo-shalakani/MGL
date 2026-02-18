@@ -2,9 +2,11 @@
 App configuration
 
 Teaching note:
-- Keep configuration simple and explicit to start.
-- We read from environment variables with sensible defaults for local dev.
-- In larger projects, consider pydantic-settings for validation and .env loading.
+- Keep one config module for all environments.
+- Environment-specific values live in env files:
+  - `docker/app.env.local` for local UI development
+  - `docker/app.env` for production deploys
+- In larger projects, consider pydantic-settings for stronger validation.
 """
 from __future__ import annotations
 
@@ -31,11 +33,14 @@ def normalize_db_url(url: str) -> str:
 
 @dataclass(frozen=True)
 class Settings:
+    # Logical environment label (`local`, `prod`, etc.) for diagnostics/UI.
+    app_env: str = os.getenv("APP_ENV", "local")
+
     # Example: postgresql+psycopg://user:pass@localhost:5432/mdx
     database_url: str = normalize_db_url(
         os.getenv(
             "DATABASE_URL",
-            # Default to local Unix socket by default to avoid GSS/role issues
+            # Local fallback if DATABASE_URL is missing.
             "postgresql:///mdx?host=/tmp",
         )
     )
@@ -52,7 +57,7 @@ class Settings:
     samplesheets_root: str = os.getenv("SAMPLESHEETS_ROOT", "/data/samplesheets")
     # Illumina InterOp run folders root (mounted inside container)
     # Teaching note: this is where InterOp files (e.g., InterOp/, RunInfo.xml) live.
-    # For local dev we often keep these under a project-relative "runs/" folder.
+    # For local development we often keep these under a project-relative "runs/" folder.
     interop_root: str = os.getenv("INTEROP_ROOT", "runs")
 
     # Background watcher for run completion
@@ -104,15 +109,7 @@ class Settings:
     samples_watch_enabled: bool = os.getenv("SAMPLES_WATCH_ENABLED", "true").lower() == "true"
     samples_watch_interval_seconds: int = int(os.getenv("SAMPLES_WATCH_INTERVAL_SECONDS", "60"))
 
-    # External report formatter integration
-    # Teaching note:
-    # - The path should be mounted into the container via docker-compose volumes.
-    # - We call `python3 <root>/bin/format_reports.py -p <POOL> -s <SAMPLE>` per sample
-    #   when the user presses the "Process" button on a Completed pool.
-    report_generator_enabled: bool = os.getenv("REPORT_GENERATOR_ENABLED", "true").lower() == "true"
-    report_generator_root: str = os.getenv("REPORT_GENERATOR_ROOT", "/ext/report_generator")
-    report_generator_timeout_seconds: int = int(os.getenv("REPORT_GENERATOR_TIMEOUT_SECONDS", "300"))
-    # Report formatter output root (parent of 001.reports)
+    # Report output root (parent of 001.reports)
     report_formatter_root: str = os.getenv("REPORT_FORMATTER_ROOT", "/data")
 
     # Resources root (BEDs and other static assay files)

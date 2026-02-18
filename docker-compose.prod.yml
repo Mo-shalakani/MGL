@@ -37,10 +37,6 @@ services:
       - ./7.resources:/app/7.resources:ro
       # Mount only the reports output directory for immutability
       - /mnt/sulley/001.reports:/data/001.reports:rw
-      # External report generator (host path -> container)
-      # Update the host path to your actual location in production.
-      # I THINK THIS IS USELESS AND WAS IN TESTING BEFORE, HASH OUT AND SEE IF IT BREAKS ANYTHING
-      # /mnt/sulley/other/4.testing/ljohnson04/Report_generator:/ext/report_generator:ro
     ports:
       - "8787:8787"
     # Production-style server with gunicorn managing Uvicorn workers

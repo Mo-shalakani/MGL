@@ -5,30 +5,33 @@ Overview
 - Stack: FastAPI, PostgreSQL, SQLAlchemy 2.x, Jinja2. Packaged with Docker Compose.
 
 Start the app
-- Dev (Uvicorn):
-  - `docker compose up -d --build`
+- Local (Uvicorn):
+  - `docker compose -f docker-compose.local.yml up -d --build`
   - App: http://localhost:8787/login
 - Prod (Gunicorn):
   - `cp docker/app.env.example docker/app.env` and set a strong `SECRET_KEY` (e.g., `openssl rand -hex 32`).
-  - Use a single compose file (do not combine dev and prod):
+  - Use a single compose file (do not combine local and prod):
     - `docker compose -f docker-compose.prod.yml build app && docker compose -f docker-compose.prod.yml up -d`
   - App: http://localhost:8787/login
 
 Seed or reset the database
 - Create schema and admin user:
-  - Dev: `docker compose exec app python -m scripts.init_db`
+  - Local: `docker compose -f docker-compose.local.yml exec app python -m scripts.init_db`
   - Prod: `docker compose -f docker-compose.prod.yml exec app python -m scripts.init_db`
-- Drop and recreate `mdx` schema (destructive, safe in dev):
+- Drop and recreate `mdx` schema (destructive, safe in local):
   - Add `--reset` to the above command.
 - Seed from a samplesheet CSV (optional):
-  - Place your CSVs under `./Samplesheets` (mounted to `/data/samplesheets` in the container).
-  - Dev: `docker compose exec app python -m scripts.init_db --reset --seed-samplesheet /data/samplesheets/Pool_3846.hpc.csv`
+  - Place your CSVs under `./samplesheets` (mounted to `/data/samplesheets` in the container).
+  - Local: `docker compose -f docker-compose.local.yml exec app python -m scripts.init_db --reset --seed-samplesheet /data/samplesheets/Pool_3846.hpc.csv`
   - Prod: `docker compose -f docker-compose.prod.yml exec app python -m scripts.init_db --reset --seed-samplesheet /data/samplesheets/Pool_3846.hpc.csv`
 - Defaults: admin `admin@example.com` / `admin123` unless overridden via env.
 
 Environment variables
-- Dev compose (`env_file`):
-  - `docker/app.env.dev` is used by `docker-compose.yml`.
+- Single config module note:
+  - The app uses one file: `app/config.py`.
+  - Local vs prod behavior is selected by env values loaded from compose env files below.
+- Local compose (`env_file`):
+  - `docker/app.env.local` is used by `docker-compose.local.yml`.
   - Edit it if you need to change defaults for local containers.
 - Prod compose (`env_file`):
   - `docker/app.env` is used by `docker-compose.prod.yml`.
@@ -47,15 +50,15 @@ Security envs
 
 API workflow
 - Prereqs:
-  - Start the stack (dev or prod) and ensure the app is reachable on `http://localhost:8787`.
+  - Start the stack (local or prod) and ensure the app is reachable on `http://localhost:8787`.
   - Place files on the host so they are visible in the container mounts:
-    - Samplesheets → `./Samplesheets` (inside container: `/data/samplesheets`)
+    - Samplesheets → `./samplesheets` (inside container: `/data/samplesheets`)
     - MultiQC JSON → `./MultiQC_data/<POOL>/multiqc_data.json`
     - Coverage CSVs → `./qc-coverage-data/<POOL>/*.csv`
-  - Know your API key (`API_KEY` env; defaults to `dev-api-key` in dev compose).
+  - Know your API key (`API_KEY` env; defaults to `dev-api-key` in local compose).
 - Recommended shell envs for brevity:
   - `export API_URL=http://localhost:8787`
-  - `export API_KEY=dev-api-key`  (or the value from `docker/app.env`)
+  - `export API_KEY=dev-api-key`  (or the value from `docker/app.env.local`)
 - End-to-end (single-call) flow (preferred):
   - `curl -X POST "$API_URL/api/import/full" \
       -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
@@ -84,15 +87,15 @@ Run imports
 - InterOp from CSV (lane + total):
   - Generate with Python on host (example):
     - `from interop import read, summary; rm=read('/path/to/run'); import pandas as pd; pd.DataFrame(summary(rm, level='lane')).to_csv('runfolder.csv', index=False); pd.DataFrame(summary(rm, level='total')).to_csv('runfolder_total_summary.csv', index=False)`
-  - Dev CLI: `docker compose exec app python -m scripts.import_interop_csv --run-folder 20251114_LH00575_0126_A22FYHKLT1 --lane-file /app/runfolder.csv --total-file /app/runfolder_total_summary.csv`
+  - Local CLI: `docker compose -f docker-compose.local.yml exec app python -m scripts.import_interop_csv --run-folder 20251114_LH00575_0126_A22FYHKLT1 --lane-file /app/runfolder.csv --total-file /app/runfolder_total_summary.csv`
   - Prod CLI: `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_interop_csv --run-folder 20251114_LH00575_0126_A22FYHKLT1 --lane-file /app/runfolder.csv --total-file /app/runfolder_total_summary.csv`
   - Notes: unique key is `run_folder`; one row in `mdx.interop_run_summary`, N lane rows in `mdx.interop_lane_metrics`.
 - InterOp (Illumina run folder metrics):
-  - CLI (dev): `docker compose exec app python -m scripts.import_interop --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1 --pool-code Pool_3846`
+  - CLI (local): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_interop --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1 --pool-code Pool_3846`
   - CLI (prod): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_interop --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1`
   - API: `curl -X POST "$API_URL/api/import/interop" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'`
   - Lane overall aggregates (mean/max per spec):
-    - CLI (dev): `docker compose exec app python -m scripts.import_interop_lane_overall --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1 --pool-code Pool_3846`
+    - CLI (local): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_interop_lane_overall --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1 --pool-code Pool_3846`
     - API: `curl -X POST "$API_URL/api/import/interop-lanes" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'`
     - Aggregations per lane: mean of Cluster Count, Density, Error Rate, % >= Q30, % Aligned, % Pf; max of Projected Yield G, Reads, Reads Pf. Density/% Pf stored under extras.
 - Via API (requires header `X-API-Key: <API_KEY>`):
@@ -102,18 +105,18 @@ Run imports
   - Import MultiQC JSON and coverage CSVs for a pool (from mounted roots):
     - `curl -X POST "$API_URL/api/import/pool" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"pool_code":"Pool_3846","import_multiqc":true,"import_coverage":true}'`
 - Samplesheet (create pool/run/samples from CSV):
-  - Place CSVs under `./Samplesheets` (mounted to `/data/samplesheets`).
-  - Dev (explicit pool): `docker compose exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv --pool Pool_3846`
-  - Dev (derive pool from CSV): `docker compose exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv`
+  - Place CSVs under `./samplesheets` (mounted to `/data/samplesheets`).
+  - Local (explicit pool): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv --pool Pool_3846`
+  - Local (derive pool from CSV): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv`
   - Prod (explicit pool): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv --pool Pool_3846`
   - CSV headers expected at minimum: `run_id`, `samp_id`, `samp_name`; optional: `pool_id`/`proj_id`, `vpanel`, `tumour_type`, `tumour_content`.
 - MultiQC (general stats):
-  - Dev (single pool): `docker compose exec app python -m scripts.import_multiqc --pool Pool_3846`
-  - Dev (all pools): `docker compose exec app python -m scripts.import_multiqc`
+  - Local (single pool): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_multiqc --pool Pool_3846`
+  - Local (all pools): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_multiqc`
   - Prod (single pool): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_multiqc --pool Pool_3846`
 - QC coverage metrics (CSV):
-  - Dev (single pool): `docker compose exec app python -m scripts.import_qc_coverage --pool Pool_3846`
-  - Dev (all pools): `docker compose exec app python -m scripts.import_qc_coverage`
+  - Local (single pool): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_qc_coverage --pool Pool_3846`
+  - Local (all pools): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_qc_coverage`
   - Prod (single pool): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_qc_coverage --pool Pool_3846`
 
 Audit logs (reference)
@@ -129,7 +132,6 @@ The app writes a concise audit trail for key actions. Actions commonly used:
   - `reset_pool`: pool reset (runs/samples deleted; back to sequencing).
   - `process_skip_non_somatic`: Process Pool attempted on non‑Somatic; skipped.
   - `multiqc_submit`: MultiQC job submitted by watcher.
-  - `format_reports`: tech report script summary (per-sample results) — written by the report generator.
   - `tech_reports_start` / `tech_reports_stdout`: wrapper around report script (stdout/stderr slices).
   - `pool_qc_import`: import for qc data and multiqc data to DB
 - run
@@ -148,7 +150,7 @@ Volumes and paths
 - PostgreSQL data: `./docker/db/data` → `/var/lib/postgresql/data` (cluster at `/var/lib/postgresql/data/pgdata`)
 - MultiQC data: `./MultiQC_data` → `/data/MultiQC_data`
 - Coverage CSVs: `./qc-coverage-data` → `/data/qc-coverage-data`
-- Samplesheets: `./Samplesheets` → `/data/samplesheets`
+- Samplesheets: `./samplesheets` → `/data/samplesheets`
 - InterOp run folders: `./runs` → `/data/runs`
  - Analysis output: `./3.analysis` → `/data/3.analysis`
 
@@ -192,9 +194,9 @@ Force reset a pool (API)
   - Useful to clean up test data regardless of current status.
 
 Useful commands
-- View app logs: `docker compose logs -f app`
-- Stop services: `docker compose down`
-- Remove services and data (destructive): `docker compose down -v` and remove `./docker/db/data/pgdata`
+- View app logs: `docker compose -f docker-compose.local.yml logs -f app`
+- Stop services: `docker compose -f docker-compose.local.yml down`
+- Remove services and data (destructive): `docker compose -f docker-compose.local.yml down -v` and remove `./docker/db/data/pgdata`
 - Health endpoint: http://localhost:8787/healthz
 
 Postgres access (psql)
@@ -202,8 +204,8 @@ Postgres access (psql)
   - `docker compose -f docker-compose.prod.yml exec db psql -U mdx -d mdx`
 - One-off SQL (prod compose):
   - `docker compose -f docker-compose.prod.yml exec db psql -U mdx -d mdx -c "SELECT NOW();"`
-- Interactive shell (dev compose):
-  - `docker compose exec db psql -U mdx -d mdx`
+- Interactive shell (local compose):
+  - `docker compose -f docker-compose.local.yml exec db psql -U mdx -d mdx`
 - From host (requires local psql):
   - `psql -h localhost -p 5432 -U mdx -d mdx`
 - Handy psql commands once inside:
@@ -215,11 +217,11 @@ Postgres access (psql)
 Panels CLI (API-backed)
 - Manage assay panels (versioned) and BEDs via API (no UI):
   - List panels:
-    - `docker compose exec app python -m scripts.panels_cli list`
+    - `docker compose -f docker-compose.local.yml exec app python -m scripts.panels_cli list`
   - Add a panel (explicit version):
-    - `docker compose exec app python -m scripts.panels_cli add --ngs-panel SOLID_CORE --bed targets/solid_core_v1.bed --version 1.0`
+    - `docker compose -f docker-compose.local.yml exec app python -m scripts.panels_cli add --ngs-panel SOLID_CORE --bed targets/solid_core_v1.bed --version 1.0`
   - Add a panel (auto-increment version for the same `ngs_panel`):
-    - `docker compose exec app python -m scripts.panels_cli add --ngs-panel SOLID_CORE --bed targets/solid_core_v2.bed`
+    - `docker compose -f docker-compose.local.yml exec app python -m scripts.panels_cli add --ngs-panel SOLID_CORE --bed targets/solid_core_v2.bed`
 - Environment variables used by the CLI:
   - `API_URL` (default `http://127.0.0.1:8787`)
   - `API_KEY` (must match the app's `API_KEY`)
@@ -232,29 +234,6 @@ Notes
 - `--reset` does not auto-seed `Pool_3846.hpc.csv` unless you pass `--seed-samplesheet` or set `SAMPLESHEET`.
 - For production hardening: tune Gunicorn workers/timeouts, move secrets to a secure store, and enable backups for the database volume.
 - Pools now include a denormalized `run_folder_id` column to show/track the canonical run folder ID for that pool. Imports update this field when a run is associated to the pool.
-
-External report formatter (per-sample)
-- Goal: after a pool reaches `Completed` and you click Process on the pool page, run your external formatter for each sample:
-  - Command invoked inside the container: `python3 /ext/report_generator/bin/format_reports.py -p <POOL> -s <SAMPLE>`
-- Configure and mount:
-  - Ensure the host path to your script (e.g., `/mnt/sulley/other/4.testing/ljohnson04/Report_generator`) is accessible to the Docker host.
-  - Dev compose: we mount it by default to `/ext/report_generator` (read-only). Adjust the host path in `docker-compose.yml` if needed.
-  - Prod compose: same mount in `docker-compose.prod.yml`.
-  - Env in `docker/app.env.dev` or `docker/app.env`:
-    - `REPORT_GENERATOR_ENABLED=true`
-    - `REPORT_GENERATOR_ROOT=/ext/report_generator`
-    - `REPORT_GENERATOR_TIMEOUT_SECONDS=300`
-    - `REPORT_FORMATTER_ROOT=/data` (script uses this; effective output dir is `<REPORT_FORMATTER_ROOT>/001.reports`)
-  - Compose mounts only the reports directory `./001.reports` to `/data/001.reports` for cleaner, immutable deployments.
-- Execution details:
-  - Trigger: POST `/pools/{pool_id}/process` (button on Pool page), requires pool status `Completed` + CSRF.
-  - The app schedules a background task so the UI returns immediately.
-  - For each sample in the pool marked `external = true`, it calls the script with `-p <POOL_CODE>` and `-s <SAMPLE_ID>`.
-  - It also passes `--gene-method <BED>` based on `samples.target_bed` (canonicalized to `RMH200Solid`, `Haemonc`, or `WGS` when applicable). If `target_bed` is blank, the flag is omitted.
-  - Sample ID selection: prefers `molecular_sample_id`, then `ngs_sample_name`, then internal numeric ID.
-  - Results are summarized into an `audit_logs` entry with action `format_reports` under the pool entity.
-  - Check results via DB query or add a simple admin view if needed.
-
 
 Run completion watcher
 - The app polls a runs directory for `<RUN_ID>/RTAComplete.txt` every 5 minutes.
