@@ -479,6 +479,22 @@ CREATE TABLE IF NOT EXISTS mdx.epic_specimen_source (
 );
 CREATE INDEX IF NOT EXISTS epic_specimen_source_pcgr_idx ON mdx.epic_specimen_source(pcgrcode);
 
+-- Sequencer capability reference (static lookup seeded from 7.resources/Sequencer_type.csv)
+CREATE TABLE IF NOT EXISTS mdx.sequencer_type (
+  instrument VARCHAR(150) PRIMARY KEY,
+  run_setup VARCHAR(200),
+  standalone_bcl2fastq_or_bssh_fastq_generation VARCHAR(200),
+  standalone_bcl_convert VARCHAR(200)
+);
+
+-- UDI index lookup (static lookup seeded from 7.resources/UDI_ids.csv)
+CREATE TABLE IF NOT EXISTS mdx.udi_ids (
+  index_id VARCHAR(50) PRIMARY KEY,
+  p7_index VARCHAR(100),
+  p5_index_reverse_complement VARCHAR(100),
+  p5_index VARCHAR(100)
+);
+
 -- Variant Panels (vpanels)
 CREATE TABLE IF NOT EXISTS mdx.vpanels (
   id           BIGSERIAL PRIMARY KEY,
@@ -952,6 +968,95 @@ def _seed_epic_specimen_source(conn) -> None:
         )
 
 
+def _seed_sequencer_type(conn) -> None:
+    """Seed mdx.sequencer_type from local CSV if present."""
+    import csv
+    csv_path = ROOT / "7.resources" / "Sequencer_type.csv"
+    if not csv_path.exists():
+        return
+    rows = []
+    with csv_path.open("r", newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        for r in reader:
+            instrument = (r.get("Instrument") or "").strip()
+            run_setup = (r.get("Run setup") or "").strip() or None
+            standalone_fastq = (r.get("Standalone bcl2fastq or BSSH FASTQ Generation") or "").strip() or None
+            standalone_bcl_convert = (r.get("Standalone BCL Convert") or "").strip() or None
+            if not instrument:
+                continue
+            rows.append(
+                {
+                    "instrument": instrument,
+                    "run_setup": run_setup,
+                    "standalone_fastq": standalone_fastq,
+                    "standalone_bcl_convert": standalone_bcl_convert,
+                }
+            )
+    if not rows:
+        return
+    for r in rows:
+        conn.execute(
+            text(
+                """
+                INSERT INTO mdx.sequencer_type (
+                  instrument,
+                  run_setup,
+                  standalone_bcl2fastq_or_bssh_fastq_generation,
+                  standalone_bcl_convert
+                )
+                VALUES (:instrument, :run_setup, :standalone_fastq, :standalone_bcl_convert)
+                ON CONFLICT (instrument)
+                DO UPDATE SET run_setup = EXCLUDED.run_setup,
+                              standalone_bcl2fastq_or_bssh_fastq_generation = EXCLUDED.standalone_bcl2fastq_or_bssh_fastq_generation,
+                              standalone_bcl_convert = EXCLUDED.standalone_bcl_convert
+                """
+            ),
+            r,
+        )
+
+
+def _seed_udi_ids(conn) -> None:
+    """Seed mdx.udi_ids from local CSV if present."""
+    import csv
+    csv_path = ROOT / "7.resources" / "UDI_ids.csv"
+    if not csv_path.exists():
+        return
+    rows = []
+    with csv_path.open("r", newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        for r in reader:
+            index_id = (r.get("Index ID") or "").strip()
+            p7_index = (r.get("P7 Index") or "").strip() or None
+            p5_index_rc = (r.get("P5 Index Reverse Complement") or "").strip() or None
+            p5_index = (r.get("P5 Index") or "").strip() or None
+            if not index_id:
+                continue
+            rows.append(
+                {
+                    "index_id": index_id,
+                    "p7_index": p7_index,
+                    "p5_index_rc": p5_index_rc,
+                    "p5_index": p5_index,
+                }
+            )
+    if not rows:
+        return
+    for r in rows:
+        conn.execute(
+            text(
+                """
+                INSERT INTO mdx.udi_ids (index_id, p7_index, p5_index_reverse_complement, p5_index)
+                VALUES (:index_id, :p7_index, :p5_index_rc, :p5_index)
+                ON CONFLICT (index_id)
+                DO UPDATE SET p7_index = EXCLUDED.p7_index,
+                              p5_index_reverse_complement = EXCLUDED.p5_index_reverse_complement,
+                              p5_index = EXCLUDED.p5_index
+                """
+            ),
+            r,
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Initialize MarsGenLab demo database")
     parser.add_argument(
@@ -1005,6 +1110,8 @@ def main() -> None:
             {"email": admin_email, "ph": hash_password(admin_password)},
         )
         _seed_epic_specimen_source(conn)
+        _seed_sequencer_type(conn)
+        _seed_udi_ids(conn)
 
         # Rebuild test dataset from a samplesheet if explicitly provided.
         # Teaching note:

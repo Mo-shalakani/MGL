@@ -3,6 +3,10 @@ MultiQC_data/
 qc-coverage-data/
 runs/
 
+# Python cache / bytecode
+__pycache__/
+*.py[cod]
+
 .DS_Store
 
 runfolder*.csv
