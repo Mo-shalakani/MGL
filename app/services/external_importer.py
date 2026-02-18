@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 """
-Germline importer service
+External Reporter importer service
 
 Teaching note:
-- Encapsulates the logic to push a completed germline pool to the external
-  Reporter API. Supports a dry-run mode that writes the JSON body used for
-  add_new_run into the 001.reports tree so you can review it without making
+- Encapsulates the logic to push a completed pool (germline or somatic) to the
+  external Reporter API. Supports a dry-run mode that writes the JSON body used
+  for add_new_run into the 001.reports tree so you can review it without making
   external calls.
 - Keeps network IO, payload building, and DB writes separated for clarity.
 """
@@ -16,7 +16,7 @@ import os
 from dataclasses import dataclass
 from datetime import timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import requests
 from sqlalchemy import text
@@ -34,7 +34,7 @@ class ImportResult:
     external_run_id: Optional[str] = None
     error: Optional[str] = None
     samples_total: int = 0
-    samples_with_trial: int = 0
+    samples_with_vpanel: int = 0
 
 
 def _choose_sample_id(row: dict) -> str:
@@ -63,7 +63,22 @@ def _vpanel_label(row: dict) -> str:
             label = txt
         else:
             label = txt or (name + ("v" + ver if ver else ""))
-    return re.sub(r"\s+", "", label)
+    label = re.sub(r"\s+", "", label)
+
+    return label
+
+
+def _somatic_panel_v3(value: str) -> Optional[str]:
+    """Return forced v3 panel token for somatic exports when recognized."""
+    import re
+    val = (value or "").strip()
+    if not val:
+        return None
+    m = re.search(r"(?i)\b(rmh200solid|haemonc)(?:v[\d.]+)?\b", val)
+    if not m:
+        return None
+    base = m.group(1).lower()
+    return "RMH200Solidv3" if base == "rmh200solid" else "Haemoncv3"
 
 
 def _iso_date(date_val) -> str:
@@ -103,51 +118,18 @@ def _login(base: str, username: str, password: str, timeout: int) -> str:
     raise RuntimeError("Login succeeded but token not found in response")
 
 
-def _resolve_trial_ids(base: str, token: Optional[str], timeout: int, labels: List[str]) -> Dict[str, Optional[str]]:
-    """Resolve external vpanel ids (trial_id) by label using /vpanels?name="Label".
-
-    Returns a mapping {label: trial_id or None}.
-    """
-    headers = {"Accept": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    out: Dict[str, Optional[str]] = {}
-    for label in labels:
-        try:
-            url = base.rstrip("/") + "/vpanels"
-            # 1) First try plain name (no quotes)
-            resp1 = requests.get(url, params={"name": label}, headers=headers, timeout=timeout)
-            resp1.raise_for_status()
-            arr = resp1.json() if resp1.content else []
-            vid: Optional[str] = None
-            if isinstance(arr, list) and arr:
-                match = next((x for x in arr if (x.get("name") or "") == label), None)
-                rec = match or arr[0]
-                val = rec.get("id")
-                vid = str(val) if val is not None else None
-            # 2) If not found, try raw-quoted pattern name="Label" (no percent-encoding)
-            if not vid:
-                qurl = f"{url}?name=\"{label}\""
-                resp2 = requests.get(qurl, headers=headers, timeout=timeout)
-                resp2.raise_for_status()
-                arr2 = resp2.json() if resp2.content else []
-                if isinstance(arr2, list) and arr2:
-                    match2 = next((x for x in arr2 if (x.get("name") or "") == label), None)
-                    rec2 = match2 or arr2[0]
-                    val2 = rec2.get("id")
-                    vid = str(val2) if val2 is not None else None
-            out[label] = vid
-        except Exception:
-            out[label] = None
-    return out
-
-
-def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int]) -> ImportResult:
-    """Main entry: import a completed germline pool to external Reporter.
+def _import_pool_for_external(
+    pool_id: int,
+    pool_code: str,
+    user_id: Optional[int],
+    *,
+    action_prefix: str,
+    pipeline_value: str,
+) -> ImportResult:
+    """Main entry: import a completed pool to external Reporter.
 
     Behavior:
     - Loads run and sample details from DB.
-    - Resolves trial_id per sample from external vpanel endpoint.
     - In dry-run: writes JSON payload to file and audits; no POST.
     - In live mode: performs POST /add_new_run, updates per-sample last-import fields, audits summary.
     """
@@ -156,6 +138,7 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
     reports_root.mkdir(parents=True, exist_ok=True)
 
     with SessionLocal() as db:
+        is_somatic_import = action_prefix == "somatic"
         # Load run (most recent for this pool)
         run = db.execute(
             text(
@@ -165,10 +148,10 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         ).mappings().first()
         if not run:
             # Audit and bail
-            det = json.dumps({"action": "germline_import", "ok": False, "reason": "no_run_for_pool"})
+            det = json.dumps({"action": f"{action_prefix}_import", "ok": False, "reason": "no_run_for_pool"})
             db.execute(
-                text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'germline_import_error', CAST(:det AS jsonb))"),
-                {"uid": user_id, "pid": pool_id, "det": det},
+                text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, :act, CAST(:det AS jsonb))"),
+                {"uid": user_id, "pid": pool_id, "act": f"{action_prefix}_import_error", "det": det},
             )
             db.commit()
             return ImportResult(ok=False, pool_code=pool_code, run_name="", error="No run found for pool")
@@ -176,12 +159,13 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         run_name = run.get("run_name") or pool_code
         set_up_date = _iso_date(run.get("set_up_date"))
 
-        # Load samples with vpanel info
+        # Load samples with vpanel and target_bed info
         rows = db.execute(
             text(
                 """
                 SELECT s.id, s.molecular_sample_id, s.ngs_sample_name, s.sample_name_t, s.sample_name_n,
                        s.tumour_type, s.tumour_content, s.coverage, s.min_freq, s.min_alt, s.amp, s.del,
+                       s.target_bed,
                        s.vpanel AS vpanel_text, s.vpanel_id,
                        vp.name AS vp_name, vp.version AS vp_version
                 FROM mdx.samples s
@@ -193,51 +177,46 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
             {"pid": pool_id},
         ).mappings().all()
 
-        # Build label set, resolve trial ids (do network lookups also in dry-run for fidelity)
-        labels = sorted({(_vpanel_label(r) or "").strip() for r in rows if r})
-        label_to_trial: Dict[str, Optional[str]] = {}
-
         token: Optional[str] = None
-        do_network = True  # allow lookups in dry-run; skip only the final POST
-        if do_network:
-            try:
-                token = _login(settings.external_api_base_url, settings.external_api_username, settings.external_api_password, settings.external_api_timeout_seconds)
-            except Exception:
-                token = None
-            if labels:
-                label_to_trial = _resolve_trial_ids(settings.external_api_base_url, token, settings.external_api_timeout_seconds, labels)
+        try:
+            token = _login(
+                settings.external_api_base_url,
+                settings.external_api_username,
+                settings.external_api_password,
+                settings.external_api_timeout_seconds,
+            )
+        except Exception:
+            token = None
 
         # Build request body for add_new_run
         body_samples: List[Dict[str, Any]] = []
-        samples_with_trial = 0
-        missing: List[Dict[str, Any]] = []
+        samples_with_vpanel = 0
         plan_samples: List[Dict[str, Any]] = []
-        import re as _rebase
         for r in rows:
             sid = _choose_sample_id(r)
             vlabel = _vpanel_label(r)
-            trial_id = (label_to_trial.get(vlabel) if vlabel else None)
-            # Special-case: if the vpanel represents an allowed panel not stored externally,
-            # set trial_id to 0 and treat as resolved.
-            base_lbl = _rebase.sub(r"v\d.*$", "", vlabel or "", flags=_rebase.I)
-            base_norm = (base_lbl or "").strip().lower()
-            if (not trial_id) and base_norm in {"rmh200solid", "haemonc"}:
-                trial_id = "0"
-            if trial_id:
-                samples_with_trial += 1
-            else:
-                missing.append({
+            target_bed = (r.get("target_bed") or "").strip()
+            # Somatic-only normalization rule requested by operations:
+            # - Normalize target_bed independently from the target_bed value.
+            # - Normalize vpanel only when the original vpanel itself indicates
+            #   RMH200Solid/Haemonc.
+            if is_somatic_import:
+                forced_bed = _somatic_panel_v3(target_bed)
+                if forced_bed:
+                    target_bed = forced_bed
+                forced_vpanel = _somatic_panel_v3(vlabel)
+                if forced_vpanel:
+                    vlabel = forced_vpanel
+            if vlabel:
+                samples_with_vpanel += 1
+            plan_samples.append(
+                {
                     "sample": sid,
                     "ngs_sample_name": r.get("ngs_sample_name") or sid,
-                    "vpanel_label": vlabel,
-                })
-            plan_samples.append({
-                "sample": sid,
-                "ngs_sample_name": r.get("ngs_sample_name") or sid,
-                "vpanel_label": vlabel,
-                "trial_id": (str(trial_id) if trial_id is not None else None),
-                "method": ("special_case" if base_norm in {"rmh200solid", "haemonc"} else "lookup"),
-            })
+                    "vpanel": vlabel or None,
+                    "target_bed": target_bed or None,
+                }
+            )
             item: Dict[str, Any] = {
                 "molecular_sample_id": sid,
                 "ngs_sample_name": r.get("ngs_sample_name") or sid,
@@ -249,118 +228,88 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
                 "min_freq": float(r.get("min_freq") or 0.01),
                 "min_alt": int(r.get("min_alt") or 5),
                 "CNV_threshold": 2,
+                "target_bed": target_bed or None,
+                "vpanel": vlabel or None,
             }
             # Always include CNV amplitude/deletion with defaults if DB values are missing
             amp_val = r.get("amp")
             del_val = r.get("del")
             item["amp"] = (float(amp_val) if amp_val is not None else 2.5)
             item["del"] = (float(del_val) if del_val is not None else 0.5)
-            if trial_id is not None:
-                item["trial_id"] = str(trial_id)
             body_samples.append(item)
 
         req_body = {
             "run_name": run_name,
             "set_up_date": set_up_date,
             "ngs_pool_id": pool_code,
-            "pipeline": settings.germline_import_pipeline_value,
+            "pipeline": pipeline_value,
             "panel_id": settings.external_panel_id,
             "analysed": settings.external_analysed_value,
+            # Default genome build for all external imports.
+            # Keep explicit in payload so downstream API behavior is deterministic.
+            "genomes": "hg38",
             "samples": body_samples,
         }
 
         # Write audit start + per-sample plan
         start_det = json.dumps({
-            "action": "germline_import_start",
+            "action": f"{action_prefix}_import_start",
             "pool_code": pool_code,
             "run_name": run_name,
             "samples": len(body_samples),
             "dry_run": bool(settings.external_api_dry_run),
         })
         db.execute(
-            text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, 'germline_import_start', CAST(:det AS jsonb))"),
-            {"uid": user_id, "pid": pool_id, "det": start_det},
+            text("INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'pool', :pid, :act, CAST(:det AS jsonb))"),
+            {"uid": user_id, "pid": pool_id, "act": f"{action_prefix}_import_start", "det": start_det},
         )
+        # Keep plan audit compact; full per-sample detail is emitted only on failures.
         plan_det = json.dumps({
-            "action": "germline_import_plan",
+            "action": f"{action_prefix}_import_plan",
             "pool_code": pool_code,
             "run_name": run_name,
-            "samples": plan_samples,
+            "samples_total": len(plan_samples),
+            "samples_with_vpanel": samples_with_vpanel,
         })
         db.execute(
-            text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_plan', CAST(:det AS jsonb))"),
-            {"pid": pool_id, "det": plan_det},
+            text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, :act, CAST(:det AS jsonb))"),
+            {"pid": pool_id, "act": f"{action_prefix}_import_plan", "det": plan_det},
         )
         db.commit()
 
-        # If any trial_id lookups failed: record fatal and stop (do not POST)
-        if missing:
-            miss_det = json.dumps({
-                "action": "germline_import_failed_trial_lookup",
-                "pool_code": pool_code,
-                "run_name": run_name,
-                "missing": missing,
-                "resolved_count": samples_with_trial,
-                "total": len(body_samples),
-            })
-            db.execute(
-                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_failed_trial_lookup', CAST(:det AS jsonb))"),
-                {"pid": pool_id, "det": miss_det},
-            )
-            db.commit()
-            # In dry-run mode, still write the JSON so the payload can be inspected
-            ts = __import__("datetime").datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%SZ")
-            out_fp = reports_root / f"{run_name}__add_new_run__{ts}.json"
-            try:
-                with out_fp.open("w", encoding="utf-8") as fh:
-                    json.dump(req_body, fh, indent=2, ensure_ascii=False)
-            except Exception:
-                out_fp = None
-            det = json.dumps({
-                "action": "germline_import_dry_run" if settings.external_api_dry_run else "germline_import_aborted",
-                "pool_code": pool_code,
-                "run_name": run_name,
-                "file_path": (str(out_fp) if out_fp else None),
-                "samples": len(body_samples),
-                "samples_with_trial": samples_with_trial,
-                "aborted": True,
-                "reason": "missing_trial_ids",
-            })
-            db.execute(
-                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_summary', CAST(:det AS jsonb))"),
-                {"pid": pool_id, "det": det},
-            )
-            db.commit()
-            return ImportResult(
-                ok=False,
-                pool_code=pool_code,
-                run_name=run_name,
-                file_path=(str(out_fp) if out_fp else None),
-                samples_total=len(body_samples),
-                samples_with_trial=samples_with_trial,
-                error="missing_trial_ids",
-            )
-
-        # Dry-run: write JSON to file and audit
         ts = __import__("datetime").datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%SZ")
         out_fp = reports_root / f"{run_name}__add_new_run__{ts}.json"
-        if settings.external_api_dry_run:
+        # Always write request JSON (even in live mode or on failures)
+        try:
             with out_fp.open("w", encoding="utf-8") as fh:
                 json.dump(req_body, fh, indent=2, ensure_ascii=False)
+        except Exception:
+            # Non-fatal: proceed without blocking external submission
+            pass
+
+        # Dry-run: write JSON to file and audit
+        if settings.external_api_dry_run:
             det = json.dumps({
-                "action": "germline_import_dry_run",
+                "action": f"{action_prefix}_import_dry_run",
                 "pool_code": pool_code,
                 "run_name": run_name,
                 "file_path": str(out_fp),
                 "samples": len(body_samples),
-                "samples_with_trial": samples_with_trial,
+                "samples_with_vpanel": samples_with_vpanel,
             })
             db.execute(
-                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_dry_run', CAST(:det AS jsonb))"),
-                {"pid": pool_id, "det": det},
+                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, :act, CAST(:det AS jsonb))"),
+                {"pid": pool_id, "act": f"{action_prefix}_import_dry_run", "det": det},
             )
             db.commit()
-            return ImportResult(ok=True, pool_code=pool_code, run_name=run_name, file_path=str(out_fp), samples_total=len(body_samples), samples_with_trial=samples_with_trial)
+            return ImportResult(
+                ok=True,
+                pool_code=pool_code,
+                run_name=run_name,
+                file_path=str(out_fp),
+                samples_total=len(body_samples),
+                samples_with_vpanel=samples_with_vpanel,
+            )
 
         # Live mode: POST add_new_run
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -380,13 +329,11 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
         try:
             if ok:
                 for r in rows:
-                    vlabel = _vpanel_label(r)
-                    trial_id = (label_to_trial.get(vlabel) if vlabel else None)
                     db.execute(
                         text(
                             "UPDATE mdx.samples SET last_import_trial_id = :tid, last_imported_at = NOW(), last_import_status = :st, last_import_external_run_id = :rid, status = 'imported'::sample_status WHERE id = :sid"
                         ),
-                        {"tid": (int(trial_id) if (trial_id and trial_id.isdigit()) else None), "st": "ok", "rid": external_run_id, "sid": int(r.get("id"))},
+                        {"tid": None, "st": "ok", "rid": external_run_id, "sid": int(r.get("id"))},
                     )
                 db.commit()
             else:
@@ -402,35 +349,84 @@ def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int
 
         # Audit response summary
         det = json.dumps({
-            "action": "germline_import_submit",
+            "action": f"{action_prefix}_import_submit",
             "pool_code": pool_code,
             "run_name": run_name,
             "ok": ok,
             "status": resp.status_code,
             "external_run_id": external_run_id,
+            "samples_total": len(body_samples),
             "response": (rj if isinstance(rj, dict) else {"body": rj})
         })
         db.execute(
-            text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_summary', CAST(:det AS jsonb))"),
-            {"pid": pool_id, "det": det},
+            text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, :act, CAST(:det AS jsonb))"),
+            {"pid": pool_id, "act": f"{action_prefix}_import_summary", "det": det},
         )
         db.commit()
 
         # Per-sample result echo (mirrors plan; external API does not return per-sample statuses)
         try:
-            res_det = json.dumps({
-                "action": "germline_import_result",
+            res_obj: Dict[str, Any] = {
+                "action": f"{action_prefix}_import_result",
                 "pool_code": pool_code,
                 "run_name": run_name,
                 "ok": ok,
-                "samples": plan_samples,
-            })
+                "samples_total": len(body_samples),
+            }
+            # Emit bulky per-sample payload only when import fails.
+            if not ok:
+                res_obj["samples"] = plan_samples
+            res_det = json.dumps(res_obj)
             db.execute(
-                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, 'germline_import_result', CAST(:det AS jsonb))"),
-                {"pid": pool_id, "det": res_det},
+                text("INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) VALUES ('pool', :pid, :act, CAST(:det AS jsonb))"),
+                {"pid": pool_id, "act": f"{action_prefix}_import_result", "det": res_det},
             )
             db.commit()
         except Exception:
             db.rollback()
 
-        return ImportResult(ok=ok, pool_code=pool_code, run_name=run_name, external_run_id=external_run_id, samples_total=len(body_samples), samples_with_trial=samples_with_trial, error=None if ok else f"HTTP {resp.status_code}")
+        return ImportResult(
+            ok=ok,
+            pool_code=pool_code,
+            run_name=run_name,
+            external_run_id=external_run_id,
+            samples_total=len(body_samples),
+            samples_with_vpanel=samples_with_vpanel,
+            error=None if ok else f"HTTP {resp.status_code}",
+        )
+
+
+def import_germline_for_pool(pool_id: int, pool_code: str, user_id: Optional[int]) -> ImportResult:
+    """Import a completed germline pool to external Reporter."""
+    settings = get_settings()
+    return _import_pool_for_external(
+        pool_id,
+        pool_code,
+        user_id,
+        action_prefix="germline",
+        pipeline_value=settings.germline_import_pipeline_value,
+    )
+
+
+def import_somatic_for_pool(pool_id: int, pool_code: str, user_id: Optional[int]) -> ImportResult:
+    """Import a completed somatic pool to external Reporter."""
+    settings = get_settings()
+    return _import_pool_for_external(
+        pool_id,
+        pool_code,
+        user_id,
+        action_prefix="somatic",
+        pipeline_value=settings.somatic_import_pipeline_value,
+    )
+
+
+def import_cfdna_for_pool(pool_id: int, pool_code: str, user_id: Optional[int]) -> ImportResult:
+    """Import a completed cfDNA pool to external Reporter."""
+    settings = get_settings()
+    return _import_pool_for_external(
+        pool_id,
+        pool_code,
+        user_id,
+        action_prefix="cfdna",
+        pipeline_value=settings.cfdna_import_pipeline_value,
+    )

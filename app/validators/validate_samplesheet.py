@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Callable
 import re
+from ..vpanel_labels import base_from_allowed_panel_label
 
 
 class SamplesheetValidator:
@@ -169,7 +170,13 @@ class SamplesheetValidator:
             elif not is_special_vp:
                 key = _resolve_key(vpanel_val)
                 allowed = set(self.vpanel_allowed_map.get(key or "", []))
-                if bed_canon not in allowed:
+                # Normalize allowed_panels entries to base names (strip version suffix).
+                allowed_bases = {
+                    base_from_allowed_panel_label(a) or str(a)
+                    for a in allowed
+                    if a is not None
+                }
+                if bed_canon not in allowed_bases:
                     errors.append("target_bed_not_allowed")
 
         if not self.validate_numeric(row.get("tumour_content", "")):

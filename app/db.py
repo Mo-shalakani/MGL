@@ -60,6 +60,9 @@ def get_db() -> Generator[Session, None, None]:
         # Safety: ensure search_path even if connect args are skipped in some envs
         db.execute(text("SET search_path TO mdx, public;"))
         yield db
+    except Exception:
+        # Ensure the connection is returned to a clean state for pooling.
+        db.rollback()
+        raise
     finally:
         db.close()
-

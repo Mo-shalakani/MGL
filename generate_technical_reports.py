@@ -221,11 +221,12 @@ def main():
                     "vpanel": vpanel,
                     "genelist_ok": True,
                     "returncode": rc,
-                    # Keep per-sample logs small
-                    "stdout": (proc.stdout or "")[-1000:],
-                    "stderr": (proc.stderr or "")[-1000:],
                 }
             )
+            # Keep successful audit rows compact; include logs only on failure.
+            if rc != 0 and results:
+                results[-1]["stdout"] = (proc.stdout or "")[-1000:]
+                results[-1]["stderr"] = (proc.stderr or "")[-1000:]
         except Exception as e:
             fail += 1
             sys.stderr.write("[EXCEPTION] {}: {}\n".format(sid, e))

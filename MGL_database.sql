@@ -247,6 +247,14 @@ CREATE TABLE IF NOT EXISTS panel_fail_reports (
 );
 CREATE INDEX IF NOT EXISTS panel_fail_reports_panel_idx ON panel_fail_reports(panel_id);
 
+-- Epic specimen source mapping (Epic ID -> PCGR code + description)
+CREATE TABLE IF NOT EXISTS epic_specimen_source (
+  specimen_source_id INTEGER PRIMARY KEY,
+  specimen_source_description VARCHAR(300),
+  pcgrcode VARCHAR(100)
+);
+CREATE INDEX IF NOT EXISTS epic_specimen_source_pcgr_idx ON epic_specimen_source(pcgrcode);
+
 -- === Variant Panels (vpanels) ==============================================
 -- Teaching note:
 -- - A "vpanel" is a named set of genes with an associated VAF threshold
@@ -259,7 +267,7 @@ CREATE TABLE IF NOT EXISTS vpanels (
   vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,  -- expressed as 0..1
   active       BOOLEAN NOT NULL DEFAULT TRUE,
   genes        TEXT[] NOT NULL DEFAULT '{}'::text[],  -- single array of genes per vpanel
-  allowed_panels TEXT[] NOT NULL DEFAULT '{}'::text[], -- subset of {RMH200Solid, Haemonc}
+  allowed_panels TEXT[] NOT NULL DEFAULT '{}'::text[], -- allow base or versioned labels (e.g., RMH200Solidv1.3)
   created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -277,11 +285,11 @@ BEGIN
   ) THEN
     EXECUTE 'ALTER TABLE vpanels ADD CONSTRAINT vpanels_genes_presence CHECK (cardinality(genes) >= 1)';
   END IF;
-  IF NOT EXISTS (
+  -- Drop legacy subset constraint; allowed_panels may now include versioned labels.
+  IF EXISTS (
     SELECT 1 FROM pg_constraint WHERE conname = 'vpanels_allowed_subset'
   ) THEN
-    EXECUTE 'ALTER TABLE vpanels ADD CONSTRAINT vpanels_allowed_subset ' ||
-            'CHECK (allowed_panels <@ ARRAY[''RMH200Solid'',''Haemonc'']::text[])';
+    EXECUTE 'ALTER TABLE vpanels DROP CONSTRAINT vpanels_allowed_subset';
   END IF;
 END$$;
 

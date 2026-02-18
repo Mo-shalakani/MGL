@@ -136,6 +136,10 @@ class Settings:
     #   external reporting application. Dry-run writes the constructed JSON to
     #   a file under 001.reports/<Pool>/imports/ without performing the POST.
     germline_import_enabled: bool = os.getenv("GERMLINE_IMPORT_ENABLED", "true").lower() == "true"
+    # Optional: enable somatic imports to the same external API (runs alongside tech reports)
+    somatic_import_enabled: bool = os.getenv("SOMATIC_IMPORT_ENABLED", "true").lower() == "true"
+    # Optional: enable cfDNA imports to the same external API (API export only, no report generation)
+    cfdna_import_enabled: bool = os.getenv("CFDNA_IMPORT_ENABLED", "true").lower() == "true"
     external_api_base_url: str = os.getenv(
         "EXTERNAL_API_BASE_URL",
         "https://marsgenreporter-test.icr.ac.uk",
@@ -143,9 +147,11 @@ class Settings:
     external_api_username: str = os.getenv("EXTERNAL_API_USER", "mgl@icr.ac.uk")
     external_api_password: str = os.getenv("EXTERNAL_API_PASSWORD", "MarsGenLab2026")
     external_api_timeout_seconds: int = int(os.getenv("EXTERNAL_API_TIMEOUT_SECONDS", "20"))
-    external_api_dry_run: bool = os.getenv("EXTERNAL_API_DRY_RUN", "true").lower() == "true"
+    external_api_dry_run: bool = os.getenv("EXTERNAL_API_DRY_RUN", "false").lower() == "true"
     # Constant mappings required by the external API
     germline_import_pipeline_value: str = os.getenv("GERMLINE_IMPORT_PIPELINE_VALUE", "fullanalysis")
+    somatic_import_pipeline_value: str = os.getenv("SOMATIC_IMPORT_PIPELINE_VALUE", "fullanalysis")
+    cfdna_import_pipeline_value: str = os.getenv("CFDNA_IMPORT_PIPELINE_VALUE", "fullanalysis")
     external_panel_id: int = int(os.getenv("EXTERNAL_PANEL_ID", "11"))
     external_analysed_value: int = int(os.getenv("EXTERNAL_ANALYSED_VALUE", "1000"))
 

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..config import get_settings
+from ..vpanel_labels import canonical_allowed_panel_label_versioned, parse_allowed_panel_label
 from pydantic import BaseModel, Field
 import re
 
@@ -118,31 +119,61 @@ def create_vpanel(
 
     # No code usage in new model; ignore raw_code if provided
 
-    # Normalize allowed_panels up-front (optional)
+    # Normalize allowed_panels up-front (optional).
+    # Teaching note: require versioned labels like "RMH200Solidv1.3" to pin reference builds.
     aps: list[str] = []
     if body.allowed_panels is not None:
-        allowed_map = {"rmh200solid": "RMH200Solid", "rmh200": "RMH200Solid", "haemonc": "Haemonc"}
         for ap in body.allowed_panels:
-            key = (ap or "").strip().lower()
-            if key not in allowed_map:
-                raise HTTPException(status_code=422, detail=f"invalid allowed_panels entry: {ap}")
-            canon = allowed_map[key]
+            canon = canonical_allowed_panel_label_versioned(ap)
+            if not canon:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"invalid allowed_panels entry (version required): {ap}",
+                )
             if canon not in aps:
                 aps.append(canon)
 
     # Validate genes against selected allowed panels (if provided). Every gene
-    # must exist in the corresponding master panel(s) latest definition.
+    # must exist in the corresponding master panel(s), pinned by version.
+    warnings: list[str] = []
     if aps:
         problems: list[str] = []
+        aps_ok: list[str] = []
         for label in aps:
-            row = db.execute(text("SELECT genes FROM mdx.vpanels WHERE name = :n ORDER BY version DESC LIMIT 1"), {"n": label}).mappings().first()
-            canon = set((row.get("genes") or [])) if row else set()
-            canon = {str(g).strip().upper() for g in canon if g}
-            missing = [g for g in norm_genes if g not in canon]
-            if missing:
-                problems.append(f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
+            parsed = parse_allowed_panel_label(label)
+            if not parsed:
+                problems.append(f"{label}: invalid label")
+                continue
+            if not parsed.version:
+                problems.append(f"{label}: version required")
+                continue
+            rows = db.execute(
+                text("SELECT version, genes FROM mdx.vpanels WHERE name = :n AND version = :v LIMIT 1"),
+                {"n": parsed.base, "v": parsed.version},
+            ).mappings().all()
+            if not rows:
+                warnings.append(f"{label}: no master panel found")
+                continue
+
+            matched = False
+            for r in rows:
+                canon = set((r.get("genes") or []))
+                canon = {str(g).strip().upper() for g in canon if g}
+                missing = [g for g in norm_genes if g not in canon]
+                if not missing:
+                    matched = True
+                    break
+            if not matched:
+                warnings.append(
+                    f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}"
+                )
+            else:
+                aps_ok.append(label)
         if problems:
             raise HTTPException(status_code=422, detail="; ".join(problems))
+        if not aps_ok:
+            raise HTTPException(status_code=422, detail="; ".join(warnings) if warnings else "No allowed_panels matched")
+        aps = aps_ok
 
     # Derive version and base name
     import re as _re
@@ -207,7 +238,10 @@ def create_vpanel(
 
     # Return the created vpanel
     row = db.execute(text("SELECT v.id, v.name AS name, v.version, v.vaf, v.active, v.genes, v.allowed_panels, v.updated_at FROM mdx.vpanels v WHERE v.id = :id"), {"id": vp_id}).mappings().first()
-    return dict(row)
+    resp = dict(row)
+    if warnings:
+        resp["warnings"] = warnings
+    return resp
 
 
 class VPanelActiveUpdate(BaseModel):

@@ -160,14 +160,12 @@
                     <div>
                       <label class="label">Allowed Panels</label>
                       <div style="display:flex; gap:12px; align-items:center; padding-top:6px;">
-                        <label style="display:flex; gap:6px; align-items:center;">
-                          <input type="checkbox" name="allowed_panels" value="RMH200Solid" />
-                          <span>RMH200Solid</span>
-                        </label>
-                        <label style="display:flex; gap:6px; align-items:center;">
-                          <input type="checkbox" name="allowed_panels" value="Haemonc" />
-                          <span>Haemonc</span>
-                        </label>
+                        {% for opt in allowed_panel_choices or [] %}
+                          <label style="display:flex; gap:6px; align-items:center;">
+                            <input type="checkbox" name="allowed_panels" value="{{ opt.value }}" />
+                            <span>{{ opt.label }}</span>
+                          </label>
+                        {% endfor %}
                       </div>
                     </div>
                     <div style="grid-column: 1 / -1; display:flex; gap:8px; align-items:center;">
@@ -177,6 +175,7 @@
                   </div>
                 </form>
                 <p class="muted" style="margin-top:8px">Teaching note: vpanels store genes as a single array. VAF is 0..1.</p>
+                <p class="muted">Tip: choose a versioned allowed panel to pin a reference build (e.g., hg19 vs hg38).</p>
               </div>
             </div>
           </div>
