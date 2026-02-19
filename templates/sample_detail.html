@@ -3,24 +3,23 @@
 {% block body %}
   <p><a href="/pools/{{ sample.pool_id }}">← Back to Pool</a></p>
 
-  <section class="card" style="margin-top: 10px;">
-    <div class="card__header">
-      <h2 class="card__title">Sample {{ sample.id }} — {{ sample.ngs_sample_name or sample.molecular_sample_id or 'Unnamed' }}</h2>
-      <p class="muted">Run: {{ sample.run_name or '-' }} · VPanel: {{ sample.vpanel or '-' }} · Target Bed: {{ sample.target_bed or '-' }}</p>
-    </div>
-    <div class="card__body">
+  {% import "_ui.html" as mdui %}
+  {% set s_title = "Sample " ~ sample.id ~ " — " ~ (sample.ngs_sample_name or sample.molecular_sample_id or "Unnamed") %}
+  {% set s_sub = "Run: " ~ (sample.run_name or '-') ~ " · VPanel: " ~ (sample.vpanel or '-') ~ " · Target Bed: " ~ (sample.target_bed or '-') %}
+
+  {% call mdui.md_card(title=s_title, subtitle=s_sub, classes="md-card--hero") %}
       <table class="table">
         <tbody>
           <tr>
             <th>Origin</th>
             <td>
               <form method="post" action="/samples/{{ sample.id }}/origin" style="display:inline;">
-                <select name="origin" class="input" style="min-width: 7.5rem;">
+                <select name="origin" class="md-input" style="min-width: 7.5rem;">
                   <option value="clinical" {% if not sample.external %}selected{% endif %}>Clinical</option>
                   <option value="technical" {% if sample.external %}selected{% endif %}>Technical</option>
                 </select>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                <button class="btn btn--small" type="submit">Update</button>
+                {{ mdui.md_button("Update", type="submit", size="sm") }}
               </form>
             </td>
           </tr>
@@ -34,30 +33,24 @@
           <tr><th>Updated</th><td class="muted">{{ sample.updated_at | fmt_dt }}</td></tr>
         </tbody>
       </table>
-    </div>
-  </section>
+  {% endcall %}
 
-  <section class="card" style="margin-top: 16px;">
-    <div class="card__header">
-      <h3 class="card__title">QC</h3>
-      <p class="muted">Set PASS or FAIL and optionally add notes.</p>
-    </div>
-    <div class="card__body">
+  {% call mdui.md_card(title="QC", subtitle="Set PASS or FAIL and optionally add notes.") %}
       {% set current = latest_qc.qc_outcome if latest_qc else 'pass' %}
       <form method="post" action="/samples/{{ sample.id }}/qc" onsubmit="this.querySelector('input[name=csrf_token]').value = (document.cookie.match('(?:^|; )csrf_token=([^;]*)')||[])[1];">
-        <div class="field">
-          <label class="label">Outcome</label>
-          <select class="input" name="outcome">
+        <div class="md-field">
+          <label class="md-label">Outcome</label>
+          <select class="md-input" name="outcome">
             <option value="pass" {% if current == 'pass' %}selected{% endif %}>PASS</option>
             <option value="fail" {% if current == 'fail' %}selected{% endif %}>FAIL</option>
           </select>
         </div>
-        <div class="field">
-          <label class="label">Notes (optional)</label>
-          <input class="input" type="text" name="notes" placeholder="Add a note for audit" />
+        <div class="md-field">
+          <label class="md-label">Notes (optional)</label>
+          <input class="md-input" type="text" name="notes" placeholder="Add a note for audit" />
         </div>
         <input type="hidden" name="csrf_token" value="" />
-        <button class="btn" type="submit">Save QC</button>
+        {{ mdui.md_button("Save QC", type="submit") }}
       </form>
 
       {% if latest_qc %}
@@ -69,8 +62,7 @@
       {% else %}
         <p class="muted" style="margin-top:10px;">No QC events yet. Defaults to PASS.</p>
       {% endif %}
-    </div>
-  </section>
+  {% endcall %}
 
   {% set has_mqc = mqc_stats is not none %}
   {% set has_cov = qc_cov is not none %}
@@ -83,16 +75,12 @@
     'Number of duplicate marked reads pct',
     'Number of unique & mapped reads (excl. duplicate marked reads) pct'
   ] %}
-  <section class="card" style="margin-top: 16px;">
-    <div class="card__header">
-      <div class="card__title">QC</div>
-      <div class="tabs" style="margin-top:8px;">
-        <button id="tab-key" class="tab tab--active" type="button" onclick="qcShow('key')">Key Metrics</button>
-        {% if has_mqc %}<button id="tab-full" class="tab" type="button" onclick="qcShow('full')">Full QC</button>{% endif %}
-        {% if has_cov %}<button id="tab-cov" class="tab" type="button" onclick="qcShow('cov')">QC Coverage</button>{% endif %}
+  {% call mdui.md_card(title="QC Metrics", subtitle="Key metrics plus full MultiQC and coverage when available.") %}
+      <div class="md-segmented" style="margin-top:8px;">
+        <button id="tab-key" class="md-seg md-seg--on" type="button" onclick="qcShow('key')">Key Metrics</button>
+        {% if has_mqc %}<button id="tab-full" class="md-seg md-seg--off" type="button" onclick="qcShow('full')">Full QC</button>{% endif %}
+        {% if has_cov %}<button id="tab-cov" class="md-seg md-seg--off" type="button" onclick="qcShow('cov')">QC Coverage</button>{% endif %}
       </div>
-    </div>
-    <div class="card__body">
       <div id="qc-pane-key">
         <table class="table">
           <thead><tr><th>Metric</th><th>Value</th></tr></thead>
@@ -138,8 +126,7 @@
         </table>
       </div>
       {% endif %}
-    </div>
-  </section>
+  {% endcall %}
 
   <script>
     function qcShow(which) {
@@ -150,7 +137,8 @@
         if (!el || !tab) continue;
         const on = (p === which);
         el.style.display = on ? '' : 'none';
-        tab.classList.toggle('tab--active', on);
+        tab.classList.toggle('md-seg--on', on);
+        tab.classList.toggle('md-seg--off', !on);
       }
     }
   </script>
