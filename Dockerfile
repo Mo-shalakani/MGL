@@ -35,7 +35,7 @@ USER appuser
 
 EXPOSE 8787
 
-# Defaults; override envs in docker-compose.yml
+# Defaults; override envs in docker-compose.local.yml / docker-compose.prod.yml
 ENV PORT=8787 \
     MULTIQC_ROOT=/data/MultiQC_data \
     QC_COVERAGE_ROOT=/data/qc-coverage-data \
