@@ -296,57 +296,65 @@
             {% endif %}
           {% endfor %}
           {% set all_ok = (ns.total > 0 and ns.ok == ns.total) %}
-          <p style="margin-bottom:8px;">
-            Files OK:
-            {% if ns.total == 0 %}
-              <span class="badge badge--muted">0/0</span>
-            {% elif all_ok %}
-              <span class="badge badge--ok">{{ ns.ok }}/{{ ns.total }}</span>
-            {% else %}
-              <span class="badge badge--warn">{{ ns.ok }}/{{ ns.total }}</span>
-            {% endif %}
-            samples
-          </p>
-          <table class="table">
-            <thead>
-              <tr>
-                <th>Sample</th>
-                <th>Technical Report</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for s in samples %}
-                {% set sid_label = (s.molecular_sample_id or '')|trim or (s.ngs_sample_name or '')|trim or (s.sample_id | string) %}
-                {% set st = proc_status.get(sid_label) %}
-                {% if st %}
-                <tr>
-                  <td class="mono">{{ sid_label }}</td>
-                  <td>{% if st.get('report_ok') %}<span class="badge badge--ok">ok</span>{% else %}<span class="badge badge--warn">err</span>{% endif %}</td>
-                </tr>
+          <section class="procstat-section">
+            <div class="procstat-head">
+              <h4 class="procstat-title">Technical Reports</h4>
+              <p class="procstat-summary">
+                {% if ns.total == 0 %}
+                  <span class="badge badge--muted">0/0</span>
+                {% elif all_ok %}
+                  <span class="badge badge--ok">{{ ns.ok }}/{{ ns.total }}</span>
+                {% else %}
+                  <span class="badge badge--warn">{{ ns.ok }}/{{ ns.total }}</span>
                 {% endif %}
-              {% endfor %}
-            </tbody>
-          </table>
+                <span class="muted">files OK</span>
+              </p>
+            </div>
+            <div class="table-scroll procstat-table-wrap" role="region" aria-label="Technical report status">
+              <table class="table table--compact table--sticky">
+                <thead>
+                  <tr>
+                    <th>Sample</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for s in samples %}
+                    {% set sid_label = (s.molecular_sample_id or '')|trim or (s.ngs_sample_name or '')|trim or (s.sample_id | string) %}
+                    {% set st = proc_status.get(sid_label) %}
+                    {% if st %}
+                    <tr>
+                      <td class="mono">{{ sid_label }}</td>
+                      <td>{% if st.get('report_ok') %}<span class="badge badge--ok">OK</span>{% else %}<span class="badge badge--failed">Error</span>{% endif %}</td>
+                    </tr>
+                    {% endif %}
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </section>
         {% endif %}
         {% if germline_status %}
-          <hr style="margin:10px 0;">
-          <h4>Germline Import</h4>
+          <section class="procstat-section">
+          <h4 class="procstat-title">Germline Import</h4>
           {% if germline_status.action == 'germline_import_failed_trial_lookup' %}
             <p class="muted">Import aborted: one or more vpanel lookups failed.</p>
-            <table class="table table--compact">
-              <thead>
-                <tr><th>Sample</th><th>NGS Name</th><th>vPanel Label</th></tr>
-              </thead>
-              <tbody>
-                {% for m in germline_status.missing or [] %}
-                <tr>
-                  <td class="mono">{{ m.sample }}</td>
-                  <td class="mono">{{ m.ngs_sample_name }}</td>
-                  <td class="mono">{{ m.vpanel_label }}</td>
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table>
+            <div class="table-scroll procstat-table-wrap" role="region" aria-label="Germline import failures">
+              <table class="table table--compact table--sticky">
+                <thead>
+                  <tr><th>Sample</th><th>NGS Name</th><th>vPanel Label</th></tr>
+                </thead>
+                <tbody>
+                  {% for m in germline_status.missing or [] %}
+                  <tr>
+                    <td class="mono">{{ m.sample }}</td>
+                    <td class="mono">{{ m.ngs_sample_name }}</td>
+                    <td class="mono">{{ m.vpanel_label }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
           {% elif germline_status.action == 'germline_import_summary' %}
             {% if germline_status.aborted %}
               <p class="muted">Import aborted: {{ germline_status.reason or 'unknown' }}.</p>
@@ -365,26 +373,29 @@
             <p class="muted">Dry-run payload written. Samples with vpanel: {{ germline_status.samples_with_vpanel }}/{{ germline_status.samples }}.</p>
             <p class="muted">Request JSON: <span class="mono">{{ germline_status.file_path }}</span></p>
           {% endif %}
+          </section>
         {% endif %}
         {% if somatic_status %}
-          <hr style="margin:10px 0;">
-          <h4>Somatic Import</h4>
+          <section class="procstat-section">
+          <h4 class="procstat-title">Somatic Import</h4>
           {% if somatic_status.action == 'somatic_import_failed_trial_lookup' %}
             <p class="muted">Import aborted: one or more vpanel lookups failed.</p>
-            <table class="table table--compact">
-              <thead>
-                <tr><th>Sample</th><th>NGS Name</th><th>vPanel Label</th></tr>
-              </thead>
-              <tbody>
-                {% for m in somatic_status.missing or [] %}
-                <tr>
-                  <td class="mono">{{ m.sample }}</td>
-                  <td class="mono">{{ m.ngs_sample_name }}</td>
-                  <td class="mono">{{ m.vpanel_label }}</td>
-                </tr>
-                {% endfor %}
-              </tbody>
-            </table>
+            <div class="table-scroll procstat-table-wrap" role="region" aria-label="Somatic import failures">
+              <table class="table table--compact table--sticky">
+                <thead>
+                  <tr><th>Sample</th><th>NGS Name</th><th>vPanel Label</th></tr>
+                </thead>
+                <tbody>
+                  {% for m in somatic_status.missing or [] %}
+                  <tr>
+                    <td class="mono">{{ m.sample }}</td>
+                    <td class="mono">{{ m.ngs_sample_name }}</td>
+                    <td class="mono">{{ m.vpanel_label }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
           {% elif somatic_status.action == 'somatic_import_summary' %}
             {% if somatic_status.aborted %}
               <p class="muted">Import aborted: {{ somatic_status.reason or 'unknown' }}.</p>
@@ -403,6 +414,7 @@
             <p class="muted">Dry-run payload written. Samples with vpanel: {{ somatic_status.samples_with_vpanel }}/{{ somatic_status.samples }}.</p>
             <p class="muted">Request JSON: <span class="mono">{{ somatic_status.file_path }}</span></p>
           {% endif %}
+          </section>
         {% endif %}
       </div>
       <script>
@@ -418,18 +430,18 @@
             wrap.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; z-index:1000; backdrop-filter:saturate(120%) blur(1px);';
 
             const card = document.createElement('div');
-            card.className = 'card modal__card';
+            card.className = 'md-card modal__card';
             // Fallback dialog sizing/layout
             card.style.cssText = 'width:92%; max-width:1000px; max-height:90vh; display:flex; flex-direction:column;';
 
             card.innerHTML = `
-              <div class="card__header modal__header" style="display:flex; align-items:center; justify-content:space-between;">
-                <h3 class="card__title modal__title">Processing Status</h3>
+              <div class="md-card__header modal__header" style="display:flex; align-items:center; justify-content:space-between;">
+                <h3 class="md-card__title modal__title">Processing Status</h3>
                 <button type="button" class="modal__close js-close" aria-label="Close processing status">✕</button>
               </div>
-              <div class="card__body modal__body" style="overflow:auto;">${content.innerHTML}</div>
-              <div class="card__footer" style="display:flex; justify-content:flex-end; gap:8px;">
-                <button class="btn btn--small js-close" type="button">Close</button>
+              <div class="md-card__body modal__body" style="overflow:auto;">${content.innerHTML}</div>
+              <div class="modal__footer" style="display:flex; justify-content:flex-end; gap:8px; padding: 0 18px 18px;">
+                <button class="md-btn md-btn--outlined md-btn--sm js-close" type="button">Close</button>
               </div>
             `;
             wrap.appendChild(card);

@@ -22,36 +22,40 @@
       </div>
       <div id="home-tabs-panels">
         <div class="tabs__panel" id="panel-list">
-      <form method="post" action="/pools/generate" style="margin: 0 0 8px 0;">
+      <form method="post" action="/pools/generate" style="margin: 0 0 6px 0;">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        <button class="btn btn--small" type="submit">Generate Pool</button>
+        {{ mdui.md_button("Generate Pool", variant="filled", size="sm", type="submit") }}
       </form>
-      <table class="table">
-        <thead>
-          <tr>
-            <th>Pool Code</th>
-            <th>Name</th>
-            <th>Status</th>
-            <th>Pipeline</th>
-            <th>RUN FOLDER</th>
-            <th>Samples</th>
-            <th>Last Run</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for p in pools %}
-          <tr>
-            <td><a href="/pools/{{ p.id }}">{{ p.pool_code }}</a></td>
-            <td>{{ p.name or '-' }}</td>
-            <td>{% from "_macros.html" import status_badge %}{{ status_badge(p.status) }}</td>
-            <td>{{ p.pipeline or '-' }}</td>
-            <td class="mono">{{ p.run_folder_id or '-' }}</td>
-            <td>{{ p.sample_count }}</td>
-            <td class="muted">{{ (p.last_run_at | fmt_dt) if p.last_run_at else '-' }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <div class="table-scroll table-scroll--home" role="region" aria-label="Pools">
+        <table class="table table--home table--sticky">
+          <thead>
+            <tr>
+              <th>Pool Code</th>
+              <th>Name</th>
+              <th>Status</th>
+              <th>Pipeline</th>
+              <th>Run Folder</th>
+              <th class="t-num">Samples</th>
+              <th class="t-date">Last Run</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in pools %}
+            <tr>
+              <td><a href="/pools/{{ p.id }}">{{ p.pool_code }}</a></td>
+              <td>{{ p.name or '-' }}</td>
+              <td>{% from "_macros.html" import status_badge %}{{ status_badge(p.status) }}</td>
+              <td>{{ p.pipeline or '-' }}</td>
+              <td class="mono" {% if p.run_folder_id %}title="{{ p.run_folder_id }}"{% endif %}>
+                <span class="table-truncate">{{ p.run_folder_id or '-' }}</span>
+              </td>
+              <td class="t-num">{{ p.sample_count }}</td>
+              <td class="muted t-date">{{ p.last_run_at.strftime('%Y-%m-%d %H:%M') if p.last_run_at else '-' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
         </div>
         <div class="tabs__panel" id="panel-upload" style="display:none;">
           {# Teaching note:
