@@ -3,78 +3,86 @@
 {% block body %}
   <p><a href="/pools/{{ sample.pool_id }}">← Back to Pool</a></p>
 
-  <section class="card" style="margin-top: 10px;">
-    <div class="card__header">
-      <h2 class="card__title">Sample {{ sample.id }} — {{ sample.ngs_sample_name or sample.molecular_sample_id or 'Unnamed' }}</h2>
-      <p class="muted">Run: {{ sample.run_name or '-' }} · VPanel: {{ sample.vpanel or '-' }} · Target Bed: {{ sample.target_bed or '-' }}</p>
-    </div>
-    <div class="card__body">
-      <table class="table">
-        <tbody>
-          <tr>
-            <th>Origin</th>
-            <td>
-              <form method="post" action="/samples/{{ sample.id }}/origin" style="display:inline;">
-                <select name="origin" class="input" style="min-width: 7.5rem;">
-                  <option value="clinical" {% if not sample.external %}selected{% endif %}>Clinical</option>
-                  <option value="technical" {% if sample.external %}selected{% endif %}>Technical</option>
-                </select>
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                <button class="btn btn--small" type="submit">Update</button>
-              </form>
-            </td>
-          </tr>
-          <tr><th>VPanel</th><td>{{ sample.vpanel or '-' }}</td></tr>
-          <tr><th>Target Bed</th><td>{{ sample.target_bed or '-' }}</td></tr>
-          <tr><th>Tumour Type</th><td>{{ sample.tumour_type or '-' }}</td></tr>
-          <tr><th>Tumour Content</th><td>{{ sample.tumour_content or '-' }}</td></tr>
-          <tr><th>Coverage Threshold</th><td>{{ sample.coverage if sample.coverage is not none else '-' }}</td></tr>
-          <tr><th>Min Frequency</th><td>{{ sample.min_freq if sample.min_freq is not none else '-' }}</td></tr>
-          <tr><th>Min Alt</th><td>{{ sample.min_alt if sample.min_alt is not none else '-' }}</td></tr>
-          <tr><th>Updated</th><td class="muted">{{ sample.updated_at | fmt_dt }}</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
+  {% import "_ui.html" as mdui %}
+  {% set s_title = "Sample " ~ sample.id ~ " — " ~ (sample.ngs_sample_name or sample.molecular_sample_id or "Unnamed") %}
+  {% set s_sub = "Review sample metadata and QC outcome." %}
 
-  <section class="card" style="margin-top: 16px;">
-    <div class="card__header">
-      <h3 class="card__title">QC</h3>
-      <p class="muted">Set PASS or FAIL and optionally add notes.</p>
-    </div>
-    <div class="card__body">
-      {% set current = latest_qc.qc_outcome if latest_qc else 'pass' %}
-      <form method="post" action="/samples/{{ sample.id }}/qc" onsubmit="this.querySelector('input[name=csrf_token]').value = (document.cookie.match('(?:^|; )csrf_token=([^;]*)')||[])[1];">
-        <div class="field">
-          <label class="label">Outcome</label>
-          <select class="input" name="outcome">
-            <option value="pass" {% if current == 'pass' %}selected{% endif %}>PASS</option>
-            <option value="fail" {% if current == 'fail' %}selected{% endif %}>FAIL</option>
+  {% call mdui.md_card(title=s_title, subtitle=s_sub, classes="md-card--hero") %}
+      <div class="sample-submeta">
+        <span><strong>Run:</strong> <span class="mono">{{ sample.run_name or '-' }}</span></span>
+        <span><strong>VPanel:</strong> {{ sample.vpanel or '-' }}</span>
+        <span><strong>Target Bed:</strong> {{ sample.target_bed or '-' }}</span>
+      </div>
+
+      <div class="sample-origin-bar">
+        <span class="sample-origin-bar__label">Origin</span>
+        <form method="post" action="/samples/{{ sample.id }}/origin" class="sample-origin-form">
+          <select name="origin" class="md-input">
+            <option value="clinical" {% if not sample.external %}selected{% endif %}>Clinical</option>
+            <option value="technical" {% if sample.external %}selected{% endif %}>Technical</option>
           </select>
-        </div>
-        <div class="field">
-          <label class="label">Notes (optional)</label>
-          <input class="input" type="text" name="notes" placeholder="Add a note for audit" />
-        </div>
-        <input type="hidden" name="csrf_token" value="" />
-        <button class="btn" type="submit">Save QC</button>
-      </form>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          {{ mdui.md_button("Update", type="submit", size="sm") }}
+        </form>
+      </div>
 
-      {% if latest_qc %}
-        {% set qc_label = 'QUERY' if latest_qc.qc_outcome=='inconclusive' else latest_qc.qc_outcome|upper %}
-        <p class="muted" style="margin-top:10px;">
-          Last set to <strong>{{ qc_label }}</strong> by {{ latest_qc.qc_by_name }} on {{ latest_qc.qc_at }}.
-          {% if latest_qc.notes %}<br/>Notes: {{ latest_qc.notes }}{% endif %}
-        </p>
-      {% else %}
-        <p class="muted" style="margin-top:10px;">No QC events yet. Defaults to PASS.</p>
-      {% endif %}
-    </div>
-  </section>
+      <div class="sample-facts-grid">
+        <div class="sample-fact">
+          <div class="sample-fact__k">Tumour Type</div>
+          <div class="sample-fact__v">{{ sample.tumour_type or '-' }}</div>
+        </div>
+        <div class="sample-fact">
+          <div class="sample-fact__k">Tumour Content</div>
+          <div class="sample-fact__v t-num">{{ sample.tumour_content or '-' }}</div>
+        </div>
+        <div class="sample-fact">
+          <div class="sample-fact__k">Coverage Threshold</div>
+          <div class="sample-fact__v t-num">{{ sample.coverage if sample.coverage is not none else '-' }}</div>
+        </div>
+        <div class="sample-fact">
+          <div class="sample-fact__k">Min Frequency</div>
+          <div class="sample-fact__v t-num">{{ sample.min_freq if sample.min_freq is not none else '-' }}</div>
+        </div>
+        <div class="sample-fact">
+          <div class="sample-fact__k">Min Alt</div>
+          <div class="sample-fact__v t-num">{{ sample.min_alt if sample.min_alt is not none else '-' }}</div>
+        </div>
+        <div class="sample-fact">
+          <div class="sample-fact__k">Updated</div>
+          <div class="sample-fact__v muted t-date">{{ sample.updated_at | fmt_dt }}</div>
+        </div>
+      </div>
+  {% endcall %}
 
   {% set has_mqc = mqc_stats is not none %}
   {% set has_cov = qc_cov is not none %}
-  {% if has_mqc or has_cov %}
+  {% set current = latest_qc.qc_outcome if latest_qc else 'pass' %}
+  {% set qc_actions_html %}
+    <form method="post" action="/samples/{{ sample.id }}/qc" class="sample-qc-inline">
+      <div class="sample-qc-inline__field">
+        <label class="sample-qc-inline__label" for="qc-outcome">Outcome</label>
+        <select class="md-input" id="qc-outcome" name="outcome">
+          <option value="pass" {% if current == 'pass' %}selected{% endif %}>PASS</option>
+          <option value="fail" {% if current == 'fail' %}selected{% endif %}>FAIL</option>
+        </select>
+      </div>
+      <div class="sample-qc-inline__field sample-qc-inline__field--notes">
+        <label class="sample-qc-inline__label" for="qc-notes">Notes</label>
+        <input class="md-input" id="qc-notes" type="text" name="notes" placeholder="Optional note" />
+      </div>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      {{ mdui.md_button("Save QC", type="submit", size="sm") }}
+    </form>
+  {% endset %}
+  {% set qc_tabs = [
+    {"value":"key","label":"Key Metrics","controls_id":"qc-pane-key"}
+  ] %}
+  {% if has_mqc %}
+    {% set _ = qc_tabs.append({"value":"full","label":"Full QC","controls_id":"qc-pane-full"}) %}
+  {% endif %}
+  {% if has_cov %}
+    {% set _ = qc_tabs.append({"value":"cov","label":"QC Coverage","controls_id":"qc-pane-cov"}) %}
+  {% endif %}
   {% set primary_keys = [
     'Mapped reads pct',
     'Total alignments',
@@ -83,76 +91,104 @@
     'Number of duplicate marked reads pct',
     'Number of unique & mapped reads (excl. duplicate marked reads) pct'
   ] %}
-  <section class="card" style="margin-top: 16px;">
-    <div class="card__header">
-      <div class="card__title">QC</div>
-      <div class="tabs" style="margin-top:8px;">
-        <button id="tab-key" class="tab tab--active" type="button" onclick="qcShow('key')">Key Metrics</button>
-        {% if has_mqc %}<button id="tab-full" class="tab" type="button" onclick="qcShow('full')">Full QC</button>{% endif %}
-        {% if has_cov %}<button id="tab-cov" class="tab" type="button" onclick="qcShow('cov')">QC Coverage</button>{% endif %}
-      </div>
-    </div>
-    <div class="card__body">
-      <div id="qc-pane-key">
-        <table class="table">
-          <thead><tr><th>Metric</th><th>Value</th></tr></thead>
-          <tbody>
-            {% if has_mqc %}
-              {% for key in primary_keys %}
-                {% if key in mqc_stats %}
-                  {% set val = mqc_stats[key] %}
-                  <tr>
-                    <td>{{ key }}</td>
-                    <td>{{ val }}</td>
-                  </tr>
-                {% endif %}
+  {% call mdui.md_card(title="QC Metrics", subtitle="Key metrics plus QC decision controls.", header_actions_html=qc_actions_html) %}
+      {% if latest_qc %}
+        {% set qc_label = 'QUERY' if latest_qc.qc_outcome=='inconclusive' else latest_qc.qc_outcome|upper %}
+        <p class="muted" style="margin: 8px 0 10px;">
+          Last set to <strong>{{ qc_label }}</strong> by {{ latest_qc.qc_by_name }} on {{ latest_qc.qc_at | fmt_dt }}.
+          {% if latest_qc.notes %}<br/>Notes: {{ latest_qc.notes }}{% endif %}
+        </p>
+      {% else %}
+        <p class="muted" style="margin: 8px 0 10px;">No QC events yet. Defaults to PASS.</p>
+      {% endif %}
+
+      {% if has_mqc or has_cov %}
+        <div id="qc-metrics-tabs" style="margin-top:8px;">
+          {{ mdui.md_segmented_tabs(qc_tabs, "key") }}
+        </div>
+        <div id="qc-pane-key">
+          <table class="table table--compact">
+            <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+            <tbody>
+              {% if has_mqc %}
+                {% for key in primary_keys %}
+                  {% if key in mqc_stats %}
+                    {% set val = mqc_stats[key] %}
+                    <tr>
+                      <td>{{ key }}</td>
+                      <td class="t-num">{{ val }}</td>
+                    </tr>
+                  {% endif %}
+                {% endfor %}
+              {% else %}
+                <tr><td colspan="2" class="muted">No MultiQC general stats available.</td></tr>
+              {% endif %}
+            </tbody>
+          </table>
+        </div>
+
+        {% if has_mqc %}
+        <div id="qc-pane-full" style="display:none;">
+          <div class="table-scroll" role="region" aria-label="Full QC metrics">
+          <table class="table table--compact table--sticky">
+            <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+            <tbody>
+              {% for k, v in mqc_stats.items() %}
+                <tr><td>{{ k }}</td><td class="t-num">{{ v }}</td></tr>
               {% endfor %}
-            {% else %}
-              <tr><td colspan="2" class="muted">No MultiQC general stats available.</td></tr>
-            {% endif %}
-          </tbody>
-        </table>
-      </div>
+            </tbody>
+          </table>
+          </div>
+        </div>
+        {% endif %}
 
-      {% if has_mqc %}
-      <div id="qc-pane-full" style="display:none;">
-        <table class="table">
-          <thead><tr><th>Metric</th><th>Value</th></tr></thead>
-          <tbody>
-            {% for k, v in mqc_stats.items() %}
-              <tr><td>{{ k }}</td><td>{{ v }}</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
+        {% if has_cov %}
+        <div id="qc-pane-cov" style="display:none;">
+          <table class="table table--compact">
+            <tbody>
+              <tr><th>Aligned bases in QC coverage region (%)</th><td class="t-num">{{ qc_cov.aligned_bases_pct if qc_cov.aligned_bases_pct is not none else '-' }}</td></tr>
+              <tr><th>Average alignment coverage over QC coverage region</th><td class="t-num">{{ qc_cov.avg_alignment_cov if qc_cov.avg_alignment_cov is not none else '-' }}</td></tr>
+              <tr><th>Aligned reads in QC coverage region (%)</th><td class="t-num">{{ qc_cov.aligned_reads_pct if qc_cov.aligned_reads_pct is not none else '-' }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      {% else %}
+        <p class="muted">No QC metrics available for this sample yet.</p>
       {% endif %}
+  {% endcall %}
 
-      {% if has_cov %}
-      <div id="qc-pane-cov" style="display:none;">
-        <table class="table">
-          <tbody>
-            <tr><th>Aligned bases in QC coverage region (%)</th><td>{{ qc_cov.aligned_bases_pct if qc_cov.aligned_bases_pct is not none else '-' }}</td></tr>
-            <tr><th>Average alignment coverage over QC coverage region</th><td>{{ qc_cov.avg_alignment_cov if qc_cov.avg_alignment_cov is not none else '-' }}</td></tr>
-            <tr><th>Aligned reads in QC coverage region (%)</th><td>{{ qc_cov.aligned_reads_pct if qc_cov.aligned_reads_pct is not none else '-' }}</td></tr>
-          </tbody>
-        </table>
-      </div>
-      {% endif %}
-    </div>
-  </section>
-
+  {% if has_mqc or has_cov %}
   <script>
     function qcShow(which) {
+      const root = document.getElementById('qc-metrics-tabs');
+      if (root) {
+        const btns = root.querySelectorAll('[data-tab]');
+        btns.forEach((btn) => {
+          const on = (btn.getAttribute('data-tab') === which);
+          btn.classList.toggle('md-seg--on', on);
+          btn.classList.toggle('md-seg--off', !on);
+          btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+      }
       const panes = ['key','full','cov'];
       for (const p of panes) {
         const el = document.getElementById('qc-pane-' + p);
-        const tab = document.getElementById('tab-' + p);
-        if (!el || !tab) continue;
+        if (!el) continue;
         const on = (p === which);
         el.style.display = on ? '' : 'none';
-        tab.classList.toggle('tab--active', on);
       }
     }
+    document.addEventListener('DOMContentLoaded', function () {
+      const root = document.getElementById('qc-metrics-tabs');
+      if (!root) return;
+      root.querySelectorAll('[data-tab]').forEach((btn) => {
+        btn.addEventListener('click', function () {
+          qcShow(btn.getAttribute('data-tab'));
+        });
+      });
+      qcShow('key');
+    });
   </script>
   {% endif %}
 {% endblock %}

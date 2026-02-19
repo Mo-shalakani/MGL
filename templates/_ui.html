@@ -1,0 +1,122 @@
+{#
+  Material You (MD3) UI macros for server-rendered Jinja templates.
+
+  Teaching note:
+  - This file is the start of "Option B": a component API that templates call,
+    instead of sprinkling one-off classes + inline styles everywhere.
+  - Keep macros small and composable. Avoid hiding business logic here.
+  - Prefer passing through extra attributes via the `attrs` string for escape hatches.
+  - Keep accessibility: proper labels, aria attributes, focusable controls.
+#}
+
+{% macro md_card(title=None, subtitle=None, classes='', header_actions_html=None) -%}
+  <section class="md-card {{ classes }}">
+    {% if title or subtitle or header_actions_html %}
+      <div class="md-card__header">
+        <div class="md-card__heading">
+          {% if title %}<h2 class="md-card__title">{{ title }}</h2>{% endif %}
+          {% if subtitle %}<p class="md-card__subtitle">{{ subtitle }}</p>{% endif %}
+        </div>
+        {% if header_actions_html %}
+          <div class="md-card__actions">{{ header_actions_html | safe }}</div>
+        {% endif %}
+      </div>
+    {% endif %}
+    <div class="md-card__body">
+      {{ caller() }}
+    </div>
+  </section>
+{%- endmacro %}
+
+{% macro md_notice(text, kind='success', classes='') -%}
+  <p class="md-notice md-notice--{{ kind }} {{ classes }}">{{ text }}</p>
+{%- endmacro %}
+
+{% macro md_button(label, variant='filled', size='md', type='button', classes='', attrs='') -%}
+  {# variants: filled | tonal | outlined | text #}
+  <button
+    type="{{ type }}"
+    class="md-btn md-btn--{{ variant }} md-btn--{{ size }} {{ classes }}"
+    {{ attrs | safe }}
+  >{{ label }}</button>
+{%- endmacro %}
+
+{% macro md_link_button(label, href, variant='outlined', size='md', classes='', attrs='') -%}
+  <a
+    href="{{ href }}"
+    class="md-btn md-btn--{{ variant }} md-btn--{{ size }} {{ classes }}"
+    {{ attrs | safe }}
+  >{{ label }}</a>
+{%- endmacro %}
+
+{% macro md_text_field(name, label, value='', type='text', placeholder='', required=False, classes='', attrs='') -%}
+  <div class="md-field {{ classes }}">
+    <label class="md-label" for="{{ name }}">{{ label }}</label>
+    <input
+      class="md-input"
+      id="{{ name }}"
+      name="{{ name }}"
+      type="{{ type }}"
+      value="{{ value }}"
+      placeholder="{{ placeholder }}"
+      {% if required %}required{% endif %}
+      {{ attrs | safe }}
+    />
+  </div>
+{%- endmacro %}
+
+{% macro md_file_field(name, label, accept='', required=False, classes='', attrs='') -%}
+  <div class="md-field {{ classes }}">
+    <label class="md-label" for="{{ name }}">{{ label }}</label>
+    <input
+      class="md-input"
+      id="{{ name }}"
+      name="{{ name }}"
+      type="file"
+      {% if accept %}accept="{{ accept }}"{% endif %}
+      {% if required %}required{% endif %}
+      {{ attrs | safe }}
+    />
+  </div>
+{%- endmacro %}
+
+{% macro md_select(name, label, options, selected=None, required=False, classes='', attrs='') -%}
+  {# options: list of {value,label} dicts (or tuples (value,label)) #}
+  <div class="md-field {{ classes }}">
+    <label class="md-label" for="{{ name }}">{{ label }}</label>
+    <select
+      class="md-input"
+      id="{{ name }}"
+      name="{{ name }}"
+      {% if required %}required{% endif %}
+      {{ attrs | safe }}
+    >
+      {% for opt in options %}
+        {% if opt is mapping %}
+          {% set ov = opt.value %}
+          {% set ol = opt.label %}
+        {% else %}
+          {% set ov = opt[0] %}
+          {% set ol = opt[1] %}
+        {% endif %}
+        <option value="{{ ov }}" {% if selected is not none and (ov|string) == (selected|string) %}selected{% endif %}>{{ ol }}</option>
+      {% endfor %}
+    </select>
+  </div>
+{%- endmacro %}
+
+{% macro md_segmented_tabs(items, active_value) -%}
+  {# items: list of {value,label,controls_id} #}
+  <div class="md-segmented" role="tablist">
+    {% for it in items %}
+      <button
+        type="button"
+        role="tab"
+        class="md-seg md-seg--{{ 'on' if it.value == active_value else 'off' }}"
+        data-tab="{{ it.value }}"
+        aria-selected="{{ 'true' if it.value == active_value else 'false' }}"
+        aria-controls="{{ it.controls_id }}"
+      >{{ it.label }}</button>
+    {% endfor %}
+  </div>
+{%- endmacro %}

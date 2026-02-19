@@ -1,55 +1,61 @@
 {% extends "base.html" %}
+{% import "_ui.html" as mdui %}
 {% block title %}Pools · MarsGenLab{% endblock %}
 {% block body %}
-  <section class="card">
-    <div class="card__header">
-      <h2 class="card__title">Pools</h2>
-      <p class="muted">Select a pool to view its samples, or upload a samplesheet.</p>
+  {% set active_tab = select_tab or request.query_params.get("select_tab") or "list" %}
+  {% set tab_items = [
+    {"value":"list","label":"Pools","controls_id":"panel-list"},
+    {"value":"upload","label":"Upload Samplesheet","controls_id":"panel-upload"},
+    {"value":"vpanels","label":"Variant Panels","controls_id":"panel-vpanels"},
+  ] %}
+
+  {% call mdui.md_card(title="Pools", subtitle="Select a pool to view its samples, or upload a samplesheet.", classes="md-card--hero") %}
       {% if message == 'uploaded' %}
-        <p style="color: var(--ok); font-weight:600;">Samplesheet uploaded and imported.</p>
+        {{ mdui.md_notice("Samplesheet uploaded and imported.", kind="success") }}
       {% endif %}
       {% if message == 'pool_generated' %}
-        <p style="color: var(--ok); font-weight:600;">Generated Pool_ID {{ request.query_params.get('pool_code') }}.</p>
+        {{ mdui.md_notice("Generated Pool_ID " ~ (request.query_params.get('pool_code') or '') ~ ".", kind="success") }}
       {% endif %}
-    </div>
-    <div class="card__body">
-      <div id="home-tabs-nav" role="tablist" style="display:inline-flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap: wrap;">
-        <button type="button" role="tab" class="btn btn--small" data-tab="list" aria-selected="true" aria-controls="panel-list">Pools</button>
-        <button type="button" role="tab" class="btn btn--small btn--ghost" data-tab="upload" aria-selected="false" aria-controls="panel-upload">Upload Samplesheet</button>
-        <button type="button" role="tab" class="btn btn--small btn--ghost" data-tab="vpanels" aria-selected="false" aria-controls="panel-vpanels">Variant Panels</button>
+
+      <div id="home-tabs-nav">
+        {{ mdui.md_segmented_tabs(tab_items, active_tab) }}
       </div>
       <div id="home-tabs-panels">
         <div class="tabs__panel" id="panel-list">
-      <form method="post" action="/pools/generate" style="margin: 0 0 8px 0;">
+      <form method="post" action="/pools/generate" style="margin: 0 0 6px 0;">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        <button class="btn btn--small" type="submit">Generate Pool</button>
+        {{ mdui.md_button("Generate Pool", variant="filled", size="sm", type="submit") }}
       </form>
-      <table class="table">
-        <thead>
-          <tr>
-            <th>Pool Code</th>
-            <th>Name</th>
-            <th>Status</th>
-            <th>Pipeline</th>
-            <th>RUN FOLDER</th>
-            <th>Samples</th>
-            <th>Last Run</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for p in pools %}
-          <tr>
-            <td><a href="/pools/{{ p.id }}">{{ p.pool_code }}</a></td>
-            <td>{{ p.name or '-' }}</td>
-            <td>{% from "_macros.html" import status_badge %}{{ status_badge(p.status) }}</td>
-            <td>{{ p.pipeline or '-' }}</td>
-            <td class="mono">{{ p.run_folder_id or '-' }}</td>
-            <td>{{ p.sample_count }}</td>
-            <td class="muted">{{ (p.last_run_at | fmt_dt) if p.last_run_at else '-' }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+      <div class="table-scroll table-scroll--home" role="region" aria-label="Pools">
+        <table class="table table--home table--sticky">
+          <thead>
+            <tr>
+              <th>Pool Code</th>
+              <th>Name</th>
+              <th>Status</th>
+              <th>Pipeline</th>
+              <th>Run Folder</th>
+              <th class="t-num">Samples</th>
+              <th class="t-date">Last Run</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in pools %}
+            <tr>
+              <td><a href="/pools/{{ p.id }}">{{ p.pool_code }}</a></td>
+              <td>{{ p.name or '-' }}</td>
+              <td>{% from "_macros.html" import status_badge %}{{ status_badge(p.status) }}</td>
+              <td>{{ p.pipeline or '-' }}</td>
+              <td class="mono" {% if p.run_folder_id %}title="{{ p.run_folder_id }}"{% endif %}>
+                <span class="table-truncate">{{ p.run_folder_id or '-' }}</span>
+              </td>
+              <td class="t-num">{{ p.sample_count }}</td>
+              <td class="muted t-date">{{ p.last_run_at.strftime('%Y-%m-%d %H:%M') if p.last_run_at else '-' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
         </div>
         <div class="tabs__panel" id="panel-upload" style="display:none;">
           {# Teaching note:
@@ -90,7 +96,7 @@
               <h3 class="card__title">Variant Panels</h3>
               <p class="muted">Define gene sets with a VAF threshold. Samples can reference a vpanel by code.</p>
               {% if message == 'vpanel_created' %}
-                <p style="color: var(--ok); font-weight:600;">VPanel created.</p>
+                <p class="notice notice--success">VPanel created.</p>
               {% endif %}
             </div>
             <div class="card__body" style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items:start;">
@@ -197,7 +203,7 @@
       {% endif %}
       {% if message == 'pool_deleted' %}
         <div class="card" style="margin-top:12px;">
-          <div class="card__body"><p style="color: var(--ok); font-weight:600;">Pool deleted.</p></div>
+          <div class="card__body"><p class="notice notice--success">Pool deleted.</p></div>
         </div>
       {% endif %}
       <script>
@@ -209,7 +215,8 @@
           function sel(tab){
             btns.forEach(b=>{
               const on = b.getAttribute('data-tab')===tab;
-              b.classList.toggle('btn--ghost', !on);
+              b.classList.toggle('md-seg--on', on);
+              b.classList.toggle('md-seg--off', !on);
               b.setAttribute('aria-selected', on? 'true':'false');
             });
             panels.querySelector('#panel-list').style.display = (tab==='list')? '': 'none';
@@ -217,7 +224,7 @@
             panels.querySelector('#panel-vpanels').style.display = (tab==='vpanels')? '': 'none';
           }
           btns.forEach(b=> b.addEventListener('click', ()=> sel(b.getAttribute('data-tab'))));
-          sel('{{ select_tab or request.query_params.get("select_tab") or "list" }}');
+          sel('{{ active_tab }}');
         })();
       </script>
       <script>
@@ -271,6 +278,5 @@
           });
         })();
       </script>
-    </div>
-  </section>
+  {% endcall %}
 {% endblock %}
