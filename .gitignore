@@ -29,3 +29,4 @@ Samplesheets/*
 
 7.resources/*
 !7.resources/.gitkeep
+!7.resources/Tracker_template.csv

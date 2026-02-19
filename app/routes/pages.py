@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from pathlib import Path
 from datetime import datetime
+import csv
 
 from ..db import get_db
 from ..config import get_settings
@@ -17,6 +18,223 @@ import json as _json
 
 
 router = APIRouter(tags=["pages"])
+
+
+_TRACKER_FALLBACK_HEADERS = [
+    "Molecular number",
+    "2nd Identifier",
+    "MD DNA Qubit concentration",
+    "Tumour Content",
+    "Min Allele Frequency",
+    "Panel",
+    "1st Check Assigned To",
+    "2nd Check Assigned To",
+    "1st Check Completed By",
+    "2nd Check Completed By",
+    "Authorised",
+    "Date received",
+    "Date Reported",
+    "TAT",
+    "SNP assay run ID",
+    "PanCancer Run ID (if applicable)",
+    "Comment",
+]
+
+
+def _tracker_template_headers(settings) -> list[str]:
+    # Teaching note:
+    # - Use the checked-in template as source of truth for column order so UI
+    #   downloads always align with lab expectations.
+    template_path = Path(settings.resources_root) / "Tracker_template.csv"
+    if not template_path.exists():
+        template_path = Path("7.resources") / "Tracker_template.csv"
+    try:
+        with template_path.open("r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.reader(fh)
+            row = next(reader, None)
+            if row:
+                return [str(x).strip() for x in row]
+    except Exception:
+        pass
+    return list(_TRACKER_FALLBACK_HEADERS)
+
+
+def _first_non_empty(md: dict, keys: list[str]) -> str:
+    for key in keys:
+        val = md.get(key)
+        if val is None:
+            continue
+        txt = str(val).strip()
+        if txt:
+            return txt
+    return ""
+
+
+def _tracker_ids_from_sample_name(sample_name: str) -> tuple[str, str]:
+    raw = (sample_name or "").strip()
+    if not raw:
+        return "", ""
+    parts = raw.split("-")
+    molecular = (parts[0] or "").strip()
+    second_identifier = (parts[1] or "").strip() if len(parts) > 1 else ""
+    # Required export convention: insert a dash after the first 2 characters.
+    if molecular and len(molecular) > 2 and molecular[2] != "-":
+        molecular = f"{molecular[:2]}-{molecular[2:]}"
+    return molecular, second_identifier
+
+
+def _tracker_skip_sample(sample_name: str) -> bool:
+    name = (sample_name or "").strip().lower()
+    if not name:
+        return False
+    # Control samples often carry assay labels directly in the sample name.
+    return ("rmh200solid" in name) or ("haemonc" in name)
+
+
+def _tracker_first_check_assigned_to(target_bed: str, is_technical: bool, vpanel: str) -> str:
+    assigned = ""
+    bed = (target_bed or "").strip().lower()
+    vp = (vpanel or "").strip().lower()
+
+    # Lowest priority rules first; later checks intentionally override earlier.
+    if "haemonc" in bed:
+        assigned = "1"
+    elif "rmh200solid" in bed:
+        assigned = "2"
+
+    if is_technical:
+        assigned = "3"
+
+    if "rmh200solidhrd" in vp:
+        assigned = "4"
+
+    return assigned
+
+
+def _build_pool_tracker_records(db: Session, pool_id: int) -> tuple[list[str], list[dict[str, str]]]:
+    settings = get_settings()
+    headers = _tracker_template_headers(settings)
+    # Keep all columns from the template; fill only the requested subset.
+    rows = db.execute(
+        text(
+            """
+            SELECT
+                s.ngs_sample_name,
+                s.target_bed,
+                s.external,
+                s.tumour_content,
+                s.min_freq,
+                s.vpanel,
+                s.metadata,
+                p.run_folder_id,
+                q.qc_outcome::text AS qc_outcome,
+                q.notes AS qc_notes
+            FROM mdx.samples s
+            JOIN mdx.pools p ON p.id = s.pool_id
+            LEFT JOIN LATERAL (
+                SELECT qe.qc_outcome, qe.notes
+                FROM mdx.qc_events qe
+                WHERE qe.sample_id = s.id
+                ORDER BY qe.qc_at DESC
+                LIMIT 1
+            ) q ON TRUE
+            WHERE s.pool_id = :pid
+            ORDER BY s.id
+            """
+        ),
+        {"pid": pool_id},
+    ).mappings().all()
+
+    records: list[dict[str, str]] = []
+    for r in rows:
+        md = r.get("metadata") or {}
+        if not isinstance(md, dict):
+            md = {}
+        sid = str(r.get("ngs_sample_name") or "").strip()
+        if _tracker_skip_sample(sid):
+            continue
+        molecular_number, second_identifier = _tracker_ids_from_sample_name(sid)
+        qc_outcome = (r.get("qc_outcome") or "").strip().lower()
+        qc_notes = (r.get("qc_notes") or "").strip()
+        first_check_assigned = _tracker_first_check_assigned_to(
+            str(r.get("target_bed") or ""),
+            bool(r.get("external")),
+            str(r.get("vpanel") or ""),
+        )
+
+        rec = {h: "" for h in headers}
+        rec["Molecular number"] = molecular_number
+        rec["2nd Identifier"] = second_identifier
+        rec["MD DNA Qubit concentration"] = _first_non_empty(
+            md,
+            [
+                "md_dna_qubit_concentration",
+                "md_dna_qubit_conc",
+                "dna_qubit_concentration",
+                "qubit_concentration",
+            ],
+        )
+        rec["Date received"] = _first_non_empty(
+            md,
+            [
+                "date_received",
+                "received_date",
+                "dateReceived",
+            ],
+        )
+        rec["Date Reported"] = _first_non_empty(
+            md,
+            [
+                "date_reported",
+                "reported_date",
+                "dateReported",
+            ],
+        )
+        rec["Tumour Content"] = "" if r.get("tumour_content") is None else str(r.get("tumour_content"))
+        rec["Min Allele Frequency"] = "" if r.get("min_freq") is None else str(r.get("min_freq"))
+        rec["Panel"] = str(r.get("vpanel") or "").strip()
+        rec["1st Check Assigned To"] = first_check_assigned
+        rec["SNP assay run ID"] = str(r.get("run_folder_id") or "").strip()
+        rec["PanCancer Run ID (if applicable)"] = ""
+        rec["Comment"] = qc_notes if qc_outcome == "fail" else ""
+        records.append(rec)
+
+    return headers, records
+
+
+def _generate_pool_tracker_xlsx(db: Session, pool_id: int, pool_code: str) -> Path:
+    # Local import keeps startup light and avoids hard dependency for non-tracker paths.
+    from openpyxl import Workbook
+    from openpyxl.utils import get_column_letter
+
+    settings = get_settings()
+    out_dir = Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / str(pool_code)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{pool_code}.tracker.xlsx"
+    headers, records = _build_pool_tracker_records(db, pool_id)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Tracker"
+    ws.append(headers)
+    for rec in records:
+        ws.append([rec.get(h, "") for h in headers])
+
+    # Insert formula for TAT column:
+    # =IF(ISBLANK(M2),ABS(DAYS(L2,TODAY())),ABS(DAYS(L2,M2)))
+    lower_idx = {str(h).strip().lower(): i + 1 for i, h in enumerate(headers)}
+    received_col = lower_idx.get("date received")
+    reported_col = lower_idx.get("date reported")
+    tat_col = lower_idx.get("tat")
+    if received_col and reported_col and tat_col:
+        rc = get_column_letter(received_col)
+        mc = get_column_letter(reported_col)
+        tc = get_column_letter(tat_col)
+        for row_idx in range(2, ws.max_row + 1):
+            ws[f"{tc}{row_idx}"] = f"=IF(ISBLANK({mc}{row_idx}),ABS(DAYS({rc}{row_idx},TODAY())),ABS(DAYS({rc}{row_idx},{mc}{row_idx})))"
+
+    wb.save(out_path)
+    return out_path
 
 
 @router.get("/")
@@ -589,6 +807,17 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         multiqc_url = None
         ext_multiqc_url = None
 
+    tracker_xlsx_url: str | None = None
+    try:
+        settings = get_settings()
+        pool_code = str(pool_row.get("pool_code") or "")
+        if pool_code:
+            tracker_path = Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / pool_code / f"{pool_code}.tracker.xlsx"
+            if tracker_path.exists():
+                tracker_xlsx_url = f"/pools/{pool_id}/tracker-xlsx"
+    except Exception:
+        tracker_xlsx_url = None
+
     # Ensure CSRF cookie is available for inline forms on page
     csrf_token = ensure_csrf_cookie(request)
     # Optional message
@@ -607,6 +836,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "run_lanes": run_lanes,
             "multiqc_url": multiqc_url,
             "ext_multiqc_url": ext_multiqc_url,
+            "tracker_xlsx_url": tracker_xlsx_url,
             "sort_key": sort_key,
             "sort_dir": sort_dir,
             "csrf_token": csrf_token,
@@ -634,6 +864,28 @@ def pool_multiqc_report(pool_id: int, user = Depends(require_auth), db: Session 
         raise HTTPException(status_code=404, detail="MultiQC report not found for this pool")
     from fastapi.responses import FileResponse
     return FileResponse(str(report_path), media_type="text/html")
+
+
+@router.get("/pools/{pool_id}/tracker-xlsx")
+def download_pool_tracker_xlsx(pool_id: int, user = Depends(require_auth), db: Session = Depends(get_db)):
+    row = db.execute(text("SELECT pool_code FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).mappings().first()
+    if not row:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Pool not found")
+
+    pool_code = str(row["pool_code"])
+    settings = get_settings()
+    xlsx_path = Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / pool_code / f"{pool_code}.tracker.xlsx"
+    if not xlsx_path.exists():
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Tracker Excel file not found for this pool")
+
+    from fastapi.responses import FileResponse
+    return FileResponse(
+        str(xlsx_path),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=f"{pool_code}_tracker.xlsx",
+    )
 
 
 @router.post("/pools/{pool_id}/samples/{sample_id}/origin")
@@ -841,6 +1093,24 @@ def process_pool(
             tdb.close()
 
     # Kick off background task based on pipeline
+    tracker_xlsx_ok = False
+    try:
+        _generate_pool_tracker_xlsx(db, pool_id, pool_code)
+        tracker_xlsx_ok = True
+    except Exception as e:
+        try:
+            det = _json.dumps({"pool_code": pool_code, "error": str(e)})
+            db.execute(
+                text(
+                    "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                    "VALUES (:uid, 'pool', :pid, 'tracker_xlsx_failed', CAST(:det AS jsonb))"
+                ),
+                {"uid": user.get("id"), "pid": pool_id, "det": det},
+            )
+            db.commit()
+        except Exception:
+            pass
+
     if background_tasks is not None:
         if pl == "somatic":
             background_tasks.add_task(_run_generate_tech_reports, pool_id, pool_code, user.get("id"))
@@ -882,6 +1152,20 @@ def process_pool(
         db.rollback()
         try:
             db.execute(text("UPDATE mdx.pools SET status = :s WHERE id = :pid"), {"pid": pool_id, "s": "processed"})
+            db.commit()
+        except Exception:
+            db.rollback()
+
+    if tracker_xlsx_ok:
+        try:
+            det = _json.dumps({"pool_code": pool_code, "path": f"001.reports/{pool_code}/{pool_code}.tracker.xlsx"})
+            db.execute(
+                text(
+                    "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                    "VALUES (:uid, 'pool', :pid, 'tracker_xlsx_generated', CAST(:det AS jsonb))"
+                ),
+                {"uid": user.get("id"), "pid": pool_id, "det": det},
+            )
             db.commit()
         except Exception:
             db.rollback()

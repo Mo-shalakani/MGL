@@ -26,6 +26,9 @@
     {% if pool.status and (pool.status|lower in ['completed','processed']) and ext_multiqc_url %}
       {{ mdui.md_link_button("Open MultiQC Report", ext_multiqc_url, variant="outlined", size="md", attrs='target=\"_blank\" rel=\"noopener\" aria-label=\"Open MultiQC Report\"') }}
     {% endif %}
+    {% if pool.status and pool.status|lower == 'processed' and tracker_xlsx_url %}
+      {{ mdui.md_link_button("Download Tracker Excel", tracker_xlsx_url, variant="outlined", size="md", attrs='aria-label=\"Download tracker excel\"') }}
+    {% endif %}
     {% if pool.status and (pool.status|lower in ['completed','processed']) %}
       {{ mdui.md_link_button("fastq data", "https://marsgenreporter.icr.ac.uk/fastqs/" ~ pool.pool_code ~ "/", variant="outlined", size="md", attrs='target=\"_blank\" rel=\"noopener\" aria-label=\"Open fastq data\"') }}
       {{ mdui.md_link_button("Sulley data", "https://marsgenreporter.icr.ac.uk/sulley-data/" ~ pool.pool_code ~ "/", variant="outlined", size="md", attrs='target=\"_blank\" rel=\"noopener\" aria-label=\"Open Sulley data\"') }}
