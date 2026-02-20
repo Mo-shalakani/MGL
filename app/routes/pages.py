@@ -407,7 +407,7 @@ def generate_pool(
 
     # Redirect back to home; show a success message
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/?msg=pool_generated&pool_code={code}", status_code=303)
+    return RedirectResponse(url=f"{request.url_for('home')}?msg=pool_generated&pool_code={code}", status_code=303)
 
 
 @router.post("/vpanels")
@@ -590,7 +590,7 @@ def create_vpanel(
     db.commit()
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url="/?msg=vpanel_created&select_tab=vpanels", status_code=303)
+    return RedirectResponse(url=f"{request.url_for('home')}?msg=vpanel_created&select_tab=vpanels", status_code=303)
 
 
 @router.get("/pools/{pool_id}")
@@ -798,7 +798,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         if pool_code:
             report_path = Path(settings.multiqc_root) / str(pool_code) / f"{pool_code}.multiqc.report.html"
             if report_path.exists():
-                multiqc_url = f"/pools/{pool_id}/multiqc"
+                multiqc_url = str(request.url_for("pool_multiqc_report", pool_id=pool_id))
             # Always compute external viewer URL for completed pools
             base = (settings.external_multiqc_base_url or "").rstrip("/")
             if base:
@@ -814,7 +814,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         if pool_code:
             tracker_path = Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / pool_code / f"{pool_code}.tracker.xlsx"
             if tracker_path.exists():
-                tracker_xlsx_url = f"/pools/{pool_id}/tracker-xlsx"
+                tracker_xlsx_url = str(request.url_for("download_pool_tracker_xlsx", pool_id=pool_id))
     except Exception:
         tracker_xlsx_url = None
 
@@ -931,7 +931,7 @@ def update_sample_origin(
 
     # Redirect back to pool
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/pools/{pool_id}", status_code=303)
+    return RedirectResponse(url=str(request.url_for("pool_detail", pool_id=pool_id)), status_code=303)
 
 
 from fastapi import BackgroundTasks
@@ -989,7 +989,7 @@ def process_pool(
         except Exception:
             pass
         from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=f"/pools/{pool_id}?msg=process_unknown_pipeline", status_code=303)
+        return RedirectResponse(url=f"{request.url_for('pool_detail', pool_id=pool_id)}?msg=process_unknown_pipeline", status_code=303)
 
     # Teaching note: We run the technical report generator (somatic) or the
     # germline importer as a background task so the request returns immediately.
@@ -1172,7 +1172,7 @@ def process_pool(
 
     # Redirect back to pool with a toast message
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/pools/{pool_id}?msg=processed", status_code=303)
+    return RedirectResponse(url=f"{request.url_for('pool_detail', pool_id=pool_id)}?msg=processed", status_code=303)
 
 
 @router.post("/pools/{pool_id}/delete")
@@ -1235,7 +1235,7 @@ def delete_pool(
 
     # Redirect to home with a message
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/?msg=pool_reset", status_code=303)
+    return RedirectResponse(url=f"{request.url_for('home')}?msg=pool_reset", status_code=303)
 
 
 @router.post("/pools/{pool_id}/samples/{sample_id}/thresholds")
@@ -1374,7 +1374,7 @@ def update_sample_thresholds(
         db.commit()
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/pools/{pool_id}", status_code=303)
+    return RedirectResponse(url=str(request.url_for("pool_detail", pool_id=pool_id)), status_code=303)
 
 
 @router.get("/samples/{sample_id}")
@@ -1532,7 +1532,7 @@ def sample_qc_update(
     db.commit()
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/samples/{sample_id}", status_code=303)
+    return RedirectResponse(url=str(request.url_for("sample_detail", sample_id=sample_id)), status_code=303)
 
 
 @router.post("/samples/{sample_id}/origin")
@@ -1575,7 +1575,7 @@ def sample_origin_update(
         db.commit()
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/samples/{sample_id}", status_code=303)
+    return RedirectResponse(url=str(request.url_for("sample_detail", sample_id=sample_id)), status_code=303)
 
 # DB Explorer (read-only, authenticated)
 @router.get("/db")
@@ -2520,4 +2520,4 @@ async def upload_samplesheet_root(
         )
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/?msg=uploaded", status_code=303)
+    return RedirectResponse(url=f"{request.url_for('home')}?msg=uploaded", status_code=303)

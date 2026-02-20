@@ -18,7 +18,7 @@ router = APIRouter(tags=["auth"])
 def login_form(request: Request, user = Depends(get_current_user)):
     # If already logged in, redirect to home
     if user:
-        return RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
+        return RedirectResponse(url=str(request.url_for("home")), status_code=status.HTTP_302_FOUND)
     # Ensure CSRF cookie exists for the login POST
     csrf_token = ensure_csrf_cookie(request)
     from ..templates import templates
@@ -64,7 +64,7 @@ def login(
     # After login, rotate CSRF
     
     new_token = ensure_csrf_cookie(request)
-    response = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
+    response = RedirectResponse(url=str(request.url_for("home")), status_code=status.HTTP_302_FOUND)
     response.set_cookie(CSRF_COOKIE_NAME, new_token, httponly=False, samesite="Lax")
     return response
 
@@ -72,7 +72,7 @@ def login(
 @router.post("/logout")
 def logout(request: Request):
     clear_user_session(request)
-    return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
+    return RedirectResponse(url=str(request.url_for("login_form")), status_code=status.HTTP_302_FOUND)
 
 
 @router.post("/signup")
@@ -138,6 +138,6 @@ def signup(
     # Log them in
     set_user_session(request, user_id=user_id)
     token = ensure_csrf_cookie(request)
-    resp = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
+    resp = RedirectResponse(url=str(request.url_for("home")), status_code=status.HTTP_302_FOUND)
     resp.set_cookie(CSRF_COOKIE_NAME, token, httponly=False, samesite="Lax")
     return resp

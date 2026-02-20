@@ -14,7 +14,7 @@
           <ul style="list-style:none; padding-left:0; line-height:1.8;">
             {% for t in tables %}
               <li>
-                <a href="/db/table/{{ t.table_name }}">mdx.{{ t.table_name }}</a>
+                <a href="{{ request.url_for('db_table_detail', table=t.table_name) }}">mdx.{{ t.table_name }}</a>
                 <span class="muted">({{ t.table_type | lower }})</span>
               </li>
             {% endfor %}
@@ -23,7 +23,7 @@
 
         <div style="flex:1;">
           <h3 class="muted">Run a SELECT</h3>
-          <form method="post" action="/db/query" onsubmit="this.querySelector('input[name=csrf_token]').value = (document.cookie.match('(?:^|; )csrf_token=([^;]*)')||[])[1];">
+          <form method="post" action="{{ request.url_for('db_run_query') }}" onsubmit="this.querySelector('input[name=csrf_token]').value = (document.cookie.match('(?:^|; )csrf_token=([^;]*)')||[])[1];">
             <textarea name="sql" class="input" rows="4" placeholder="SELECT * FROM mdx.samples LIMIT 10">{{ sql or '' }}</textarea>
             <input type="hidden" name="csrf_token" />
             <div style="margin-top:8px;">
@@ -83,4 +83,3 @@
     </div>
   </section>
 {% endblock %}
-

@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/static/css/styles.css" />
+    <link rel="stylesheet" href="{{ request.url_for('static', path='css/styles.css') }}" />
     <script>
       // Teaching note: expose CSRF cookie into a header for fetch/HTMX.
       function getCookie(name) {
@@ -28,8 +28,8 @@
           <div class="muted">Bioinformatics Workflow</div>
         </div>
         <nav class="nav">
-          <a href="/">Home</a>
-          <form method="post" action="/logout" style="display:inline" onsubmit="this.querySelector('input[name=csrf_token]').value = getCookie('csrf_token');">
+          <a href="{{ request.url_for('home') }}">Home</a>
+          <form method="post" action="{{ request.url_for('logout') }}" style="display:inline" onsubmit="this.querySelector('input[name=csrf_token]').value = getCookie('csrf_token');">
             <input type="hidden" name="csrf_token" value="" />
             <button class="nav__logout" type="submit">Logout</button>
           </form>

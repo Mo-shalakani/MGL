@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Sample {{ sample.id }} · MarsGenLab{% endblock %}
 {% block body %}
-  <p><a href="/pools/{{ sample.pool_id }}">← Back to Pool</a></p>
+  <p><a href="{{ request.url_for('pool_detail', pool_id=sample.pool_id) }}">← Back to Pool</a></p>
 
   {% import "_ui.html" as mdui %}
   {% set s_title = "Sample " ~ sample.id ~ " — " ~ (sample.ngs_sample_name or sample.molecular_sample_id or "Unnamed") %}
@@ -16,7 +16,7 @@
 
       <div class="sample-origin-bar">
         <span class="sample-origin-bar__label">Origin</span>
-        <form method="post" action="/samples/{{ sample.id }}/origin" class="sample-origin-form">
+        <form method="post" action="{{ request.url_for('sample_origin_update', sample_id=sample.id) }}" class="sample-origin-form">
           <select name="origin" class="md-input">
             <option value="clinical" {% if not sample.external %}selected{% endif %}>Clinical</option>
             <option value="technical" {% if sample.external %}selected{% endif %}>Technical</option>
@@ -58,7 +58,7 @@
   {% set has_cov = qc_cov is not none %}
   {% set current = latest_qc.qc_outcome if latest_qc else 'pass' %}
   {% set qc_actions_html %}
-    <form method="post" action="/samples/{{ sample.id }}/qc" class="sample-qc-inline">
+    <form method="post" action="{{ request.url_for('sample_qc_update', sample_id=sample.id) }}" class="sample-qc-inline">
       <div class="sample-qc-inline__field">
         <label class="sample-qc-inline__label" for="qc-outcome">Outcome</label>
         <select class="md-input" id="qc-outcome" name="outcome">
