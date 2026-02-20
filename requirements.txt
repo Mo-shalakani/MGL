@@ -14,3 +14,4 @@ numpy==1.26.4
 pandas==2.1.4
 interop==1.5.0
 paramiko>=3.4
+openpyxl>=3.1
