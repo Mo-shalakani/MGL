@@ -38,12 +38,12 @@ services:
       # Mount only the reports output directory for immutability
       - /mnt/sulley/001.reports:/data/001.reports:rw
     ports:
-      - "8787:8787"
+      - "8000:8000"
     # Production-style server with gunicorn managing Uvicorn workers
     command: [
       "gunicorn",
       "-k","uvicorn.workers.UvicornWorker",
-      "-b","0.0.0.0:8787",
+      "-b","0.0.0.0:8000",
       "app.main:app",
       "--access-logfile","-",
       "--error-logfile","-",
