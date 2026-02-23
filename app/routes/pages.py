@@ -2284,37 +2284,22 @@ async def upload_samplesheet_root(
             # TODO: make OverrideCycles configurable from UI/API (currently fixed default).
             override_cycles_default = "Y101,I8U9,I8,Y101"
             with path.open("w", newline="", encoding="utf-8") as fh:
-                _wr = csv.writer(fh)
-                _wr.writerow(["[Header]", "", "", ""])
-                _wr.writerow(["FileFormatVersion", "2", "", ""])
-                _wr.writerow(["[BCLConvert_Settings]", "", "", ""])
-                _wr.writerow(["AdapterBehavior", "trim", "", ""])
-                _wr.writerow([
-                    "AdapterRead1",
-                    "GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT",
-                    "",
-                    "",
-                ])
-                _wr.writerow([
-                    "AdapterRead2",
-                    "AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT",
-                    "",
-                    "",
-                ])
-                _wr.writerow(["[BCLConvert_Data]", "", "", ""])
-                _wr.writerow(["Sample_ID", "index", "index2", "OverrideCycles"])
+                # Keep explicit row text so OverrideCycles stays unquoted.
+                fh.write("[Header],,,\n")
+                fh.write("FileFormatVersion,2,,\n")
+                fh.write("[BCLConvert_Settings],,,\n")
+                fh.write("AdapterBehavior,trim,,\n")
+                fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
+                fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
+                fh.write("[BCLConvert_Data],,,\n")
+                fh.write("Sample_ID,index,index2,OverrideCycles\n")
                 for rr in rows:
                     sid = (rr.get("samp_id") or "").strip()
                     if not sid:
                         continue
-                    _wr.writerow(
-                        [
-                            sid,
-                            (rr.get("index") or "").strip(),
-                            (rr.get("index2") or "").strip(),
-                            override_cycles_default,
-                        ]
-                    )
+                    i1 = (rr.get("index") or "").strip()
+                    i2 = (rr.get("index2") or "").strip()
+                    fh.write(f"{sid},{i1},{i2},{override_cycles_default}\n")
 
         if (pipeline_type or "").strip().lower() == "cfdna":
             _write_cfdna_demultiplex_csv(dm_path)
