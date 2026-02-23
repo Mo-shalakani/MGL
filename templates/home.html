@@ -71,11 +71,9 @@
               <div>
                 <label class="label" for="pipeline_type">Pipeline Type</label>
                 <select class="input" id="pipeline_type" name="pipeline_type" required>
+                  {# TODO: Add back cfDNA/RNA/Mixed once those submission paths are re-enabled. #}
                   <option value="Somatic">Somatic</option>
-                  <option value="cfDNA">cfDNA</option>
-                  <option value="RNA">RNA</option>
                   <option value="Germline">Germline</option>
-                  <option value="Mixed">Mixed</option>
                 </select>
               </div>
               <div>
