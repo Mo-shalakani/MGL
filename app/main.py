@@ -32,7 +32,10 @@ from .services.sample_watcher import start_sample_watcher, stop_sample_watcher
 
 settings = get_settings()
 
-app = FastAPI(title="MarsGenLab")
+app = FastAPI(
+    title="MarsGenLab",
+    root_path=settings.root_path,
+)
 
 # Basic logging for our package namespace so background watchers are visible in container logs.
 # Teaching note:

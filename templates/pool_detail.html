@@ -3,7 +3,7 @@
 {% import "_ui.html" as mdui %}
 {% block title %}Pool {{ pool.pool_code }} · MarsGenLab{% endblock %}
 {% block body %}
-  <p><a href="/">← Back to Pools</a></p>
+  <p><a href="{{ request.url_for('home') }}">← Back to Pools</a></p>
 
   {% set pool_title = "Pool " ~ pool.pool_code ~ (" — " ~ pool.name if pool.name else "") %}
   {% set pool_sub = "Recent samples in this pool." %}
@@ -176,7 +176,7 @@
 
       {% if pool.status and pool.status|lower == 'sequencing' %}
       {% call mdui.md_card(title="Danger Zone", subtitle="Delete this pool and all associated samples. This action cannot be undone.", classes="md-card--danger") %}
-          <form method="post" action="/pools/{{ pool.id }}/delete" onsubmit="return confirm('This will permanently delete the pool and its samples. Continue?');">
+          <form method="post" action="{{ request.url_for('delete_pool', pool_id=pool.id) }}" onsubmit="return confirm('This will permanently delete the pool and its samples. Continue?');">
             <label class="md-label">Type "DELETE" to confirm</label>
             <div style="display:flex; gap:8px; align-items:center;">
               <input class="md-input" type="text" name="confirm_text" placeholder="DELETE" required />
@@ -189,7 +189,7 @@
 
       {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline','cfdna']) %}
       <div id="confirm-box" style="display:none; margin-bottom: 12px;">
-        <form method="post" action="/pools/{{ pool.id }}/process" onsubmit="/*no-op*/">
+        <form method="post" action="{{ request.url_for('process_pool', pool_id=pool.id) }}" onsubmit="/*no-op*/">
           <label class="md-label">Type "Confirm" to proceed</label>
           <input class="md-input" type="text" name="confirm_text" placeholder="Confirm" required />
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
@@ -207,13 +207,13 @@
       <table class="table table--compact table--zebra table--sticky">
         <thead>
           <tr>
-            <th><a href="/pools/{{ pool.id }}?sort=sample_id&dir={{ 'asc' if sort_key!='sample_id' or sort_dir=='desc' else 'desc' }}">Sample ID</a></th>
-            <th><a href="/pools/{{ pool.id }}?sort=ngs_sample_name&dir={{ 'asc' if sort_key!='ngs_sample_name' or sort_dir=='desc' else 'desc' }}">NGS Sample</a></th>
-            <th><a href="/pools/{{ pool.id }}?sort=origin&dir={{ 'asc' if sort_key!='origin' or sort_dir=='desc' else 'desc' }}">Origin</a></th>
+            <th><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=sample_id&dir={{ 'asc' if sort_key!='sample_id' or sort_dir=='desc' else 'desc' }}">Sample ID</a></th>
+            <th><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=ngs_sample_name&dir={{ 'asc' if sort_key!='ngs_sample_name' or sort_dir=='desc' else 'desc' }}">NGS Sample</a></th>
+            <th><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=origin&dir={{ 'asc' if sort_key!='origin' or sort_dir=='desc' else 'desc' }}">Origin</a></th>
             <th>Status</th>
             <th>Tumour</th>
-            <th class="t-num"><a href="/pools/{{ pool.id }}?sort=tumour_content&dir={{ 'asc' if sort_key!='tumour_content' or sort_dir=='desc' else 'desc' }}">% Content</a></th>
-            <th><a href="/pools/{{ pool.id }}?sort=vpanel&dir={{ 'asc' if sort_key!='vpanel' or sort_dir=='desc' else 'desc' }}">Panel</a></th>
+            <th class="t-num"><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=tumour_content&dir={{ 'asc' if sort_key!='tumour_content' or sort_dir=='desc' else 'desc' }}">% Content</a></th>
+            <th><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=vpanel&dir={{ 'asc' if sort_key!='vpanel' or sort_dir=='desc' else 'desc' }}">Panel</a></th>
             <th class="thresholds-th">
               Thresholds
               <div class="threshold-head" aria-hidden="true">
@@ -223,20 +223,20 @@
                 <span class="threshold-head__spacer"></span>
               </div>
             </th>
-            <th class="t-date"><a href="/pools/{{ pool.id }}?sort=updated_at&dir={{ 'asc' if sort_key!='updated_at' or sort_dir=='desc' else 'desc' }}">Updated</a></th>
-            <th><a href="/pools/{{ pool.id }}?sort=qc_outcome&dir={{ 'asc' if sort_key!='qc_outcome' or sort_dir=='desc' else 'desc' }}">QC</a></th>
+            <th class="t-date"><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=updated_at&dir={{ 'asc' if sort_key!='updated_at' or sort_dir=='desc' else 'desc' }}">Updated</a></th>
+            <th><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=qc_outcome&dir={{ 'asc' if sort_key!='qc_outcome' or sort_dir=='desc' else 'desc' }}">QC</a></th>
           </tr>
         </thead>
         <tbody>
           {% for s in samples %}
           <tr>
-            <td><a href="/samples/{{ s.sample_id }}">{{ s.sample_id }}</a></td>
+            <td><a href="{{ request.url_for('sample_detail', sample_id=s.sample_id) }}">{{ s.sample_id }}</a></td>
             <td class="mono" {% if s.ngs_sample_name %}title="{{ s.ngs_sample_name }}"{% endif %}>{{ s.ngs_sample_name or '-' }}</td>
             <td>{{ 'Technical' if s.external else 'Clinical' }}</td>
             <td>{{ ui.status_badge(s.status) }}</td>
             <td>{{ s.tumour_type or '-' }}</td>
             <td class="t-num">{{ s.tumour_content or '-' }}</td>
-            <form method="post" action="/pools/{{ pool.id }}/samples/{{ s.sample_id }}/thresholds" style="contents;">
+            <form method="post" action="{{ request.url_for('update_sample_thresholds', pool_id=pool.id, sample_id=s.sample_id) }}" style="contents;">
               <td class="panel-cell">
                 {# Build allowed vpanel options per sample based on target_bed #}
                 {% set tb = (s.target_bed or '')|lower %}

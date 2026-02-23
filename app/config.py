@@ -31,10 +31,26 @@ def normalize_db_url(url: str) -> str:
     return url
 
 
+def normalize_root_path(path: str) -> str:
+    """Normalize optional ASGI root_path.
+
+    Accepts blank, "/MGL", or "MGL", and returns either "" or "/MGL".
+    """
+    p = (path or "").strip()
+    if not p or p == "/":
+        return ""
+    if not p.startswith("/"):
+        p = "/" + p
+    return p.rstrip("/")
+
+
 @dataclass(frozen=True)
 class Settings:
     # Logical environment label (`local`, `prod`, etc.) for diagnostics/UI.
     app_env: str = os.getenv("APP_ENV", "local")
+    # Optional URL prefix when app is deployed behind a reverse proxy subpath.
+    # Example: "/MGL" in production, blank locally.
+    root_path: str = normalize_root_path(os.getenv("ROOT_PATH", ""))
 
     # Example: postgresql+psycopg://user:pass@localhost:5432/mdx
     database_url: str = normalize_db_url(

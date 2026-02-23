@@ -22,7 +22,7 @@
       </div>
       <div id="home-tabs-panels">
         <div class="tabs__panel" id="panel-list">
-      <form method="post" action="/pools/generate" style="margin: 0 0 6px 0;">
+      <form method="post" action="{{ request.url_for('generate_pool') }}" style="margin: 0 0 6px 0;">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
         {{ mdui.md_button("Generate Pool", variant="filled", size="sm", type="submit") }}
       </form>
@@ -42,7 +42,7 @@
           <tbody>
             {% for p in pools %}
             <tr>
-              <td><a href="/pools/{{ p.id }}">{{ p.pool_code }}</a></td>
+              <td><a href="{{ request.url_for('pool_detail', pool_id=p.id) }}">{{ p.pool_code }}</a></td>
               <td>{{ p.name or '-' }}</td>
               <td>{% from "_macros.html" import status_badge %}{{ status_badge(p.status) }}</td>
               <td>{{ p.pipeline or '-' }}</td>
@@ -62,7 +62,7 @@
              - Upload here will create/update pools, runs, and samples.
              - CSRF token required.
            #}
-          <form method="post" action="/pools/upload-samplesheet" enctype="multipart/form-data">
+          <form method="post" action="{{ request.url_for('upload_samplesheet_root') }}" enctype="multipart/form-data">
             <div style="display:grid; grid-template-columns: 1fr 200px 200px; gap:10px; align-items:end;">
               <div>
                 <label class="label" for="file">File</label>
@@ -71,11 +71,10 @@
               <div>
                 <label class="label" for="pipeline_type">Pipeline Type</label>
                 <select class="input" id="pipeline_type" name="pipeline_type" required>
+                  {# TODO: Add back RNA/Mixed once those submission paths are re-enabled. #}
                   <option value="Somatic">Somatic</option>
-                  <option value="cfDNA">cfDNA</option>
-                  <option value="RNA">RNA</option>
                   <option value="Germline">Germline</option>
-                  <option value="Mixed">Mixed</option>
+                  <option value="cfDNA">cfDNA</option>
                 </select>
               </div>
               <div>
@@ -101,13 +100,13 @@
             </div>
             <div class="card__body" style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items:start;">
               <div>
-                <form method="get" action="/" style="margin-bottom:8px; display:flex; gap:8px; align-items:center;">
+                <form method="get" action="{{ request.url_for('home') }}" style="margin-bottom:8px; display:flex; gap:8px; align-items:center;">
                   <input type="hidden" name="select_tab" value="vpanels" />
                   <label class="label" for="vp_genes" style="margin:0;">Search genes</label>
                   <input class="input" type="text" id="vp_genes" name="vp_genes" placeholder="e.g., TP53, EGFR, BRCA1" value="{{ vp_gene_query or '' }}" style="max-width: 400px;" />
                   <button class="btn btn--small" type="submit">Search</button>
                   {% if vp_gene_query %}
-                    <a class="btn btn--small btn--ghost" href="/?select_tab=vpanels">Clear</a>
+                    <a class="btn btn--small btn--ghost" href="{{ request.url_for('home') }}?select_tab=vpanels">Clear</a>
                   {% endif %}
                 </form>
                 <table class="table">
@@ -141,7 +140,7 @@
                 </table>
               </div>
               <div>
-                <form method="post" action="/vpanels" id="form-create-vpanel">
+                <form method="post" action="{{ request.url_for('create_vpanel') }}" id="form-create-vpanel">
                   <h4 style="margin-top:0">Add VPanel</h4>
                   <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
                     <div>

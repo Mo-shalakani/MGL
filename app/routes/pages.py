@@ -407,7 +407,7 @@ def generate_pool(
 
     # Redirect back to home; show a success message
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/?msg=pool_generated&pool_code={code}", status_code=303)
+    return RedirectResponse(url=f"{request.url_for('home')}?msg=pool_generated&pool_code={code}", status_code=303)
 
 
 @router.post("/vpanels")
@@ -590,7 +590,7 @@ def create_vpanel(
     db.commit()
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url="/?msg=vpanel_created&select_tab=vpanels", status_code=303)
+    return RedirectResponse(url=f"{request.url_for('home')}?msg=vpanel_created&select_tab=vpanels", status_code=303)
 
 
 @router.get("/pools/{pool_id}")
@@ -798,7 +798,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         if pool_code:
             report_path = Path(settings.multiqc_root) / str(pool_code) / f"{pool_code}.multiqc.report.html"
             if report_path.exists():
-                multiqc_url = f"/pools/{pool_id}/multiqc"
+                multiqc_url = str(request.url_for("pool_multiqc_report", pool_id=pool_id))
             # Always compute external viewer URL for completed pools
             base = (settings.external_multiqc_base_url or "").rstrip("/")
             if base:
@@ -814,7 +814,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         if pool_code:
             tracker_path = Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / pool_code / f"{pool_code}.tracker.xlsx"
             if tracker_path.exists():
-                tracker_xlsx_url = f"/pools/{pool_id}/tracker-xlsx"
+                tracker_xlsx_url = str(request.url_for("download_pool_tracker_xlsx", pool_id=pool_id))
     except Exception:
         tracker_xlsx_url = None
 
@@ -931,7 +931,7 @@ def update_sample_origin(
 
     # Redirect back to pool
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/pools/{pool_id}", status_code=303)
+    return RedirectResponse(url=str(request.url_for("pool_detail", pool_id=pool_id)), status_code=303)
 
 
 from fastapi import BackgroundTasks
@@ -989,7 +989,7 @@ def process_pool(
         except Exception:
             pass
         from fastapi.responses import RedirectResponse
-        return RedirectResponse(url=f"/pools/{pool_id}?msg=process_unknown_pipeline", status_code=303)
+        return RedirectResponse(url=f"{request.url_for('pool_detail', pool_id=pool_id)}?msg=process_unknown_pipeline", status_code=303)
 
     # Teaching note: We run the technical report generator (somatic) or the
     # germline importer as a background task so the request returns immediately.
@@ -1172,7 +1172,7 @@ def process_pool(
 
     # Redirect back to pool with a toast message
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/pools/{pool_id}?msg=processed", status_code=303)
+    return RedirectResponse(url=f"{request.url_for('pool_detail', pool_id=pool_id)}?msg=processed", status_code=303)
 
 
 @router.post("/pools/{pool_id}/delete")
@@ -1235,7 +1235,7 @@ def delete_pool(
 
     # Redirect to home with a message
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/?msg=pool_reset", status_code=303)
+    return RedirectResponse(url=f"{request.url_for('home')}?msg=pool_reset", status_code=303)
 
 
 @router.post("/pools/{pool_id}/samples/{sample_id}/thresholds")
@@ -1374,7 +1374,7 @@ def update_sample_thresholds(
         db.commit()
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/pools/{pool_id}", status_code=303)
+    return RedirectResponse(url=str(request.url_for("pool_detail", pool_id=pool_id)), status_code=303)
 
 
 @router.get("/samples/{sample_id}")
@@ -1532,7 +1532,7 @@ def sample_qc_update(
     db.commit()
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/samples/{sample_id}", status_code=303)
+    return RedirectResponse(url=str(request.url_for("sample_detail", sample_id=sample_id)), status_code=303)
 
 
 @router.post("/samples/{sample_id}/origin")
@@ -1575,7 +1575,7 @@ def sample_origin_update(
         db.commit()
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/samples/{sample_id}", status_code=303)
+    return RedirectResponse(url=str(request.url_for("sample_detail", sample_id=sample_id)), status_code=303)
 
 # DB Explorer (read-only, authenticated)
 @router.get("/db")
@@ -1736,8 +1736,10 @@ async def upload_samplesheet_root(
         from fastapi import HTTPException
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
-    # Validate pipeline selection
-    allowed = {"Somatic", "cfDNA", "RNA", "Mixed", "Germline"}
+    # Validate pipeline selection.
+    # TODO: Re-enable additional pipeline types (RNA, Mixed) when those upload
+    # paths are ready for production use again.
+    allowed = {"Somatic", "Germline", "cfDNA"}
     if pipeline_type not in allowed:
         from fastapi import HTTPException
         raise HTTPException(status_code=422, detail="Invalid pipeline type")
@@ -2075,6 +2077,7 @@ async def upload_samplesheet_root(
     # if user selected Somatic pipeline on upload, each row must use one of
     # the two accepted bed labels in the sheet.
     is_somatic_upload = (pipeline_type or "").strip().lower() == "somatic"
+    is_cfdna_upload = (pipeline_type or "").strip().lower() == "cfdna"
     somatic_allowed_beds = {"rmh200solid", "haemonc"}
     # Line numbers start at 2 (header is line 1)
     for i, rr in enumerate(rows, start=2):
@@ -2082,6 +2085,9 @@ async def upload_samplesheet_root(
             errs = validator.validate_row(rr)
         except Exception as e:
             errs = [f"validator_exception: {e}"]
+        # cfDNA exception: allow blank vpanel entries while preserving all other validation.
+        if is_cfdna_upload and not (rr.get("vpanel") or "").strip():
+            errs = [e for e in errs if e not in {"vpanel", "vpanel_not_found", "target_bed_not_allowed"}]
         if is_somatic_upload:
             bed_val = (rr.get("target_bed") or "").strip().lower()
             if bed_val not in somatic_allowed_beds:
@@ -2274,9 +2280,26 @@ async def upload_samplesheet_root(
                     _wr.writerow([sid, (rr.get("index") or "").strip(), (rr.get("index2") or "").strip()])
 
         def _write_cfdna_demultiplex_csv(path: Path) -> None:
-            # Bridge point for cfDNA-specific demultiplex structure.
-            # For now we intentionally keep parity with the standard writer.
-            _write_standard_demultiplex_csv(path)
+            # cfDNA-specific demultiplex structure.
+            # TODO: make OverrideCycles configurable from UI/API (currently fixed default).
+            override_cycles_default = "Y101,I8U9,I8,Y101"
+            with path.open("w", newline="", encoding="utf-8") as fh:
+                # Keep explicit row text so OverrideCycles stays unquoted.
+                fh.write("[Header],,,\n")
+                fh.write("FileFormatVersion,2,,\n")
+                fh.write("[BCLConvert_Settings],,,\n")
+                fh.write("AdapterBehavior,trim,,\n")
+                fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
+                fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
+                fh.write("[BCLConvert_Data],,,\n")
+                fh.write("Sample_ID,index,index2,OverrideCycles\n")
+                for rr in rows:
+                    sid = (rr.get("samp_id") or "").strip()
+                    if not sid:
+                        continue
+                    i1 = (rr.get("index") or "").strip()
+                    i2 = (rr.get("index2") or "").strip()
+                    fh.write(f"{sid},{i1},{i2},{override_cycles_default}\n")
 
         if (pipeline_type or "").strip().lower() == "cfdna":
             _write_cfdna_demultiplex_csv(dm_path)
@@ -2520,4 +2543,4 @@ async def upload_samplesheet_root(
         )
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"/?msg=uploaded", status_code=303)
+    return RedirectResponse(url=f"{request.url_for('home')}?msg=uploaded", status_code=303)
