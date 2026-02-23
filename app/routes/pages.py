@@ -2077,6 +2077,7 @@ async def upload_samplesheet_root(
     # if user selected Somatic pipeline on upload, each row must use one of
     # the two accepted bed labels in the sheet.
     is_somatic_upload = (pipeline_type or "").strip().lower() == "somatic"
+    is_cfdna_upload = (pipeline_type or "").strip().lower() == "cfdna"
     somatic_allowed_beds = {"rmh200solid", "haemonc"}
     # Line numbers start at 2 (header is line 1)
     for i, rr in enumerate(rows, start=2):
@@ -2084,6 +2085,9 @@ async def upload_samplesheet_root(
             errs = validator.validate_row(rr)
         except Exception as e:
             errs = [f"validator_exception: {e}"]
+        # cfDNA exception: allow blank vpanel entries while preserving all other validation.
+        if is_cfdna_upload and not (rr.get("vpanel") or "").strip():
+            errs = [e for e in errs if e not in {"vpanel", "vpanel_not_found", "target_bed_not_allowed"}]
         if is_somatic_upload:
             bed_val = (rr.get("target_bed") or "").strip().lower()
             if bed_val not in somatic_allowed_beds:
