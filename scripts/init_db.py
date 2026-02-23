@@ -935,7 +935,9 @@ def _seed_epic_specimen_source(conn) -> None:
     import csv
     csv_path = ROOT / "7.resources" / "EpicSpecimenSource.csv"
     if not csv_path.exists():
+        print(f"[seed] epic_specimen_source: skipped (file not found: {csv_path})")
         return
+    print(f"[seed] epic_specimen_source: loading from {csv_path}")
     rows = []
     with csv_path.open("r", newline="") as fh:
         reader = csv.DictReader(fh)
@@ -951,6 +953,7 @@ def _seed_epic_specimen_source(conn) -> None:
                 continue
             rows.append({"sid": sid_i, "desc": desc, "pcgr": pcgr})
     if not rows:
+        print("[seed] epic_specimen_source: skipped (no valid rows parsed)")
         return
     # Upsert to make reruns idempotent
     for r in rows:
@@ -966,6 +969,7 @@ def _seed_epic_specimen_source(conn) -> None:
             ),
             r,
         )
+    print(f"[seed] epic_specimen_source: upserted {len(rows)} row(s)")
 
 
 def _seed_sequencer_type(conn) -> None:
@@ -973,7 +977,9 @@ def _seed_sequencer_type(conn) -> None:
     import csv
     csv_path = ROOT / "7.resources" / "Sequencer_type.csv"
     if not csv_path.exists():
+        print(f"[seed] sequencer_type: skipped (file not found: {csv_path})")
         return
+    print(f"[seed] sequencer_type: loading from {csv_path}")
     rows = []
     with csv_path.open("r", newline="", encoding="utf-8-sig") as fh:
         reader = csv.DictReader(fh)
@@ -993,6 +999,7 @@ def _seed_sequencer_type(conn) -> None:
                 }
             )
     if not rows:
+        print("[seed] sequencer_type: skipped (no valid rows parsed)")
         return
     for r in rows:
         conn.execute(
@@ -1013,6 +1020,7 @@ def _seed_sequencer_type(conn) -> None:
             ),
             r,
         )
+    print(f"[seed] sequencer_type: upserted {len(rows)} row(s)")
 
 
 def _seed_udi_ids(conn) -> None:
@@ -1020,7 +1028,9 @@ def _seed_udi_ids(conn) -> None:
     import csv
     csv_path = ROOT / "7.resources" / "UDI_ids.csv"
     if not csv_path.exists():
+        print(f"[seed] udi_ids: skipped (file not found: {csv_path})")
         return
+    print(f"[seed] udi_ids: loading from {csv_path}")
     rows = []
     with csv_path.open("r", newline="", encoding="utf-8-sig") as fh:
         reader = csv.DictReader(fh)
@@ -1040,6 +1050,7 @@ def _seed_udi_ids(conn) -> None:
                 }
             )
     if not rows:
+        print("[seed] udi_ids: skipped (no valid rows parsed)")
         return
     for r in rows:
         conn.execute(
@@ -1055,6 +1066,7 @@ def _seed_udi_ids(conn) -> None:
             ),
             r,
         )
+    print(f"[seed] udi_ids: upserted {len(rows)} row(s)")
 
 
 def main() -> None:
