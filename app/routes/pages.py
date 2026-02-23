@@ -1737,9 +1737,9 @@ async def upload_samplesheet_root(
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
     # Validate pipeline selection.
-    # TODO: Re-enable additional pipeline types (cfDNA, RNA, Mixed) when those
-    # upload paths are ready for production use again.
-    allowed = {"Somatic", "Germline"}
+    # TODO: Re-enable additional pipeline types (RNA, Mixed) when those upload
+    # paths are ready for production use again.
+    allowed = {"Somatic", "Germline", "cfDNA"}
     if pipeline_type not in allowed:
         from fastapi import HTTPException
         raise HTTPException(status_code=422, detail="Invalid pipeline type")
@@ -2276,9 +2276,41 @@ async def upload_samplesheet_root(
                     _wr.writerow([sid, (rr.get("index") or "").strip(), (rr.get("index2") or "").strip()])
 
         def _write_cfdna_demultiplex_csv(path: Path) -> None:
-            # Bridge point for cfDNA-specific demultiplex structure.
-            # For now we intentionally keep parity with the standard writer.
-            _write_standard_demultiplex_csv(path)
+            # cfDNA-specific demultiplex structure.
+            # TODO: make OverrideCycles configurable from UI/API (currently fixed default).
+            override_cycles_default = "Y101,I8U9,I8,Y101"
+            with path.open("w", newline="", encoding="utf-8") as fh:
+                _wr = csv.writer(fh)
+                _wr.writerow(["[Header]", "", "", ""])
+                _wr.writerow(["FileFormatVersion", "2", "", ""])
+                _wr.writerow(["[BCLConvert_Settings]", "", "", ""])
+                _wr.writerow(["AdapterBehavior", "trim", "", ""])
+                _wr.writerow([
+                    "AdapterRead1",
+                    "GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT",
+                    "",
+                    "",
+                ])
+                _wr.writerow([
+                    "AdapterRead2",
+                    "AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT",
+                    "",
+                    "",
+                ])
+                _wr.writerow(["[BCLConvert_Data]", "", "", ""])
+                _wr.writerow(["Sample_ID", "index", "index2", "OverrideCycles"])
+                for rr in rows:
+                    sid = (rr.get("samp_id") or "").strip()
+                    if not sid:
+                        continue
+                    _wr.writerow(
+                        [
+                            sid,
+                            (rr.get("index") or "").strip(),
+                            (rr.get("index2") or "").strip(),
+                            override_cycles_default,
+                        ]
+                    )
 
         if (pipeline_type or "").strip().lower() == "cfdna":
             _write_cfdna_demultiplex_csv(dm_path)
