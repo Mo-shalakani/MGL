@@ -5,7 +5,7 @@ container that runs the R renderer. Intended to be executed on the server
 that has Apptainer/Singularity installed.
 
 Usage:
-  ./generate_technical_reports.py POOL_ID
+  ./generate_technical_reports.py POOL_ID [--genome grch38]
 
 Behavior:
 - Connects to the MarsGenLab database using DATABASE_URL.
@@ -20,6 +20,7 @@ Behavior:
       --pool <POOL> \
       --panel <PANEL> \
       --vpanel <VPANEL> \
+      --genome <GENOME> \
       --filename <SAMP_ID>
 
 Configuration via environment variables (server-side):
@@ -38,10 +39,10 @@ Exit codes:
 """
 
 import os
+import argparse
 import shlex
 import subprocess
 import sys
-from pathlib import Path
 import json as _json
 
 
@@ -50,11 +51,24 @@ def _e(name, default=None):
     return v if v is not None else (default or "")
 
 
+def _parse_args(argv: list[str] | None = None):
+    parser = argparse.ArgumentParser(
+        prog="generate_technical_reports.py",
+        description="Generate technical reports for all technical samples in a pool.",
+    )
+    parser.add_argument("pool_id", help="Pool code, e.g. Pool_20260040")
+    parser.add_argument(
+        "--genome",
+        default="grch38",
+        help="Genome build passed to render_report.R (default: grch38)",
+    )
+    return parser.parse_args(argv)
+
+
 def main():
-    if len(sys.argv) < 2:
-        print("Usage: generate_technical_reports.py POOL_ID", file=sys.stderr)
-        return 64
-    pool = sys.argv[1].strip()
+    args = _parse_args()
+    pool = args.pool_id.strip()
+    genome = (args.genome or "").strip() or "grch38"
     if not pool:
         print("POOL_ID is required", file=sys.stderr)
         return 64
@@ -190,6 +204,8 @@ def main():
             panel,
             "--vpanel",
             vpanel,
+            "--genome",
+            genome,
             "--filename",
             sid,
         ]
@@ -219,6 +235,7 @@ def main():
                     "sample": sid,
                     "panel": panel,
                     "vpanel": vpanel,
+                    "genome": genome,
                     "genelist_ok": True,
                     "returncode": rc,
                 }
@@ -235,6 +252,7 @@ def main():
                     "sample": sid,
                     "panel": panel,
                     "vpanel": vpanel,
+                    "genome": genome,
                     "genelist_ok": False,
                     "returncode": 1,
                     "stdout": "",
@@ -249,6 +267,7 @@ def main():
         det = {
             "action": "tech_reports",
             "pool_code": pool,
+            "genome": genome,
             "only_external": True,
             "results": results,
             "summary": {"ok": ok, "fail": fail, "total": ok + fail},
