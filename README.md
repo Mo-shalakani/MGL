@@ -398,6 +398,59 @@ docker compose -f docker-compose.local.yml logs -f app
 curl -s "$API_URL/healthz"
 ```
 
+### Pool & Sample Progression
+This section describes how pools/samples move through states and what conditions must be met.
+
+Pool status progression (typical):
+- `sequencing` -> `pipeline`
+- `pipeline` -> `completed`
+- `completed` -> `processed` (UI process action)
+
+Sample status progression (typical):
+- `processing` -> `complete` (sample watcher)
+- `complete`/`failed` may be updated by later workflows/importers
+
+#### `sequencing` -> `pipeline` (pool)
+Can happen when:
+- You call `PATCH /api/pools/{pool_code}/status` with `status=\"pipeline\"`, or
+- Run watcher imports InterOp and advances status.
+
+Requirements/checks:
+- Transition must be valid (unless `force=true` in API call).
+- Pipeline submission may be attempted via remote wrapper on this transition.
+
+#### `pipeline` phase behavior
+Two watchers are relevant:
+
+1) Sample watcher (`SAMPLES_WATCH_ENABLED`)
+- Looks at pools in `pipeline`.
+- Marks samples from `processing` to `complete` when sample IDs are absent from remote queue output.
+
+2) Pipeline watcher (`PIPELINE_WATCH_ENABLED`)
+- Looks at pools in `pipeline`.
+- If any sample is still `processing`, pool will not advance.
+- Submits/monitors MultiQC job via remote wrapper.
+- Advances to `completed` only after:
+  - no blocking running jobs for that pool, and
+  - MultiQC output JSON exists at:
+    - `<REPORT_FORMATTER_ROOT>/001.reports/<Pool_ID>/Stats/MultiQC/<Pool_ID>.multiqc.report_data/multiqc_data.json`
+  - then imports MultiQC + coverage (`/api/import/pool` path) with `advance_status=true`.
+
+#### `completed` -> `processed` (pool)
+Triggered by UI `Process Pool` action on Pool Detail page.
+
+Requirements/checks:
+- Pool must be `completed`.
+- Pipeline type must be one of: `somatic`, `germline`, `cfdna`.
+- Action starts downstream background tasks depending on pipeline type and then marks pool as `processed`.
+
+#### Common reasons pools get stuck in `pipeline`
+- `SAMPLES_WATCH_ENABLED=false` so samples stay `processing`.
+- `PIPELINE_WATCH_ENABLED=false`.
+- Remote queue access/config issues (`REMOTE_SUBMIT_ENABLED`, SSH host/user/password, wrapper path).
+- MultiQC output JSON not created at expected path.
+- MultiQC submitted once but never finished or never wrote output files.
+
 ### Database Reset/Seed Safety
 - `scripts/init_db.py --reset` drops and recreates schema `mdx`.
 - Use only when intended; it is destructive.
@@ -436,4 +489,3 @@ python scripts/vpanel_cli.py set-vaf <vpanel_id> <new_vaf>
 python -m scripts.panels_cli list
 python -m scripts.panels_cli add --ngs-panel SOLID_CORE --bed RMH200Solid.v3.0.bed --version 3.0
 ```
-
