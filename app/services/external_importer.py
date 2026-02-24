@@ -317,11 +317,24 @@ def _import_pool_for_external(
             headers["Authorization"] = f"Bearer {token}"
         url = settings.external_api_base_url.rstrip("/") + "/add_new_run"
         resp = requests.post(url, headers=headers, json=req_body, timeout=settings.external_api_timeout_seconds)
-        ok = resp.status_code < 300
+        # External API contract:
+        # - 200 => dry_run validated and rolled back
+        # - 201 => committed
+        accepted_statuses = {200, 201}
+        ok = resp.status_code in accepted_statuses
+        mode = "dry_run" if resp.status_code == 200 else ("committed" if resp.status_code == 201 else "unexpected_status")
         external_run_id: Optional[str] = None
+        external_sample_ids: Optional[list[Any]] = None
+        external_sample_panel_pair_ids: Optional[list[Any]] = None
         try:
             rj = resp.json() if resp.content else {}
             external_run_id = str(rj.get("id")) if isinstance(rj, dict) and rj.get("id") is not None else None
+            if isinstance(rj, dict):
+                # These fields are present on commit responses in the new API contract.
+                sids = rj.get("sample_ids")
+                spp = rj.get("sample_panel_pair_ids")
+                external_sample_ids = sids if isinstance(sids, list) else None
+                external_sample_panel_pair_ids = spp if isinstance(spp, list) else None
         except Exception:
             rj = {"text": (resp.text or "")[-2000:]}
 
@@ -354,7 +367,11 @@ def _import_pool_for_external(
             "run_name": run_name,
             "ok": ok,
             "status": resp.status_code,
+            "status_mode": mode,
+            "accepted_statuses": sorted(accepted_statuses),
             "external_run_id": external_run_id,
+            "sample_ids": external_sample_ids,
+            "sample_panel_pair_ids": external_sample_panel_pair_ids,
             "samples_total": len(body_samples),
             "response": (rj if isinstance(rj, dict) else {"body": rj})
         })
