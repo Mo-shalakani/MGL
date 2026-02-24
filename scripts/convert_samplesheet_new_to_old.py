@@ -82,6 +82,7 @@ def convert_rows(
             "index_id": _norm(r.get("index_id")),
             "index": _norm(r.get("index")),
             "index2": _norm(r.get("index2")),
+            "lane": _norm(r.get("lane")),
             "seq_plat": _norm(r.get("seq_plat") or r.get("seq_platform")),
             "seq_type": _norm(r.get("seq_type")),
             "target_bed": _norm(r.get("target_bed")),
@@ -145,7 +146,7 @@ def main() -> None:
     # Column order (matching importer expectations + admin fields)
     fieldnames = [
         "proj_id","samp_id","samp_name","run_id","pool_id","index_id","index","index2",
-        "seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
+        "lane","seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
         "trial_name","tumour_content","reservation","collaborator","gender","specimensourcedescription",
     ]
 

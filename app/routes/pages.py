@@ -1958,7 +1958,7 @@ async def upload_samplesheet_root(
             out_buf = io.StringIO()
             fieldnames = [
                 "proj_id","samp_id","samp_name","run_id","pool_id","index_id","index","index2",
-                "seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
+                "lane","seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
                 "trial_name","tumour_content","reservation","collaborator","gender","specimensourcedescription",
             ]
             wr = csv.DictWriter(out_buf, fieldnames=fieldnames, extrasaction="ignore")
@@ -2250,61 +2250,16 @@ async def upload_samplesheet_root(
             db.rollback()
             return resp
 
-    # Persist the HPC CSV and generate the demultiplex CSV now that validations passed
+    # Persist the HPC CSV now that validations passed.
+    # Teaching note:
+    # - Demultiplex CSV generation now happens after DB upsert and reads from SQL state,
+    #   not from the incoming rows list.
     try:
         if 'pending_hpc_path' in locals() and pending_hpc_path is not None and pending_hpc_bytes is not None:
             pending_hpc_path.parent.mkdir(parents=True, exist_ok=True)
             with pending_hpc_path.open("wb") as fh:
                 fh.write(pending_hpc_bytes)
             saved_path_str = str(pending_hpc_path)
-
-        dm_root = Path(get_settings().samplesheets_root)
-        dm_root.mkdir(parents=True, exist_ok=True)
-        dm_path = dm_root / f"{effective_pool_code}.demultiplex.csv"
-
-        def _write_standard_demultiplex_csv(path: Path) -> None:
-            with path.open("w", newline="", encoding="utf-8") as fh:
-                fh.write("[Header]\n")
-                fh.write("FileFormatVersion,2\n")
-                fh.write("[BCLConvert_Settings]\n")
-                fh.write("AdapterBehavior,trim\n")
-                fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
-                fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
-                fh.write("[BCLConvert_Data]\n")
-                fh.write("Sample_ID,index,index2\n")
-                _wr = csv.writer(fh)
-                for rr in rows:
-                    sid = (rr.get("samp_id") or "").strip()
-                    if not sid:
-                        continue
-                    _wr.writerow([sid, (rr.get("index") or "").strip(), (rr.get("index2") or "").strip()])
-
-        def _write_cfdna_demultiplex_csv(path: Path) -> None:
-            # cfDNA-specific demultiplex structure.
-            # TODO: make OverrideCycles configurable from UI/API (currently fixed default).
-            override_cycles_default = "Y101,I8U9,I8,Y101"
-            with path.open("w", newline="", encoding="utf-8") as fh:
-                # Keep explicit row text so OverrideCycles stays unquoted.
-                fh.write("[Header],,,\n")
-                fh.write("FileFormatVersion,2,,\n")
-                fh.write("[BCLConvert_Settings],,,\n")
-                fh.write("AdapterBehavior,trim,,\n")
-                fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
-                fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
-                fh.write("[BCLConvert_Data],,,\n")
-                fh.write("Sample_ID,index,index2,OverrideCycles\n")
-                for rr in rows:
-                    sid = (rr.get("samp_id") or "").strip()
-                    if not sid:
-                        continue
-                    i1 = (rr.get("index") or "").strip()
-                    i2 = (rr.get("index2") or "").strip()
-                    fh.write(f"{sid},{i1},{i2},{override_cycles_default}\n")
-
-        if (pipeline_type or "").strip().lower() == "cfdna":
-            _write_cfdna_demultiplex_csv(dm_path)
-        else:
-            _write_standard_demultiplex_csv(dm_path)
     except Exception as e:
         sql = (
             """
@@ -2319,7 +2274,7 @@ async def upload_samplesheet_root(
         p_rows = db.execute(text(sql))
         pools = [dict(r._mapping) for r in p_rows]
         csrf = ensure_csrf_cookie(request)
-        err_msg = f"Failed to write samplesheet artifacts for {effective_pool_code}: {e}"
+        err_msg = f"Failed to write samplesheet artifact for {effective_pool_code}: {e}"
         resp = templates.TemplateResponse(
             "home.html",
             {
@@ -2411,6 +2366,47 @@ async def upload_samplesheet_root(
             # Denormalized pointer on pool to this run (latest seen wins)
             db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": rn, "pid": target_pool_id})
 
+        def _sample_key(row: dict) -> tuple[str, str]:
+            run_name = str(row.get("run_id") or "").strip()
+            sample_name = str(row.get("samp_name") or row.get("samp_id") or "").strip()
+            return run_name, sample_name
+
+        def _parse_lane_values(raw: str | None) -> list[int]:
+            import re as _re_lane
+            txt = (raw or "").strip()
+            if not txt:
+                return []
+            vals: list[int] = []
+            # Accept simple forms like "1", "L001", "1;2", "1,2"
+            for part in _re_lane.split(r"[,\s;|]+", txt):
+                p = (part or "").strip()
+                if not p:
+                    continue
+                p_up = p.upper()
+                if p_up.startswith("L") and p_up[1:].isdigit():
+                    p = p_up[1:]
+                if p.isdigit():
+                    try:
+                        vals.append(int(p))
+                    except Exception:
+                        continue
+            return sorted(set(vals))
+
+        # Aggregate lane tags by sample so lane-split rows can be stored on one sample record.
+        lane_values_by_sample: dict[tuple[str, str], set[int]] = {}
+        lane_column_seen = False
+        for rr in rows:
+            if "lane" not in rr:
+                continue
+            lane_column_seen = True
+            parsed = _parse_lane_values(rr.get("lane"))
+            if not parsed:
+                continue
+            key = _sample_key(rr)
+            if key not in lane_values_by_sample:
+                lane_values_by_sample[key] = set()
+            lane_values_by_sample[key].update(parsed)
+
         # Samples
         inserted = 0
         for r in rows:
@@ -2484,9 +2480,9 @@ async def upload_samplesheet_root(
             # Build metadata: capture all fields not mapped to typed columns; include empty values
             used_keys = {
                 "run_id","pool_id","proj_id","samp_id","samp_name","tumour_type","tumour_content",
-                "vpanel","target_bed","vpanel_id"
+                "vpanel","target_bed","vpanel_id","lane"
             }
-            md: dict[str, dict] = {}
+            md: dict[str, object] = {}
             orig_map = r.get("__orig_headers") or {}
             for k, v in r.items():
                 if k == "__orig_headers" or k in used_keys:
@@ -2496,6 +2492,9 @@ async def upload_samplesheet_root(
                     "source": orig_map.get(k, k),
                     "source_norm": k,
                 }
+            lanes_for_sample = sorted(lane_values_by_sample.get(_sample_key(r), set()))
+            md["lane_specific"] = bool(lane_column_seen and len(lanes_for_sample) > 0)
+            md["lanes"] = lanes_for_sample
 
             db.execute(
                 text(
@@ -2522,6 +2521,98 @@ async def upload_samplesheet_root(
                 },
             )
             inserted += 1
+
+        # Build demultiplex file from SQL-backed sample state (source of truth).
+        dm_root = Path(get_settings().samplesheets_root)
+        dm_root.mkdir(parents=True, exist_ok=True)
+        dm_path = dm_root / f"{effective_pool_code}.demultiplex.csv"
+
+        rows_for_demux = db.execute(
+            text(
+                """
+                SELECT s.id, s.molecular_sample_id, s.ngs_sample_name, s.metadata
+                FROM mdx.samples s
+                WHERE s.pool_id = :pid
+                ORDER BY s.id
+                """
+            ),
+            {"pid": target_pool_id},
+        ).mappings().all()
+
+        def _meta_dict(raw_md):
+            if isinstance(raw_md, dict):
+                return raw_md
+            if isinstance(raw_md, str):
+                try:
+                    return _json.loads(raw_md)
+                except Exception:
+                    return {}
+            return {}
+
+        def _meta_value(md: dict, key: str) -> str:
+            val = md.get(key)
+            if isinstance(val, dict):
+                return str(val.get("value") or "").strip()
+            if val is None:
+                return ""
+            return str(val).strip()
+
+        demux_records: list[dict[str, object]] = []
+        for rec in rows_for_demux:
+            md = _meta_dict(rec.get("metadata"))
+            sid = (
+                str(rec.get("molecular_sample_id") or "").strip()
+                or str(rec.get("ngs_sample_name") or "").strip()
+                or str(rec.get("id"))
+            )
+            if not sid:
+                continue
+            demux_records.append(
+                {
+                    "sample_id": sid,
+                    "index": _meta_value(md, "index"),
+                    "index2": _meta_value(md, "index2"),
+                    # lane metadata is stored now for future lane-aware demultiplex output.
+                    "lane_specific": bool(md.get("lane_specific")),
+                    "lanes": (md.get("lanes") if isinstance(md.get("lanes"), list) else []),
+                }
+            )
+
+        def _write_standard_demultiplex_csv(path: Path) -> None:
+            with path.open("w", newline="", encoding="utf-8") as fh:
+                fh.write("[Header]\n")
+                fh.write("FileFormatVersion,2\n")
+                fh.write("[BCLConvert_Settings]\n")
+                fh.write("AdapterBehavior,trim\n")
+                fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
+                fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
+                fh.write("[BCLConvert_Data]\n")
+                fh.write("Sample_ID,index,index2\n")
+                _wr = csv.writer(fh)
+                for rr in demux_records:
+                    _wr.writerow([rr.get("sample_id") or "", rr.get("index") or "", rr.get("index2") or ""])
+
+        def _write_cfdna_demultiplex_csv(path: Path) -> None:
+            # cfDNA-specific demultiplex structure.
+            # TODO: make OverrideCycles configurable from UI/API (currently fixed default).
+            override_cycles_default = "Y101,I8U9,I8,Y101"
+            with path.open("w", newline="", encoding="utf-8") as fh:
+                # Keep explicit row text so OverrideCycles stays unquoted.
+                fh.write("[Header],,,\n")
+                fh.write("FileFormatVersion,2,,\n")
+                fh.write("[BCLConvert_Settings],,,\n")
+                fh.write("AdapterBehavior,trim,,\n")
+                fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
+                fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
+                fh.write("[BCLConvert_Data],,,\n")
+                fh.write("Sample_ID,index,index2,OverrideCycles\n")
+                for rr in demux_records:
+                    fh.write(f"{rr.get('sample_id') or ''},{rr.get('index') or ''},{rr.get('index2') or ''},{override_cycles_default}\n")
+
+        if (pipeline_type or "").strip().lower() == "cfdna":
+            _write_cfdna_demultiplex_csv(dm_path)
+        else:
+            _write_standard_demultiplex_csv(dm_path)
 
         # Audit
         det_obj = {

@@ -1,278 +1,439 @@
-MarsGenLab — Docker Quick Guide
+# MarsGenLab README
 
-Overview
-- Purpose: Web UI + API for bioinformatics sample management and QC.
-- Stack: FastAPI, PostgreSQL, SQLAlchemy 2.x, Jinja2. Packaged with Docker Compose.
+MarsGenLab is a FastAPI + PostgreSQL web application for pool/sample intake, QC ingestion, workflow submission, and report generation.
 
-Start the app
-- Local (Uvicorn):
-  - `docker compose -f docker-compose.local.yml up -d --build`
-  - App: http://localhost:8787/login
-- Prod (Gunicorn):
-  - `cp docker/app.env.example docker/app.env` and set a strong `SECRET_KEY` (e.g., `openssl rand -hex 32`).
-  - Use a single compose file (do not combine local and prod):
-    - `docker compose -f docker-compose.prod.yml build app && docker compose -f docker-compose.prod.yml up -d`
-  - App: http://localhost:8787/login
+## 1) Installation & Setup
 
-Seed or reset the database
-- Create schema and admin user:
-  - Local: `docker compose -f docker-compose.local.yml exec app python -m scripts.init_db`
-  - Prod: `docker compose -f docker-compose.prod.yml exec app python -m scripts.init_db`
-- Drop and recreate `mdx` schema (destructive, safe in local):
-  - Add `--reset` to the above command.
-- Seed from a samplesheet CSV (optional):
-  - Place your CSVs under `./samplesheets` (mounted to `/data/samplesheets` in the container).
-  - Local: `docker compose -f docker-compose.local.yml exec app python -m scripts.init_db --reset --seed-samplesheet /data/samplesheets/Pool_3846.hpc.csv`
-  - Prod: `docker compose -f docker-compose.prod.yml exec app python -m scripts.init_db --reset --seed-samplesheet /data/samplesheets/Pool_3846.hpc.csv`
-- Defaults: admin `admin@example.com` / `admin123` unless overridden via env.
+### Prerequisites
+- Docker + Docker Compose available on the host.
+- This repository checked out on the host.
 
-Environment variables
-- Single config module note:
-  - The app uses one file: `app/config.py`.
-  - Local vs prod behavior is selected by env values loaded from compose env files below.
-- Local compose (`env_file`):
-  - `docker/app.env.local` is used by `docker-compose.local.yml`.
-  - Edit it if you need to change defaults for local containers.
-- Prod compose (`env_file`):
-  - `docker/app.env` is used by `docker-compose.prod.yml`.
-  - Copy from `docker/app.env.example` and edit. At minimum set `SECRET_KEY` to a strong secret and review the other values.
-  - Tip: keep real secrets out of git; use a non-committed file or secret store.
+### Local Development Setup
+- Start services:
+```bash
+docker compose -f docker-compose.local.yml up -d --build
+```
+- App URL: `http://localhost:8787/login`
 
-Security envs
-- SECRET_KEY: used by Starlette `SessionMiddleware` to sign/encrypt the browser session cookie.
-  - Changing it invalidates all current sessions (users will need to log in again).
-  - Not used by CLI scripts or API imports; only the web session layer depends on it.
-  - For multiple app replicas, all must share the same value.
-- API_KEY: shared secret for server-side API imports.
-  - Required header: `X-API-Key: <API_KEY>` on endpoints like `/api/import/samplesheet`, `/api/import/pool`, and `/api/mqc/ingest`.
-  - Used by CLI import scripts (`scripts/import_samplesheet.py`, `scripts/import_multiqc.py`, `scripts/import_qc_coverage.py`).
-  - Rotate as needed; does not affect login sessions.
+- Initialize database schema + seed reference tables:
+```bash
+docker compose -f docker-compose.local.yml exec app python -m scripts.init_db
+```
 
-API workflow
-- Prereqs:
-  - Start the stack (local or prod) and ensure the app is reachable on `http://localhost:8787`.
-  - Place files on the host so they are visible in the container mounts:
-    - Samplesheets → `./samplesheets` (inside container: `/data/samplesheets`)
-    - MultiQC JSON → `./MultiQC_data/<POOL>/multiqc_data.json`
-    - Coverage CSVs → `./qc-coverage-data/<POOL>/*.csv`
-  - Know your API key (`API_KEY` env; defaults to `dev-api-key` in local compose).
-- Recommended shell envs for brevity:
-  - `export API_URL=http://localhost:8787`
-  - `export API_KEY=dev-api-key`  (or the value from `docker/app.env.local`)
-- End-to-end (single-call) flow (preferred):
-  - `curl -X POST "$API_URL/api/import/full" \
-      -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
-      -d '{
-            "pool_code":"Pool_3846",
-            "samplesheet_file":"Pool_3846.hpc.csv",
-            "run_folder":"20251114_LH00575_0126_A22FYHKLT1",
-            "import_interop_total":false,
-            "import_multiqc":true,
-            "import_coverage":true
-          }'`
-  - Order executed: samplesheet → InterOp lanes → (optional) InterOp total → MultiQC + coverage
-  - Verify in UI: Pools page shows pool/run; sample counts update as imports complete.
+- Reset database (destructive):
+```bash
+docker compose -f docker-compose.local.yml exec app python -m scripts.init_db --reset
+```
 
-- Step-by-step APIs (if you want separate calls):
-  - Samplesheet → creates pool, runs, samples:
-    - `curl -X POST "$API_URL/api/import/samplesheet" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"file":"Pool_3846.hpc.csv","pool_code":"Pool_3846"}'`
-  - InterOp per-lane aggregates → attaches to the run and pool:
-    - `curl -X POST "$API_URL/api/import/interop-lanes" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'`
-  - InterOp total summary (optional):
-    - `curl -X POST "$API_URL/api/import/interop" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'`
-  - MultiQC + coverage:
-    - `curl -X POST "$API_URL/api/import/pool" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"pool_code":"Pool_3846","import_multiqc":true,"import_coverage":true}'`
+### Production Setup
+- Prepare env file:
+```bash
+cp docker/app.env.example docker/app.env
+```
+- Set at minimum:
+  - `SECRET_KEY` (strong random)
+  - `API_KEY`
+  - `DATABASE_URL`
+  - remote paths/hosts as needed
 
-Run imports
-- InterOp from CSV (lane + total):
-  - Generate with Python on host (example):
-    - `from interop import read, summary; rm=read('/path/to/run'); import pandas as pd; pd.DataFrame(summary(rm, level='lane')).to_csv('runfolder.csv', index=False); pd.DataFrame(summary(rm, level='total')).to_csv('runfolder_total_summary.csv', index=False)`
-  - Local CLI: `docker compose -f docker-compose.local.yml exec app python -m scripts.import_interop_csv --run-folder 20251114_LH00575_0126_A22FYHKLT1 --lane-file /app/runfolder.csv --total-file /app/runfolder_total_summary.csv`
-  - Prod CLI: `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_interop_csv --run-folder 20251114_LH00575_0126_A22FYHKLT1 --lane-file /app/runfolder.csv --total-file /app/runfolder_total_summary.csv`
-  - Notes: unique key is `run_folder`; one row in `mdx.interop_run_summary`, N lane rows in `mdx.interop_lane_metrics`.
-- InterOp (Illumina run folder metrics):
-  - CLI (local): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_interop --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1 --pool-code Pool_3846`
-  - CLI (prod): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_interop --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1`
-  - API: `curl -X POST "$API_URL/api/import/interop" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'`
-  - Lane overall aggregates (mean/max per spec):
-    - CLI (local): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_interop_lane_overall --root /data/runs --run 20251114_LH00575_0126_A22FYHKLT1 --pool-code Pool_3846`
-    - API: `curl -X POST "$API_URL/api/import/interop-lanes" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'`
-    - Aggregations per lane: mean of Cluster Count, Density, Error Rate, % >= Q30, % Aligned, % Pf; max of Projected Yield G, Reads, Reads Pf. Density/% Pf stored under extras.
-- Via API (requires header `X-API-Key: <API_KEY>`):
-  - Import samplesheet CSV from server path:
-    - `curl -X POST "$API_URL/api/import/samplesheet" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"file":"Pool_3846.hpc.csv","pool_code":"Pool_3846"}'`
-    - Path resolution: absolute path or relative to `SAMPLESHEETS_ROOT` (default `/data/samplesheets`).
-  - Import MultiQC JSON and coverage CSVs for a pool (from mounted roots):
-    - `curl -X POST "$API_URL/api/import/pool" -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" -d '{"pool_code":"Pool_3846","import_multiqc":true,"import_coverage":true}'`
-- Samplesheet (create pool/run/samples from CSV):
-  - Place CSVs under `./samplesheets` (mounted to `/data/samplesheets`).
-  - Local (explicit pool): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv --pool Pool_3846`
-  - Local (derive pool from CSV): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv`
-  - Prod (explicit pool): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_samplesheet --file /data/samplesheets/Pool_3846.hpc.csv --pool Pool_3846`
-  - CSV headers expected at minimum: `run_id`, `samp_id`, `samp_name`; optional: `pool_id`/`proj_id`, `vpanel`, `tumour_type`, `tumour_content`.
-- MultiQC (general stats):
-  - Local (single pool): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_multiqc --pool Pool_3846`
-  - Local (all pools): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_multiqc`
-  - Prod (single pool): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_multiqc --pool Pool_3846`
-- QC coverage metrics (CSV):
-  - Local (single pool): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_qc_coverage --pool Pool_3846`
-  - Local (all pools): `docker compose -f docker-compose.local.yml exec app python -m scripts.import_qc_coverage`
-  - Prod (single pool): `docker compose -f docker-compose.prod.yml exec app python -m scripts.import_qc_coverage --pool Pool_3846`
+- Start services:
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+- App URL (default compose mapping): `http://localhost:8000/login`
 
-Audit logs (reference)
+- Initialize/reset DB in prod container:
+```bash
+docker compose -f docker-compose.prod.yml exec app python -m scripts.init_db
+docker compose -f docker-compose.prod.yml exec app python -m scripts.init_db --reset
+```
 
-The app writes a concise audit trail for key actions. Actions commonly used:
+### Important Operational Note
+- `app`, `templates`, and `static` are bind-mounted in local, but `scripts/` is copied into the image.
+- If you change `scripts/*.py` (for example `scripts/init_db.py`), rebuild before running in container:
+```bash
+docker compose -f docker-compose.local.yml build app
+# or
+docker compose -f docker-compose.prod.yml build app
+```
 
-- pool
-  - `generate_pool`: pool created via UI Generate.
-  - `upload_samplesheet`: samplesheet uploaded/imported (filename, rows, runs, etc.).
-  - `genelist_export`: vPanel genelist files written for pool samples.
-  - `pipeline_submit`: pool moved to pipeline; wrapper submission output recorded.
-  - `status_update`: pool status updated via API.
-  - `reset_pool`: pool reset (runs/samples deleted; back to sequencing).
-  - `process_skip_non_somatic`: Process Pool attempted on non‑Somatic; skipped.
-  - `multiqc_submit`: MultiQC job submitted by watcher.
-  - `tech_reports_start` / `tech_reports_stdout`: wrapper around report script (stdout/stderr slices).
-  - `pool_qc_import`: import for qc data and multiqc data to DB
-- run
-  - `interop_import`: InterOp import completed (also mirrored at pool level).
-- sample
-  - `set_origin`: origin toggled between Technical/Clinical.
-  - `update_thresholds`: sample thresholds edited inline.
-  - `watcher_sample_complete`: sample watcher marked sample complete (absent from queue).
-- panel
-  - `create_vpanel`: vpanel created via UI.
-  - `create_vpanel_api`: vpanel created via API.
+---
 
-Each audit row stores `entity_type`, `entity_id`, `action`, and a JSON `details` payload with context.
+## 2) Full API Endpoint List (CLI-callable) + Examples
 
-Volumes and paths
-- PostgreSQL data: `./docker/db/data` → `/var/lib/postgresql/data` (cluster at `/var/lib/postgresql/data/pgdata`)
-- MultiQC data: `./MultiQC_data` → `/data/MultiQC_data`
-- Coverage CSVs: `./qc-coverage-data` → `/data/qc-coverage-data`
-- Samplesheets: `./samplesheets` → `/data/samplesheets`
-- InterOp run folders: `./runs` → `/data/runs`
- - Analysis output: `./3.analysis` → `/data/3.analysis`
+### Common CLI Environment
+Use these once per shell to keep commands short:
 
-Epic samplesheets (UI)
-- Supports uploading a new “Epic” format with headers like `Samp_ID,S_MRN,S_tag,run_ID,...`.
-- The app:
-  - Detects Epic by header set (case/space-insensitive).
-  - Saves original as `.epic.csv` under `/data/samplesheets` (keeps blanks for traceability).
-  - Converts to the legacy `.hpc.csv` (written as `<Pool_ID>.hpc.csv`) and imports that.
-  - Validates required Epic fields per row: `Samp_ID,S_MRN,S_tag` and `G_SPID,G_MRN,G_tag`; UI shows line errors.
-  - Tumour type mapping: looks up `mdx.epic_specimen_source` by `specimen_source_id` and, if found, sets legacy `tumour_type` to `pcgrcode` and adds `specimensourcedescription`.
-  - If `tumour_type` is blank in Epic, defaults to `0|any` in the `.hpc.csv`.
-  - Pools must match the run’s `ExperimentName` in `<INTEROP_ROOT>/<run_id>/RunParameters.xml`; the UI shows mismatches.
+```bash
+# Local defaults
+export API_URL=http://localhost:8787
+export API_KEY=dev-api-key
 
-Generate Pool IDs (UI)
-- “Generate Pool” button creates a new pool with `pool_code` in the format `Pool_YYYYNNNN` (year + next run id, 4 digits).
-- Keeps the pool record minimal; name defaults to `pool_code`.
-- Uploading a samplesheet into a pre-generated pool is allowed as long as `run_folder_id` is still blank.
+# Prod example
+# export API_URL=http://localhost:8000
+# export API_KEY='<your-prod-api-key>'
+```
 
-Samplesheet imports
-- Legacy `.hpc.csv` continues to work.
-- For both UI and API imports:
-  - If a pool exists with `run_folder_id` set, re-import is blocked as a duplicate.
-  - On run upsert, the app ensures `runs.pool_id` points at the pool (even if the run name existed already).
-  - `samples.min_freq` is set from the CSV if present, otherwise from the selected vpanel’s `vaf`.
-  - Any extra columns not mapped to typed fields are captured in `samples.metadata` (lowercased keys with provenance).
+### Health
+#### GET `/healthz` (no API key)
+```bash
+curl -s "$API_URL/healthz"
+```
 
-Pipeline submission & prep
-- When a pool moves from `sequencing` → `pipeline` via API:
-  - The app creates genelist files for all samples under `/data/3.analysis/<Pool_ID>/vPanels/<SAMPLE>.vpanel.genelist`.
-  - It submits a remote job via SSH using `REMOTE_SCRIPT_PATH` (configure in env) with args `<Pool_ID> <Pipeline_Type>`.
-  - Provide a wrapper on the compute host that reads `/data/samplesheets/<Pool_ID>.hpc.csv` and builds the pipeline command.
-- Included helper: `run_pipeline_wrapper.py` (in project root)
-  - CLI: `python run_pipeline_wrapper.py Pool_XXXX Somatic [--run] [--submit-with-sbatch]`.
-  - Defaults to `--norun` for safety; uses `--analyses_cmd` and `--samples` flags of your pipeline manager.
+### Runs API (`/api/runs`)
+All endpoints require header `X-API-Key`.
 
-Force reset a pool (API)
-- Wipes samples and runs for a pool while preserving the `Pool_ID` row and resetting fields:
-  - `POST /api/pools/{pool_code}/reset` with header `X-API-Key`.
-  - Sets `status='sequencing'`, clears `pipeline` and `run_folder_id`, ensures `name=pool_code` if blank.
-  - Useful to clean up test data regardless of current status.
+#### GET `/api/runs`
+Query params:
+- `q` (optional substring match)
+- `pool_code` (optional)
+- `limit` (default 50, max 200)
+- `offset` (default 0)
 
-Useful commands
-- View app logs: `docker compose -f docker-compose.local.yml logs -f app`
-- Stop services: `docker compose -f docker-compose.local.yml down`
-- Remove services and data (destructive): `docker compose -f docker-compose.local.yml down -v` and remove `./docker/db/data/pgdata`
-- Health endpoint: http://localhost:8787/healthz
+```bash
+curl -s "$API_URL/api/runs?limit=20&offset=0" \
+  -H "X-API-Key: $API_KEY"
+```
 
-Postgres access (psql)
-- Interactive shell (prod compose):
-  - `docker compose -f docker-compose.prod.yml exec db psql -U mdx -d mdx`
-- One-off SQL (prod compose):
-  - `docker compose -f docker-compose.prod.yml exec db psql -U mdx -d mdx -c "SELECT NOW();"`
-- Interactive shell (local compose):
-  - `docker compose -f docker-compose.local.yml exec db psql -U mdx -d mdx`
-- From host (requires local psql):
-  - `psql -h localhost -p 5432 -U mdx -d mdx`
-- Handy psql commands once inside:
-  - List schemas: `\dn`
-  - List tables: `\dt`
-  - Describe table: `\d mdx.samples`
-  - Quit: `\q`
+```bash
+curl -s "$API_URL/api/runs?q=20251114&pool_code=Pool_3846" \
+  -H "X-API-Key: $API_KEY"
+```
 
-Panels CLI (API-backed)
-- Manage assay panels (versioned) and BEDs via API (no UI):
-  - List panels:
-    - `docker compose -f docker-compose.local.yml exec app python -m scripts.panels_cli list`
-  - Add a panel (explicit version):
-    - `docker compose -f docker-compose.local.yml exec app python -m scripts.panels_cli add --ngs-panel SOLID_CORE --bed targets/solid_core_v1.bed --version 1.0`
-  - Add a panel (auto-increment version for the same `ngs_panel`):
-    - `docker compose -f docker-compose.local.yml exec app python -m scripts.panels_cli add --ngs-panel SOLID_CORE --bed targets/solid_core_v2.bed`
-- Environment variables used by the CLI:
-  - `API_URL` (default `http://127.0.0.1:8787`)
-  - `API_KEY` (must match the app's `API_KEY`)
-- BED path resolution:
-  - If the `--bed` path is relative, it is resolved against `RESOURCES_LOCATION` (default `/app/7.resources` inside the container).
-  - Ensure your BEDs exist under `./7.resources` (mounted read-only into the container).
+#### GET `/api/runs/{run_name}`
+```bash
+curl -s "$API_URL/api/runs/20251114_LH00575_0126_A22FYHKLT1" \
+  -H "X-API-Key: $API_KEY"
+```
 
-Notes
-- The database schema is created by `scripts/init_db.py` (no Alembic yet).
-- `--reset` does not auto-seed `Pool_3846.hpc.csv` unless you pass `--seed-samplesheet` or set `SAMPLESHEET`.
-- For production hardening: tune Gunicorn workers/timeouts, move secrets to a secure store, and enable backups for the database volume.
-- Pools now include a denormalized `run_folder_id` column to show/track the canonical run folder ID for that pool. Imports update this field when a run is associated to the pool.
+### Pools API (`/api/pools`)
+All endpoints require header `X-API-Key`.
 
-Run completion watcher
-- The app polls a runs directory for `<RUN_ID>/RTAComplete.txt` every 5 minutes.
-- When found for a pool in `sequencing`, it imports InterOp metrics and advances status to `pipeline`.
-- Configure via env vars:
-  - `RUNS_WATCH_ENABLED` (default `true`)
-  - `RUNS_WATCH_ROOT` (default `runs`)
-  - `RUNS_WATCH_INTERVAL_SECONDS` (default `300`)
-  - `INTEROP_ROOT` (default `runs`) — path used by import code; typically same as `RUNS_WATCH_ROOT`.
+#### PATCH `/api/pools/{pool_code}/status`
+Body:
+- `status` (one of `sequencing|pipeline|completed|failed`)
+- `reason` (optional)
+- `force` (optional bool)
 
-Teaching note
-- The watcher is simple and idempotent; it reuses the `/api/import/interop` logic which upserts metrics.
+```bash
+curl -s -X PATCH "$API_URL/api/pools/Pool_3846/status" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"status":"pipeline","reason":"manual submit","force":false}'
+```
 
-Pipeline completion watcher
-- Polls a remote Slurm head node over SSH every 60s (configurable) to determine when to advance pools from `pipeline` to `completed`.
-- Current placeholder behavior: checks `sq | grep -i hello`; if no matches, advances all pools in `pipeline` to `completed`.
-- Configure via env vars:
-  - `PIPELINE_WATCH_ENABLED` (default `true`)
-  - `PIPELINE_WATCH_INTERVAL_SECONDS` (default `60`)
-  - `REMOTE_SUBMIT_ENABLED`, `REMOTE_SSH_HOST`, `REMOTE_SSH_USER`, `REMOTE_SSH_PASSWORD` (for SSH connection)
-- Future: adjust the matching pattern to use the pool code (e.g., `Pool_XXXX`) for per-pool checks.
+#### POST `/api/pools/{pool_code}/reset`
+Force reset pool data (keeps pool row, deletes runs/samples, resets status/pipeline/run_folder_id).
 
-Variant Panels (vpanels)
-- Purpose: store named gene sets with a VAF threshold and active flag for downstream logic.
-- Data model:
-  - `mdx.vpanels(id, code, name, vaf, active, genes, allowed_panels, created_at, updated_at)` – VAF is 0..1; `genes` is a non-empty text[]; `allowed_panels` is a subset of `{"RMH200Solid","Haemonc"}`.
-- UI: homepage → Variant Panels tab → create a vpanel by entering code, name, VAF, and genes (comma/newline separated).
-- API:
-  - `GET /api/vpanels?active=true|false` (requires `X-API-Key`)
-  - `GET /api/vpanels/{code}`
-  - `POST /api/vpanels` – create (code, name, vaf, active, genes[], allowed_panels[])
-  - `PATCH /api/vpanels/{code}/active` – set active by code
-  - `PATCH /api/vpanels/by-name/{name}/active` – set active by display name (errors if not unique)
+```bash
+curl -s -X POST "$API_URL/api/pools/Pool_3846/reset" \
+  -H "X-API-Key: $API_KEY"
+```
 
-CLI: manage vpanels
-- Script: `python scripts/vpanel_cli.py <command>`
-- Commands:
-  - `list [--active true|false]`
-  - `activate CODE`
-  - `deactivate CODE`
-  - `set-vaf CODE 0.05`
-- Teaching note: the CLI uses the same DB session as the app; ensure `.env`/compose envs point to the correct database.
+### Panels API (`/api/panels`)
+All endpoints require header `X-API-Key`.
+
+#### GET `/api/panels`
+```bash
+curl -s "$API_URL/api/panels" \
+  -H "X-API-Key: $API_KEY"
+```
+
+#### POST `/api/panels`
+Body:
+- `ngs_panel` (required)
+- `ngs_bed_file` (required; absolute or relative to `RESOURCES_LOCATION`)
+- `version` (optional; auto-increments if omitted)
+- `ngs_panel_full_name` (optional)
+
+```bash
+curl -s -X POST "$API_URL/api/panels" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "ngs_panel":"SOLID_CORE",
+    "ngs_bed_file":"RMH200Solid.v3.0.bed",
+    "version":"3.0",
+    "ngs_panel_full_name":"RMH200 Solid v3"
+  }'
+```
+
+### VPanels API (`/api/vpanels`)
+All endpoints require header `X-API-Key`.
+
+#### GET `/api/vpanels`
+Optional query: `active=true|false`
+
+```bash
+curl -s "$API_URL/api/vpanels?active=true" \
+  -H "X-API-Key: $API_KEY"
+```
+
+#### GET `/api/vpanels/by-name-version?name=...&version=...`
+```bash
+curl -s "$API_URL/api/vpanels/by-name-version?name=RMH200Solid&version=3.0" \
+  -H "X-API-Key: $API_KEY"
+```
+
+#### POST `/api/vpanels`
+Body:
+- `name` (required in practice)
+- `vaf` (`0..1`)
+- `active` (optional bool)
+- `genes` (required non-empty array)
+- `allowed_panels` (optional array of versioned labels)
+
+```bash
+curl -s -X POST "$API_URL/api/vpanels" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name":"MyPanel v1.0",
+    "vaf":0.05,
+    "active":true,
+    "genes":["TP53","KRAS"],
+    "allowed_panels":["RMH200Solidv3.0"]
+  }'
+```
+
+#### PATCH `/api/vpanels/by-name/{name}/active`
+```bash
+curl -s -X PATCH "$API_URL/api/vpanels/by-name/MyPanel/active" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"active":false}'
+```
+
+#### PATCH `/api/vpanels/by-name-version/active?name=...&version=...`
+```bash
+curl -s -X PATCH "$API_URL/api/vpanels/by-name-version/active?name=MyPanel&version=1.0" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"active":true}'
+```
+
+### Import API (`/api/import`)
+All endpoints require header `X-API-Key`.
+
+#### POST `/api/import/samplesheet`
+Body:
+- `file` (absolute path or relative to `SAMPLESHEETS_ROOT`)
+- `pool_code` (optional if derivable from CSV)
+- `pool_name` (optional)
+- `pipeline` (optional, default `demo`)
+
+```bash
+curl -s -X POST "$API_URL/api/import/samplesheet" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"file":"Pool_3846.hpc.csv","pool_code":"Pool_3846","pipeline":"Somatic"}'
+```
+
+#### POST `/api/import/interop-lanes`
+Body:
+- `run_folder` (absolute path or relative to `INTEROP_ROOT`)
+- `pool_code` (optional)
+- `advance_status` (optional, default `true`)
+
+```bash
+curl -s -X POST "$API_URL/api/import/interop-lanes" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'
+```
+
+#### POST `/api/import/interop`
+Body:
+- `run_folder`
+- `pool_code` (optional)
+- `advance_status` (optional, default `true`)
+
+```bash
+curl -s -X POST "$API_URL/api/import/interop" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"run_folder":"20251114_LH00575_0126_A22FYHKLT1","pool_code":"Pool_3846"}'
+```
+
+#### POST `/api/import/pool`
+Body:
+- `pool_code`
+- `import_multiqc` (default `true`)
+- `import_coverage` (default `true`)
+- `advance_status` (default `true`)
+
+```bash
+curl -s -X POST "$API_URL/api/import/pool" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"pool_code":"Pool_3846","import_multiqc":true,"import_coverage":true}'
+```
+
+#### POST `/api/import/full`
+Orchestrates samplesheet + interop + optional total + QC imports.
+
+Body:
+- `pool_code`
+- `samplesheet_file`
+- `run_folder`
+- `import_interop_total` (default `false`)
+- `import_multiqc` (default `true`)
+- `import_coverage` (default `true`)
+
+```bash
+curl -s -X POST "$API_URL/api/import/full" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "pool_code":"Pool_3846",
+    "samplesheet_file":"Pool_3846.hpc.csv",
+    "run_folder":"20251114_LH00575_0126_A22FYHKLT1",
+    "import_interop_total":false,
+    "import_multiqc":true,
+    "import_coverage":true
+  }'
+```
+
+### MultiQC API (`/api/mqc`)
+All endpoints require header `X-API-Key`.
+
+#### POST `/api/mqc/ingest`
+Two supported modes:
+- `file_type="multiqc_data"` with `data` payload
+- `file_type="qc_coverage"` with `rows` payload
+
+Example: multiqc data ingest
+```bash
+curl -s -X POST "$API_URL/api/mqc/ingest" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"file_type":"multiqc_data","data":{"report_saved_raw_data":{}}}'
+```
+
+Example: coverage ingest
+```bash
+curl -s -X POST "$API_URL/api/mqc/ingest" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "file_type":"qc_coverage",
+    "rows":[
+      {
+        "sample_name":"SAMPLE001",
+        "aligned_bases_pct":95.1,
+        "avg_alignment_cov":123.4,
+        "aligned_reads_pct":97.8
+      }
+    ]
+  }'
+```
+
+#### POST `/api/mqc/reprocess`
+Body:
+- `import_id` (optional; if omitted, latest import is used)
+
+```bash
+curl -s -X POST "$API_URL/api/mqc/reprocess" \
+  -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"import_id": 42}'
+```
+
+---
+
+## 3) Manual SQL Access via Docker
+
+### Local Stack
+Interactive psql shell:
+```bash
+docker compose -f docker-compose.local.yml exec db psql -U mdx -d mdx
+```
+
+One-off SQL:
+```bash
+docker compose -f docker-compose.local.yml exec db \
+  psql -U mdx -d mdx -c "SELECT now();"
+```
+
+### Prod Stack
+Interactive psql shell:
+```bash
+docker compose -f docker-compose.prod.yml exec db psql -U mdx -d mdx
+```
+
+One-off SQL:
+```bash
+docker compose -f docker-compose.prod.yml exec db \
+  psql -U mdx -d mdx -c "SELECT count(*) FROM mdx.samples;"
+```
+
+### Useful `psql` Commands
+- List schemas: `\dn`
+- List tables: `\dt mdx.*`
+- Describe table: `\d+ mdx.samples`
+- Expanded output: `\x on`
+- Quit: `\q`
+
+### Quick Sanity Queries
+```sql
+SELECT count(*) AS pools FROM mdx.pools;
+SELECT count(*) AS runs FROM mdx.runs;
+SELECT count(*) AS samples FROM mdx.samples;
+SELECT count(*) AS vpanels FROM mdx.vpanels;
+```
+
+---
+
+## 4) Extra Operational Guidance (Recommended)
+
+### Logs & Health
+- Follow app logs:
+```bash
+docker compose -f docker-compose.local.yml logs -f app
+# or
+# docker compose -f docker-compose.prod.yml logs -f app
+```
+- Health check:
+```bash
+curl -s "$API_URL/healthz"
+```
+
+### Database Reset/Seed Safety
+- `scripts/init_db.py --reset` drops and recreates schema `mdx`.
+- Use only when intended; it is destructive.
+- `--seed-samplesheet` is optional; without it you get schema + reference/admin seed only.
+
+### Backups (simple container-level)
+Create backup:
+```bash
+docker compose -f docker-compose.prod.yml exec db \
+  pg_dump -U mdx -d mdx -Fc -f /tmp/mdx.dump
+
+docker compose -f docker-compose.prod.yml cp db:/tmp/mdx.dump ./mdx.dump
+```
+
+Restore backup:
+```bash
+docker compose -f docker-compose.prod.yml cp ./mdx.dump db:/tmp/mdx.dump
+
+docker compose -f docker-compose.prod.yml exec db \
+  pg_restore -U mdx -d mdx --clean --if-exists /tmp/mdx.dump
+```
+
+### Known Architecture Notes
+- Schema management is currently script-based (`scripts/init_db.py`), not Alembic migrations.
+- For live environments, apply schema changes cautiously and test on staging first.
+- If you edit scripts used in containers, rebuild image before running them.
+
+### Handy CLI Helpers
+- VPanel direct DB CLI:
+```bash
+python scripts/vpanel_cli.py list
+python scripts/vpanel_cli.py set-vaf <vpanel_id> <new_vaf>
+```
+- API-backed panels CLI:
+```bash
+python -m scripts.panels_cli list
+python -m scripts.panels_cli add --ngs-panel SOLID_CORE --bed RMH200Solid.v3.0.bed --version 3.0
+```
+
