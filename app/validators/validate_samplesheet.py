@@ -46,7 +46,7 @@ class SamplesheetValidator:
             "sv",
             "report",
         ]
-        # Map: vpanel code -> list of allowed panel labels (e.g., ["RMH200Solid","Haemonc"]).
+        # Map: vpanel code -> list of allowed panel bases (e.g., ["RMH200Solid","Haemonc"]).
         # If None, special checks against vpanel table are skipped.
         self.vpanel_allowed_map = vpanel_allowed_map or {}
         # Optional callback to check DB existence of a pool code when using generated format
@@ -150,7 +150,7 @@ class SamplesheetValidator:
             if self.vpanel_allowed_map and (not special_vp) and (_resolve_key(vpanel_val) is None):
                 errors.append("vpanel_not_found")
 
-        # target_bed evaluation against vpanel.allowed_panels for special labels
+        # target_bed evaluation against vpanel-associated panel bases
         bed_raw = (row.get("target_bed", "") or "").strip()
         bed_lc = bed_raw.lower()
         bed_canon = None

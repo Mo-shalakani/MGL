@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..config import get_settings
+from ..vpanel_labels import canonical_target_bed_base
 from .api_multiqc import (
     json_dumps,
     _extract_import_info,
@@ -1064,7 +1065,7 @@ def import_full(
                 "source_norm": k,
             }
 
-        # Resolve vpanel id and vaf to set min_freq
+        # Resolve virtual panel VAF using target_bed panel context.
         vpanel_raw = (r.get("vpanel") or "").strip()
         vpanel_vaf_val = None
         if vpanel_raw:
@@ -1075,10 +1076,37 @@ def import_full(
             if m:
                 ver = m.group(1)
                 base = _vre.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base).strip()
+            target_panel_base = canonical_target_bed_base(r.get("target_bed"))
+            params = {"n": base, "panel_base": target_panel_base}
             if ver:
-                row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n AND version=:v LIMIT 1"), {"n": base, "v": ver}).mappings().first()
+                row_vp = db.execute(
+                    text(
+                        """
+                        SELECT id, vaf
+                        FROM mdx.vpanels
+                        WHERE name=:n
+                          AND version=:v
+                          AND (:panel_base IS NULL OR panel_base=:panel_base)
+                        ORDER BY updated_at DESC
+                        LIMIT 1
+                        """
+                    ),
+                    {**params, "v": ver},
+                ).mappings().first()
             else:
-                row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n ORDER BY version DESC LIMIT 1"), {"n": base}).mappings().first()
+                row_vp = db.execute(
+                    text(
+                        """
+                        SELECT id, vaf
+                        FROM mdx.vpanels
+                        WHERE name=:n
+                          AND (:panel_base IS NULL OR panel_base=:panel_base)
+                        ORDER BY version DESC, updated_at DESC
+                        LIMIT 1
+                        """
+                    ),
+                    params,
+                ).mappings().first()
             if row_vp:
                 vpanel_vaf_val = row_vp.get("vaf")
 

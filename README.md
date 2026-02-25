@@ -158,7 +158,7 @@ curl -s -X POST "$API_URL/api/panels" \
   }'
 ```
 
-### VPanels API (`/api/vpanels`)
+### Virtual Panels API (`/api/vpanels`)
 All endpoints require header `X-API-Key`.
 
 #### GET `/api/vpanels`
@@ -479,7 +479,7 @@ docker compose -f docker-compose.prod.yml exec db \
 - If you edit scripts used in containers, rebuild image before running them.
 
 ### Handy CLI Helpers
-- VPanel direct DB CLI:
+- Virtual Panel direct DB CLI:
 ```bash
 python scripts/vpanel_cli.py list
 python scripts/vpanel_cli.py set-vaf <vpanel_id> <new_vaf>

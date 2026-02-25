@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Simple CLI to manage vpanels (activate/deactivate, list, set VAF).
+Simple CLI to manage virtual panels (activate/deactivate, list, set VAF).
 
 Teaching note:
 - Reuses the app's DB session + config to avoid duplicate connection logic.
@@ -29,12 +29,12 @@ def cmd_list(active: Optional[bool]) -> int:
         rows = db.execute(
             text(
                 f"""
-                SELECT v.id, v.name, v.version, v.vaf, v.active,
+                SELECT v.id, v.name, v.version, v.panel_label, v.panel_base, v.vaf, v.active,
                        COALESCE(cardinality(v.genes),0) AS gene_count,
                        v.allowed_panels
                 FROM mdx.vpanels v
                 {wsql}
-                ORDER BY v.active DESC, v.name, v.version
+                ORDER BY v.active DESC, v.name, v.version, v.panel_base
                 """
             ),
             params,
@@ -44,7 +44,10 @@ def cmd_list(active: Optional[bool]) -> int:
             ap = ",".join(r.get("allowed_panels") or [])
             label = (r.get("name") or "").strip() or "(unnamed)"
             ver = r.get("version") or "1.0"
-            print(f"{r['id']:>4}  {label} v{ver:<5}  vaf={r['vaf']:.3f}  genes={r['gene_count']:3}  ap=[{ap}]  {status}")
+            panel_label = (r.get("panel_label") or "").strip() or ap or "-"
+            print(
+                f"{r['id']:>4}  {label} v{ver:<5}  panel={panel_label:<18}  vaf={r['vaf']:.3f}  genes={r['gene_count']:3}  {status}"
+            )
     return 0
 
 
@@ -74,7 +77,7 @@ def cmd_set_vaf(vp_id: int, vaf: float) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Manage variant panels (vpanels)")
+    p = argparse.ArgumentParser(description="Manage virtual panels (vpanels)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     p_list = sub.add_parser("list", help="List vpanels")

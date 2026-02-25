@@ -1,15 +1,20 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+import re
 from typing import Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from ..db import get_db
 from ..config import get_settings
-from ..vpanel_labels import canonical_allowed_panel_label_versioned, parse_allowed_panel_label
-from pydantic import BaseModel, Field
-import re
+from ..db import get_db
+from ..vpanel_labels import (
+    base_from_allowed_panel_label,
+    canonical_allowed_panel_label_versioned,
+    parse_allowed_panel_label,
+)
 
 
 router = APIRouter(prefix="/api/vpanels", tags=["vpanels"])
@@ -20,6 +25,19 @@ def _require_api_key(x_api_key: Optional[str]) -> None:
     expected = getattr(settings, "api_key", None) or "dev-api-key"
     if x_api_key != expected:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+
+
+class VirtualPanelCreate(BaseModel):
+    code: Optional[str] = None
+    name: Optional[str] = None
+    vaf: float = Field(ge=0.0, le=1.0)
+    active: Optional[bool] = True
+    genes: list[str]
+    allowed_panels: Optional[list[str]] = None
+
+
+class VirtualPanelActiveUpdate(BaseModel):
+    active: bool
 
 
 @router.get("")
@@ -38,12 +56,11 @@ def list_vpanels(
     rows = db.execute(
         text(
             f"""
-            SELECT v.id, v.name AS name, v.version, v.vaf, v.active,
-                   v.genes, v.allowed_panels,
-                   v.updated_at
+            SELECT v.id, v.name, v.version, v.panel_label, v.panel_base, v.vaf, v.active,
+                   v.genes, v.allowed_panels, v.updated_at
             FROM mdx.vpanels v
             {wsql}
-            ORDER BY v.active DESC, v.name, v.version
+            ORDER BY v.active DESC, v.name, v.version, v.panel_base
             LIMIT 500
             """
         ),
@@ -56,51 +73,62 @@ def list_vpanels(
 def get_vpanel_by_name_version(
     name: str,
     version: str,
+    panel_label: Optional[str] = None,
     db: Session = Depends(get_db),
     x_api_key: Optional[str] = Header(None),
 ):
     _require_api_key(x_api_key)
-    row = db.execute(
-        text(
-            """
-            SELECT v.id, COALESCE(v.name, '') AS name, v.version, v.vaf, v.active,
-                   v.genes, v.allowed_panels,
-                   v.updated_at
-            FROM mdx.vpanels v
-            WHERE v.name = :name AND v.version = :version
-            LIMIT 1
-            """
-        ),
-        {"name": name, "version": version},
-    ).mappings().first()
+    if panel_label:
+        row = db.execute(
+            text(
+                """
+                SELECT v.id, v.name, v.version, v.panel_label, v.panel_base, v.vaf, v.active,
+                       v.genes, v.allowed_panels, v.updated_at
+                FROM mdx.vpanels v
+                WHERE v.name = :name AND v.version = :version AND v.panel_label = :panel_label
+                LIMIT 1
+                """
+            ),
+            {"name": name, "version": version, "panel_label": panel_label},
+        ).mappings().first()
+    else:
+        rows = db.execute(
+            text(
+                """
+                SELECT v.id, v.name, v.version, v.panel_label, v.panel_base, v.vaf, v.active,
+                       v.genes, v.allowed_panels, v.updated_at
+                FROM mdx.vpanels v
+                WHERE v.name = :name AND v.version = :version
+                ORDER BY v.updated_at DESC
+                LIMIT 2
+                """
+            ),
+            {"name": name, "version": version},
+        ).mappings().all()
+        if len(rows) > 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Multiple virtual panels share this name/version; specify panel_label",
+            )
+        row = rows[0] if rows else None
+
     if not row:
-        raise HTTPException(status_code=404, detail="VPanel (name,version) not found")
+        raise HTTPException(status_code=404, detail="Virtual Panel not found")
     return dict(row)
-
-
-class VPanelCreate(BaseModel):
-    code: Optional[str] = None
-    name: Optional[str] = None
-    vaf: float = Field(ge=0.0, le=1.0)
-    active: Optional[bool] = True
-    genes: list[str]
-    allowed_panels: Optional[list[str]] = None
 
 
 @router.post("")
 def create_vpanel(
-    body: VPanelCreate,
+    body: VirtualPanelCreate,
     db: Session = Depends(get_db),
     x_api_key: Optional[str] = Header(None),
 ):
     _require_api_key(x_api_key)
 
-    raw_code = (body.code or "").strip()
     raw_name = (body.name or "").strip() or None
     vaf = float(body.vaf)
     active = bool(body.active) if body.active is not None else True
 
-    # Normalize genes: uppercase, simple pattern, dedupe
     if not body.genes:
         raise HTTPException(status_code=422, detail="genes list cannot be empty")
     norm_genes: list[str] = []
@@ -117,73 +145,25 @@ def create_vpanel(
     if not norm_genes:
         raise HTTPException(status_code=422, detail="no valid genes after normalization")
 
-    # No code usage in new model; ignore raw_code if provided
-
-    # Normalize allowed_panels up-front (optional).
-    # Teaching note: require versioned labels like "RMH200Solidv1.3" to pin reference builds.
     aps: list[str] = []
-    if body.allowed_panels is not None:
-        for ap in body.allowed_panels:
-            canon = canonical_allowed_panel_label_versioned(ap)
-            if not canon:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"invalid allowed_panels entry (version required): {ap}",
-                )
-            if canon not in aps:
-                aps.append(canon)
+    for ap in body.allowed_panels or []:
+        canon = canonical_allowed_panel_label_versioned(ap)
+        if not canon:
+            raise HTTPException(
+                status_code=422,
+                detail=f"invalid allowed_panels entry (version required): {ap}",
+            )
+        if canon not in aps:
+            aps.append(canon)
+    if not aps:
+        raise HTTPException(status_code=422, detail="at least one allowed_panels entry is required")
 
-    # Validate genes against selected allowed panels (if provided). Every gene
-    # must exist in the corresponding master panel(s), pinned by version.
-    warnings: list[str] = []
-    if aps:
-        problems: list[str] = []
-        aps_ok: list[str] = []
-        for label in aps:
-            parsed = parse_allowed_panel_label(label)
-            if not parsed:
-                problems.append(f"{label}: invalid label")
-                continue
-            if not parsed.version:
-                problems.append(f"{label}: version required")
-                continue
-            rows = db.execute(
-                text("SELECT version, genes FROM mdx.vpanels WHERE name = :n AND version = :v LIMIT 1"),
-                {"n": parsed.base, "v": parsed.version},
-            ).mappings().all()
-            if not rows:
-                warnings.append(f"{label}: no master panel found")
-                continue
-
-            matched = False
-            for r in rows:
-                canon = set((r.get("genes") or []))
-                canon = {str(g).strip().upper() for g in canon if g}
-                missing = [g for g in norm_genes if g not in canon]
-                if not missing:
-                    matched = True
-                    break
-            if not matched:
-                warnings.append(
-                    f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}"
-                )
-            else:
-                aps_ok.append(label)
-        if problems:
-            raise HTTPException(status_code=422, detail="; ".join(problems))
-        if not aps_ok:
-            raise HTTPException(status_code=422, detail="; ".join(warnings) if warnings else "No allowed_panels matched")
-        aps = aps_ok
-
-    # Derive version and base name
-    import re as _re
     base_name = raw_name or ""
     version = None
-    m = _re.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base_name or "")
+    m = re.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", base_name or "")
     if m:
         version = m.group(1)
-        base_name = _re.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base_name).strip()
-    # Auto-increment version if none supplied and same base name exists
+        base_name = re.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base_name).strip()
     if not version and base_name:
         vers = [r[0] for r in db.execute(text("SELECT version FROM mdx.vpanels WHERE name=:n"), {"n": base_name}).all()]
         if vers:
@@ -192,121 +172,138 @@ def create_vpanel(
                     return int(float(v))
                 except Exception:
                     return 0
+
             max_major = max([_to_major(v[0] if isinstance(v, (list, tuple)) else v) for v in vers])
             version = f"{max_major + 1}.0"
         else:
             version = "1.0"
     version = version or "1.0"
 
-    # Auto-generate code if not supplied
-    # Code removed in new model
+    warnings: list[str] = []
+    created: list[dict[str, object]] = []
+    for label in aps:
+        parsed = parse_allowed_panel_label(label)
+        if not parsed or not parsed.version:
+            raise HTTPException(status_code=422, detail=f"invalid panel label: {label}")
 
-    # Insert row atomically with genes and allowed_panels to satisfy CHECK constraints
-    vp_id = db.execute(
-        text(
-            """
-            INSERT INTO mdx.vpanels (name, version, vaf, active, genes, allowed_panels)
-            VALUES (:name, :version, :vaf, :active, :genes, :allowed_panels)
-            RETURNING id
-            """
-        ),
-        {"name": base_name, "version": version, "vaf": vaf, "active": active, "genes": norm_genes, "allowed_panels": aps},
-    ).scalar_one()
+        master = db.execute(
+            text(
+                """
+                SELECT genes
+                FROM mdx.vpanels
+                WHERE name = :n
+                  AND version = :v
+                  AND panel_label = :panel_label
+                LIMIT 1
+                """
+            ),
+            {"n": parsed.base, "v": parsed.version, "panel_label": label},
+        ).mappings().first()
+        if not master:
+            warnings.append(f"{label}: no master panel found")
+            continue
 
-    # Optional audit log (mirrors page route approach)
+        canon = {str(g).strip().upper() for g in (master.get("genes") or []) if g}
+        missing = [g for g in norm_genes if g not in canon]
+        if missing:
+            warnings.append(f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
+            continue
+
+        panel_base = base_from_allowed_panel_label(label) or ""
+        vp_id = db.execute(
+            text(
+                """
+                INSERT INTO mdx.vpanels (name, version, panel_label, panel_base, vaf, active, genes, allowed_panels)
+                VALUES (:name, :version, :panel_label, :panel_base, :vaf, :active, :genes, :allowed_panels)
+                RETURNING id
+                """
+            ),
+            {
+                "name": base_name,
+                "version": version,
+                "panel_label": label,
+                "panel_base": panel_base,
+                "vaf": vaf,
+                "active": active,
+                "genes": norm_genes,
+                "allowed_panels": [label],
+            },
+        ).scalar_one()
+        created.append({"id": vp_id, "panel_label": label, "panel_base": panel_base})
+
+    if not created:
+        raise HTTPException(status_code=422, detail="; ".join(warnings) if warnings else "no virtual panels created")
+
     try:
         import json as _json
-        det = _json.dumps({
-            "name": base_name,
-            "version": version,
-            "vaf": vaf,
-            "active": active,
-            "genes": norm_genes,
-        })
-        db.execute(
-            text(
-                "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (NULL, 'panel', :eid, 'create_vpanel_api', CAST(:det AS jsonb))"
-            ),
-            {"eid": vp_id, "det": det},
+
+        det = _json.dumps(
+            {
+                "name": base_name,
+                "version": version,
+                "vaf": vaf,
+                "active": active,
+                "genes": norm_genes,
+                "created": created,
+                "warnings": warnings,
+            }
         )
+        for item in created:
+            db.execute(
+                text(
+                    "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                    "VALUES (NULL, 'panel', :eid, 'create_vpanel_api', CAST(:det AS jsonb))"
+                ),
+                {"eid": int(item["id"]), "det": det},
+            )
     except Exception:
-        # Audit is best-effort; don't fail creation if audit insert fails
         pass
 
-    # Persist transaction so created vpanel is visible outside this request
     db.commit()
 
-    # Return the created vpanel
-    row = db.execute(text("SELECT v.id, v.name AS name, v.version, v.vaf, v.active, v.genes, v.allowed_panels, v.updated_at FROM mdx.vpanels v WHERE v.id = :id"), {"id": vp_id}).mappings().first()
-    resp = dict(row)
+    rows = db.execute(
+        text(
+            """
+            SELECT v.id, v.name, v.version, v.panel_label, v.panel_base, v.vaf, v.active,
+                   v.genes, v.allowed_panels, v.updated_at
+            FROM mdx.vpanels v
+            WHERE v.id = ANY(CAST(:ids AS bigint[]))
+            ORDER BY v.name, v.version, v.panel_base
+            """
+        ),
+        {"ids": [int(item["id"]) for item in created]},
+    ).mappings().all()
+    resp = {"created": [dict(r) for r in rows]}
     if warnings:
         resp["warnings"] = warnings
     return resp
 
 
-class VPanelActiveUpdate(BaseModel):
-    active: bool
-
-
 @router.patch("/by-name-version/active")
 def set_active_by_name_version(
     name: str,
     version: str,
-    body: VPanelActiveUpdate,
+    panel_label: str,
+    body: VirtualPanelActiveUpdate,
     db: Session = Depends(get_db),
     x_api_key: Optional[str] = Header(None),
 ):
     _require_api_key(x_api_key)
-    res = db.execute(text("UPDATE mdx.vpanels SET active=:a WHERE name=:n AND version=:v"), {"a": body.active, "n": name, "v": version})
+    res = db.execute(
+        text("UPDATE mdx.vpanels SET active=:a WHERE name=:n AND version=:v AND panel_label=:p"),
+        {"a": body.active, "n": name, "v": version, "p": panel_label},
+    )
     if res.rowcount == 0:
-        raise HTTPException(status_code=404, detail="VPanel (name,version) not found")
+        raise HTTPException(status_code=404, detail="Virtual Panel not found")
     db.commit()
     row = db.execute(
-        text("SELECT id, COALESCE(name,'') AS name, version, vaf, active, genes, updated_at FROM mdx.vpanels WHERE name=:n AND version=:v"),
-        {"n": name, "v": version},
-    ).mappings().first()
-    return dict(row)
-
-
-@router.patch("/by-name/{name}/active")
-def set_active_by_name(
-    name: str,
-    body: VPanelActiveUpdate,
-    db: Session = Depends(get_db),
-    x_api_key: Optional[str] = Header(None),
-):
-    _require_api_key(x_api_key)
-    # Guard against ambiguous names
-    ids = db.execute(text("SELECT id FROM mdx.vpanels WHERE name = :n"), {"n": name}).scalars().all()
-    if not ids:
-        raise HTTPException(status_code=404, detail="VPanel name not found")
-    if len(ids) > 1:
-        raise HTTPException(status_code=409, detail="Multiple vpanels share this name; specify version or use by-name-version endpoint")
-    vid = ids[0]
-    db.execute(text("UPDATE mdx.vpanels SET active = :a WHERE id = :id"), {"a": body.active, "id": vid})
-    db.commit()
-    row = db.execute(
-        text("SELECT id, code, COALESCE(name, code) AS name, version, vaf, active, genes, updated_at FROM mdx.vpanels WHERE id = :id"),
-        {"id": vid},
-    ).mappings().first()
-    return dict(row)
-
-
-@router.patch("/by-name-version/active")
-def set_active_by_name_version(
-    name: str,
-    version: str,
-    body: VPanelActiveUpdate,
-    db: Session = Depends(get_db),
-    x_api_key: Optional[str] = Header(None),
-):
-    _require_api_key(x_api_key)
-    res = db.execute(text("UPDATE mdx.vpanels SET active=:a WHERE name=:n AND version=:v"), {"a": body.active, "n": name, "v": version})
-    if res.rowcount == 0:
-        raise HTTPException(status_code=404, detail="VPanel (name,version) not found")
-    db.commit()
-    row = db.execute(
-        text("SELECT id, code, COALESCE(name, code) AS name, version, vaf, active, genes, updated_at FROM mdx.vpanels WHERE name=:n AND version=:v"),
-        {"n": name, "v": version},
+        text(
+            """
+            SELECT id, name, version, panel_label, panel_base, vaf, active, genes, allowed_panels, updated_at
+            FROM mdx.vpanels
+            WHERE name=:n AND version=:v AND panel_label=:p
+            """
+        ),
+        {"n": name, "v": version, "p": panel_label},
     ).mappings().first()
     return dict(row)

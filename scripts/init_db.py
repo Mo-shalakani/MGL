@@ -495,11 +495,13 @@ CREATE TABLE IF NOT EXISTS mdx.udi_ids (
   p5_index VARCHAR(100)
 );
 
--- Variant Panels (vpanels)
+-- Virtual Panels (vpanels)
 CREATE TABLE IF NOT EXISTS mdx.vpanels (
   id           BIGSERIAL PRIMARY KEY,
   name         VARCHAR(200),
   version      VARCHAR(20) NOT NULL DEFAULT '1.0',
+  panel_label  VARCHAR(100) NOT NULL DEFAULT '',
+  panel_base   VARCHAR(50) NOT NULL DEFAULT '',
   vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,
   active       BOOLEAN NOT NULL DEFAULT TRUE,
   genes        TEXT[] NOT NULL DEFAULT '{}'::text[],
@@ -552,7 +554,7 @@ BEGIN
   END IF;
 END$$;
 
--- Ensure version column and uniqueness over (name, version)
+-- Ensure version/panel columns and uniqueness over (name, version, panel_label)
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -562,9 +564,26 @@ BEGIN
     EXECUTE 'ALTER TABLE mdx.vpanels ADD COLUMN version VARCHAR(20) NOT NULL DEFAULT ''1.0''';
   END IF;
   IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='panel_label'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD COLUMN panel_label VARCHAR(100) NOT NULL DEFAULT ''''';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='mdx' AND table_name='vpanels' AND column_name='panel_base'
+  ) THEN
+    EXECUTE 'ALTER TABLE mdx.vpanels ADD COLUMN panel_base VARCHAR(50) NOT NULL DEFAULT ''''';
+  END IF;
+  IF EXISTS (
     SELECT 1 FROM pg_indexes WHERE schemaname='mdx' AND indexname='vpanels_name_version_uniq'
   ) THEN
-    EXECUTE 'CREATE UNIQUE INDEX vpanels_name_version_uniq ON mdx.vpanels(name, version)';
+    EXECUTE 'DROP INDEX mdx.vpanels_name_version_uniq';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes WHERE schemaname='mdx' AND indexname='vpanels_name_version_panel_label_uniq'
+  ) THEN
+    EXECUTE 'CREATE UNIQUE INDEX vpanels_name_version_panel_label_uniq ON mdx.vpanels(name, version, panel_label)';
   END IF;
 END$$;
 
@@ -625,6 +644,22 @@ BEGIN
   ) THEN
     EXECUTE 'ALTER TABLE mdx.vpanels DROP CONSTRAINT vpanels_allowed_subset';
   END IF;
+END$$;
+
+-- Keep panel_label/panel_base aligned on fresh and reset environments.
+DO $$
+BEGIN
+  UPDATE mdx.vpanels
+  SET panel_label = COALESCE(NULLIF(panel_label, ''), COALESCE(allowed_panels[1], '')),
+      panel_base = COALESCE(
+        NULLIF(panel_base, ''),
+        CASE
+          WHEN lower(COALESCE(panel_label, allowed_panels[1], '')) LIKE 'rmh200%' THEN 'RMH200Solid'
+          WHEN lower(COALESCE(panel_label, allowed_panels[1], '')) LIKE 'haemonc%' THEN 'Haemonc'
+          ELSE ''
+        END
+      )
+  WHERE panel_label = '' OR panel_base = '';
 END$$;
 
 -- Audit logs
@@ -775,6 +810,8 @@ SELECT
   v.id,
   v.name,
   v.version,
+  v.panel_label,
+  v.panel_base,
   v.vaf,
   v.active,
   v.allowed_panels,

@@ -255,7 +255,7 @@ CREATE TABLE IF NOT EXISTS epic_specimen_source (
 );
 CREATE INDEX IF NOT EXISTS epic_specimen_source_pcgr_idx ON epic_specimen_source(pcgrcode);
 
--- === Variant Panels (vpanels) ==============================================
+-- === Virtual Panels (vpanels) ==============================================
 -- Teaching note:
 -- - A "vpanel" is a named set of genes with an associated VAF threshold
 --   that can be referenced by samples (samples.vpanel stores the code/name).
@@ -264,10 +264,12 @@ CREATE TABLE IF NOT EXISTS vpanels (
   id           BIGSERIAL PRIMARY KEY,
   name         VARCHAR(200),                  -- human-friendly name (without version suffix)
   version      VARCHAR(20) NOT NULL DEFAULT '1.0', -- semantic version like 1.0, 2.0
+  panel_label  VARCHAR(100) NOT NULL,         -- pinned master panel label (e.g., RMH200Solidv3.0)
+  panel_base   VARCHAR(50) NOT NULL,          -- canonical base (RMH200Solid|Haemonc)
   vaf          NUMERIC(6,4) NOT NULL DEFAULT 0.0500,  -- expressed as 0..1
   active       BOOLEAN NOT NULL DEFAULT TRUE,
   genes        TEXT[] NOT NULL DEFAULT '{}'::text[],  -- single array of genes per vpanel
-  allowed_panels TEXT[] NOT NULL DEFAULT '{}'::text[], -- allow base or versioned labels (e.g., RMH200Solidv1.3)
+  allowed_panels TEXT[] NOT NULL DEFAULT '{}'::text[], -- legacy compatibility: mirrors [panel_label]
   created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -293,13 +295,13 @@ BEGIN
   END IF;
 END$$;
 
--- Ensure unique (name, version)
+-- Ensure unique per virtual panel version + associated panel label
 DO $$
 BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM pg_indexes WHERE indexname = 'vpanels_name_version_uniq'
+    SELECT 1 FROM pg_indexes WHERE indexname = 'vpanels_name_version_panel_label_uniq'
   ) THEN
-    EXECUTE 'CREATE UNIQUE INDEX vpanels_name_version_uniq ON vpanels(name, version)';
+    EXECUTE 'CREATE UNIQUE INDEX vpanels_name_version_panel_label_uniq ON vpanels(name, version, panel_label)';
   END IF;
 END$$;
 
@@ -313,6 +315,8 @@ SELECT
   v.id,
   v.name,
   v.version,
+  v.panel_label,
+  v.panel_base,
   v.vaf,
   v.active,
   v.allowed_panels,

@@ -253,7 +253,7 @@
                   <option value="" {% if not s.vpanel_id %}selected{% endif %}>— None —</option>
                   {% for vp in vp_list %}
                     {% set allow = (vp_allowed_map.get(vp.id) or []) %}
-                    {% set label = vp.name ~ ' v' ~ vp.version %}
+                    {% set label = vp.name ~ ' v' ~ vp.version ~ ' · ' ~ (vp.panel_base or '-') %}
                     {% if bed_canon in ['RMH200Solid','Haemonc'] %}
                       {% if bed_canon in allow or s.vpanel_id == vp.id %}
                         <option value="{{ vp.id }}" {% if s.vpanel_id == vp.id %}selected{% endif %}>{{ label }}</option>

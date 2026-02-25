@@ -6,7 +6,7 @@
   {% set tab_items = [
     {"value":"list","label":"Pools","controls_id":"panel-list"},
     {"value":"upload","label":"Upload Samplesheet","controls_id":"panel-upload"},
-    {"value":"vpanels","label":"Variant Panels","controls_id":"panel-vpanels"},
+    {"value":"vpanels","label":"Virtual Panels","controls_id":"panel-vpanels"},
   ] %}
 
   {% call mdui.md_card(title="Pools", subtitle="Select a pool to view its samples, or upload a samplesheet.", classes="md-card--hero") %}
@@ -92,13 +92,13 @@
         <div class="tabs__panel" id="panel-vpanels" style="display:none;">
           <div class="card" style="box-shadow:none;">
             <div class="card__header">
-              <h3 class="card__title">Variant Panels</h3>
-              <p class="muted">Define gene sets with a VAF threshold. Samples can reference a vpanel by code.</p>
+              <h3 class="card__title">Virtual Panels</h3>
+              <p class="muted">Define gene sets with a VAF threshold. Samples can reference a virtual panel by name/version.</p>
               {% if message == 'vpanel_created' %}
-                <p class="notice notice--success">VPanel created.</p>
+                <p class="notice notice--success">Virtual Panel created.</p>
               {% endif %}
               {% if message == 'vpanel_vaf_updated' %}
-                <p class="notice notice--success">VPanel VAF updated.</p>
+                <p class="notice notice--success">Virtual Panel VAF updated.</p>
               {% endif %}
             </div>
             <div class="card__body" style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items:start;">
@@ -119,7 +119,7 @@
                       <th>Version</th>
                       <th>VAF</th>
                       <th>Genes</th>
-                      <th>Allowed Panels</th>
+                      <th>Associated Panel</th>
                       <th>Status</th>
                       <th>Updated</th>
                     </tr>
@@ -134,7 +134,7 @@
                         {% set genes_text = (vp.genes or []) | join(', ') %}
                         <a href="#" class="link js-gene-link" data-genes="{{ genes_text }}" data-title="{{ vp.name }} genes" title="View genes">{{ vp.gene_count }}</a>
                       </td>
-                      <td class="mono">{{ (vp.allowed_panels or []) | join(', ') }}</td>
+                      <td class="mono">{{ vp.panel_label or ((vp.allowed_panels or []) | join(', ')) }}</td>
                       <td>{% if vp.active %}<span class="badge badge--ok">active</span>{% else %}<span class="badge badge--muted">inactive</span>{% endif %}</td>
                       <td class="muted">{{ (vp.updated_at | fmt_dt) if vp.updated_at else '-' }}</td>
                     </tr>
@@ -144,7 +144,7 @@
               </div>
               <div>
                 <form method="post" action="{{ request.url_for('create_vpanel') }}" id="form-create-vpanel">
-                  <h4 style="margin-top:0">Add VPanel</h4>
+                  <h4 style="margin-top:0">Add Virtual Panel</h4>
                   <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
                     <div>
                       <label class="label" for="vp_name">Name</label>
@@ -166,7 +166,7 @@
                       <textarea class="input" id="vp_genes" name="genes" rows="6" placeholder="TP53, BRCA1, EGFR" required></textarea>
                     </div>
                     <div>
-                      <label class="label">Allowed Panels</label>
+                      <label class="label">Associated Panels</label>
                       <div style="display:flex; gap:12px; align-items:center; padding-top:6px;">
                         {% for opt in allowed_panel_choices or [] %}
                           <label style="display:flex; gap:6px; align-items:center;">
@@ -178,20 +178,20 @@
                     </div>
                     <div style="grid-column: 1 / -1; display:flex; gap:8px; align-items:center;">
                       <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                      <button class="btn" type="submit">Create VPanel</button>
+                      <button class="btn" type="submit">Create Virtual Panel</button>
                     </div>
                   </div>
                 </form>
-                <p class="muted" style="margin-top:8px">Teaching note: vpanels store genes as a single array. VAF is 0..1.</p>
-                <p class="muted">Tip: choose a versioned allowed panel to pin a reference build (e.g., hg19 vs hg38).</p>
+                <p class="muted" style="margin-top:8px">Teaching note: virtual panels store genes as a single array. VAF is 0..1.</p>
+                <p class="muted">Tip: choose versioned associated panels to pin a reference build (e.g., hg19 vs hg38).</p>
                 <form method="post" action="{{ request.url_for('update_vpanel_vaf') }}" id="form-update-vpanel-vaf" style="margin-top:14px;">
-                  <h4 style="margin-top:0">Update VPanel VAF</h4>
+                  <h4 style="margin-top:0">Update Virtual Panel VAF</h4>
                   <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
                     <div>
-                      <label class="label" for="vp_sel">VPanel</label>
+                      <label class="label" for="vp_sel">Virtual Panel</label>
                       <select class="input" id="vp_sel" name="vpanel_id" required>
                         {% for vp in vpanels or [] %}
-                          <option value="{{ vp.id }}">{{ vp.name }} v{{ vp.version }} (current {{ '%.3f'|format(vp.vaf|float) }})</option>
+                          <option value="{{ vp.id }}">{{ vp.name }} v{{ vp.version }} · {{ vp.panel_base or '-' }} (current {{ '%.3f'|format(vp.vaf|float) }})</option>
                         {% endfor %}
                       </select>
                     </div>

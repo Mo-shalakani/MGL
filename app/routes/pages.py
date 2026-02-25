@@ -13,7 +13,12 @@ from ..config import get_settings
 from ..security.auth import require_auth
 from ..templates import templates
 from ..security.csrf import CSRF_COOKIE_NAME, ensure_csrf_cookie
-from ..vpanel_labels import canonical_allowed_panel_label_versioned, parse_allowed_panel_label, base_from_allowed_panel_label
+from ..vpanel_labels import (
+    canonical_allowed_panel_label_versioned,
+    parse_allowed_panel_label,
+    base_from_allowed_panel_label,
+    canonical_target_bed_base,
+)
 import json as _json
 
 
@@ -260,7 +265,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
     rows = db.execute(text(sql))
     pools = [dict(r._mapping) for r in rows]
 
-    # Load Variant Panels (vpanels) for management tab
+    # Load Virtual Panels (vpanels) for management tab
     try:
         # Variant panel search: filter by exact gene symbols (comma-separated)
         vp_gene_query = (request.query_params.get("vp_genes") or "").strip()
@@ -281,12 +286,14 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
                 f"""
                 SELECT v.id, v.name AS name, v.version, v.vaf, v.active,
                         COALESCE(cardinality(v.genes), 0) AS gene_count,
+                        v.panel_label,
+                        v.panel_base,
                         v.allowed_panels,
                         v.genes,
                         v.updated_at
                 FROM mdx.vpanels v
                 {where_sql}
-                ORDER BY v.active DESC, v.name, v.version
+                ORDER BY v.active DESC, v.name, v.version, v.panel_base
                 LIMIT 200
                 """
             ),
@@ -296,7 +303,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
     except Exception:
         # If tables not yet created (older DB), degrade gracefully
         vpanels = []
-    # Build allowed panel choices for VPanel creation.
+    # Build allowed panel choices for Virtual Panel creation.
     # Teaching note: only versioned options are allowed to pin a reference build.
     allowed_panel_choices: list[dict[str, str]] = []
     try:
@@ -466,9 +473,7 @@ def create_vpanel(
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="At least one gene is required")
 
-    # Insert vpanel + genes within a transaction
-
-    # Normalize allowed_panels values (version required).
+    # Normalize associated panel values (version required).
     ap_norm: list[str] = []
     invalid_allowed: list[str] = []
     if allowed_panels:
@@ -480,8 +485,7 @@ def create_vpanel(
             if canon not in ap_norm:
                 ap_norm.append(canon)
 
-    # If constrained to RMH200Solid/Haemonc, ensure every gene is present in the
-    # corresponding master panel(s), pinned by version.
+    # Ensure every gene is present in the corresponding master panel, pinned by version.
     if ap_norm or invalid_allowed:
         missing_msgs: list[str] = []
         if invalid_allowed:
@@ -495,11 +499,20 @@ def create_vpanel(
                 missing_msgs.append(f"{label}: version required")
                 continue
             rows = db.execute(
-                text("SELECT version, genes FROM mdx.vpanels WHERE name = :n AND version = :v LIMIT 1"),
-                {"n": parsed.base, "v": parsed.version},
+                text(
+                    """
+                    SELECT version, genes, panel_label
+                    FROM mdx.vpanels
+                    WHERE name = :n
+                      AND version = :v
+                      AND panel_label = :panel_label
+                    LIMIT 1
+                    """
+                ),
+                {"n": parsed.base, "v": parsed.version, "panel_label": label},
             ).mappings().all()
             if not rows:
-                missing_msgs.append(f"{label}: no master panel found")
+                missing_msgs.append(f"{label}: no master panel found (exact label+version required)")
                 continue
 
             matched = False
@@ -515,7 +528,7 @@ def create_vpanel(
                     f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}"
                 )
         if missing_msgs:
-            # Re-render home with descriptive error and keep VPanels tab selected
+            # Re-render home with descriptive error and keep Virtual Panels tab selected
             pools = []
             try:
                 rows = db.execute(text("SELECT id, pool_code, name, status, pipeline, run_folder_id FROM mdx.pools ORDER BY pool_code LIMIT 50")).mappings().all()
@@ -531,7 +544,7 @@ def create_vpanel(
                     "pools": pools,
                     "csrf_token": csrf,
                     "message": None,
-                    "error_popup": "VPanel not created: gene(s) not in allowed panel(s):\n" + "\n".join(missing_msgs),
+                    "error_popup": "Virtual Panel not created: gene(s) not in associated panel(s):\n" + "\n".join(missing_msgs),
                     "select_tab": "vpanels",
                 },
             )
@@ -561,16 +574,33 @@ def create_vpanel(
             version = "1.0"
     version = version or "1.0"
 
-    vp_id = db.execute(
-        text(
-            """
-            INSERT INTO mdx.vpanels (name, version, vaf, active, genes, allowed_panels)
-            VALUES (:name, :version, :vaf, :active, :genes, :allowed_panels)
-            RETURNING id
-            """
-        ),
-        {"name": base_name, "version": version, "vaf": vaf_f, "active": active_b, "genes": gene_list, "allowed_panels": ap_norm},
-    ).scalar_one()
+    if not ap_norm:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Select at least one associated panel")
+
+    created_entries: list[dict[str, object]] = []
+    for panel_label in ap_norm:
+        panel_base = base_from_allowed_panel_label(panel_label) or ""
+        vp_id = db.execute(
+            text(
+                """
+                INSERT INTO mdx.vpanels (name, version, panel_label, panel_base, vaf, active, genes, allowed_panels)
+                VALUES (:name, :version, :panel_label, :panel_base, :vaf, :active, :genes, :allowed_panels)
+                RETURNING id
+                """
+            ),
+            {
+                "name": base_name,
+                "version": version,
+                "panel_label": panel_label,
+                "panel_base": panel_base,
+                "vaf": vaf_f,
+                "active": active_b,
+                "genes": gene_list,
+                "allowed_panels": [panel_label],
+            },
+        ).scalar_one()
+        created_entries.append({"id": vp_id, "panel_label": panel_label, "panel_base": panel_base})
 
     # Audit
     import json as _json
@@ -580,13 +610,15 @@ def create_vpanel(
         "vaf": vaf_f,
         "active": active_b,
         "genes": gene_list,
+        "created_entries": created_entries,
     })
-    db.execute(
-        text(
-            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'panel', :eid, 'create_vpanel', CAST(:det AS jsonb))"
-        ),
-        {"uid": user.get("id"), "eid": vp_id, "det": det},
-    )
+    for entry in created_entries:
+        db.execute(
+            text(
+                "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) VALUES (:uid, 'panel', :eid, 'create_vpanel', CAST(:det AS jsonb))"
+            ),
+            {"uid": user.get("id"), "eid": int(entry["id"]), "det": det},
+        )
     db.commit()
 
     from fastapi.responses import RedirectResponse
@@ -626,7 +658,7 @@ def update_vpanel_vaf(
     ).mappings().first()
     if not cur:
         from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="VPanel not found")
+        raise HTTPException(status_code=404, detail="Virtual Panel not found")
 
     old_vaf = cur.get("vaf")
     # Decimal can come back from SQLAlchemy; normalize for JSON audit payload.
@@ -802,18 +834,17 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     except Exception:
         somatic_status = None
 
-    # Load active vpanels for inline editing; pass list of {id, name, version} and map id->allowed_panels
-    vp_rows = db.execute(text("SELECT id, name, version, allowed_panels FROM mdx.vpanels WHERE active = TRUE ORDER BY name, version")).mappings().all()
+    # Load active virtual panels for inline editing; map id -> allowed target bed bases.
+    vp_rows = db.execute(
+        text(
+            "SELECT id, name, version, panel_base FROM mdx.vpanels WHERE active = TRUE ORDER BY name, version, panel_base"
+        )
+    ).mappings().all()
     vp_list = [dict(r) for r in vp_rows]
     vp_allowed_map = {}
     for r in vp_rows:
-        allowed = r.get("allowed_panels") or []
-        allowed_bases = [
-            base_from_allowed_panel_label(a) or str(a)
-            for a in allowed
-            if a is not None
-        ]
-        vp_allowed_map[int(r["id"])] = allowed_bases
+        panel_base = (r.get("panel_base") or "").strip()
+        vp_allowed_map[int(r["id"])] = [panel_base] if panel_base else []
 
     # InterOp run summary for this pool's canonical run folder (if any)
     run_summary = None
@@ -1397,31 +1428,24 @@ def update_sample_thresholds(
     pool_status = db.execute(text("SELECT status::text FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).scalar()
     allow_vpanel_edit = (str(pool_status or '').lower() == 'sequencing')
     if allow_vpanel_edit and ((vp_id_new is None and cur.get("vpanel_id") is not None) or (vp_id_new is not None and vp_id_new != (cur.get("vpanel_id") or None))):
-        # If setting a non-null vpanel, validate exists and allowed for target_bed
+        # If setting a non-null virtual panel, validate it matches sample target_bed.
         if vp_id_new is not None:
-            row = db.execute(text("SELECT allowed_panels FROM mdx.vpanels WHERE id=:id AND active=TRUE"), {"id": vp_id_new}).mappings().first()
+            row = db.execute(
+                text("SELECT panel_base FROM mdx.vpanels WHERE id=:id AND active=TRUE"),
+                {"id": vp_id_new},
+            ).mappings().first()
             if not row:
                 from fastapi import HTTPException
                 raise HTTPException(status_code=400, detail=f"Unknown or inactive vpanel")
-            allowed = set(row.get("allowed_panels") or [])
-            allowed_bases = {
-                base_from_allowed_panel_label(a) or str(a)
-                for a in allowed
-                if a is not None
-            }
-            # Canonicalize target_bed to RMH200Solid/Haemonc/WGS
-            tb_raw = (cur.get("target_bed") or "").strip().lower()
-            bed_canon = None
-            if tb_raw in ("rmh200", "rmh200solid"):
-                bed_canon = "RMH200Solid"
-            elif tb_raw == "haemonc":
-                bed_canon = "Haemonc"
-            elif tb_raw == "wgs":
-                bed_canon = "WGS"
-            # Enforce only when target_bed is one of the special enforced labels
-            if bed_canon in ("RMH200Solid", "Haemonc") and bed_canon not in allowed_bases:
+            panel_base = (row.get("panel_base") or "").strip()
+            bed_canon = canonical_target_bed_base(cur.get("target_bed"))
+            # Enforce only for target_bed values tied to virtual panel bases.
+            if bed_canon and panel_base and bed_canon != panel_base:
                 from fastapi import HTTPException
-                raise HTTPException(status_code=422, detail=f"Selected vpanel not allowed for target_bed '{bed_canon}'")
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Selected vpanel is linked to '{panel_base}', not target_bed '{bed_canon}'",
+                )
         updates["vpanel_id"] = vp_id_new
         old_vp = cur.get("vpanel_id")
         diffs["vpanel_id"] = {
@@ -2120,21 +2144,24 @@ async def upload_samplesheet_root(
     # 1) Validate with package validator (manual upload only)
     from ..validators.validate_samplesheet import SamplesheetValidator  # type: ignore
     error_lines: list[str] = []
-    # Build vpanel mapping for validator: accept both "NAME" and "NAMEvVERSION" keys
+    # Build vpanel mapping for validator: map each vpanel key to allowed target bed bases.
     # Defensive rollback: earlier DB lookups in this request may have failed.
     db.rollback()
-    vp_map_rows = db.execute(text("SELECT name, version, allowed_panels FROM mdx.vpanels")).mappings().all()
-    vp_allowed_map = {}
+    vp_map_rows = db.execute(text("SELECT name, version, panel_base FROM mdx.vpanels")).mappings().all()
+    vp_allowed_map: dict[str, list[str]] = {}
     for r in vp_map_rows:
         nm = (r.get("name") or "").strip()
         ver = (r.get("version") or "").strip()
-        allow = r.get("allowed_panels") or []
-        if nm:
-            vp_allowed_map[nm] = allow
-            vp_allowed_map[nm.upper()] = allow
-            if ver:
-                vp_allowed_map[f"{nm}v{ver}"] = allow
-                vp_allowed_map[f"{nm.upper()}V{ver}"] = allow
+        panel_base = (r.get("panel_base") or "").strip()
+        if not nm or not panel_base:
+            continue
+        keys = [nm, nm.upper()]
+        if ver:
+            keys.extend([f"{nm}v{ver}", f"{nm.upper()}V{ver}"])
+        for key in keys:
+            current = vp_allowed_map.setdefault(key, [])
+            if panel_base not in current:
+                current.append(panel_base)
     # Inject a DB-backed pool existence check to allow generated Pool_IDs (Pool_YYYYNNNN)
     def _pool_exists(code: str) -> bool:
         try:
@@ -2516,7 +2543,7 @@ async def upload_samplesheet_root(
             exists = db.execute(text("SELECT 1 FROM mdx.samples WHERE run_id=:run AND ngs_sample_name=:ngs LIMIT 1"), {"run": rid, "ngs": ngs}).first()
             if exists:
                 continue
-            # Resolve vpanel_id from provided vpanel string (supports "NamevVersion" or base name → latest)
+            # Resolve vpanel_id from provided vpanel string using target_bed panel context.
             vpanel_raw = (r.get("vpanel") or "").strip()
             vpanel_id_val = None
             vpanel_vaf_val = None
@@ -2528,10 +2555,37 @@ async def upload_samplesheet_root(
                 if m:
                     ver = m.group(1)
                     base = _vre.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", base).strip()
+                target_panel_base = canonical_target_bed_base(r.get("target_bed"))
+                params = {"n": base, "panel_base": target_panel_base}
                 if ver:
-                    row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n AND version=:v LIMIT 1"), {"n": base, "v": ver}).mappings().first()
+                    row_vp = db.execute(
+                        text(
+                            """
+                            SELECT id, vaf
+                            FROM mdx.vpanels
+                            WHERE name=:n
+                              AND version=:v
+                              AND (:panel_base IS NULL OR panel_base=:panel_base)
+                            ORDER BY updated_at DESC
+                            LIMIT 1
+                            """
+                        ),
+                        {**params, "v": ver},
+                    ).mappings().first()
                 else:
-                    row_vp = db.execute(text("SELECT id, vaf FROM mdx.vpanels WHERE name=:n ORDER BY version DESC LIMIT 1"), {"n": base}).mappings().first()
+                    row_vp = db.execute(
+                        text(
+                            """
+                            SELECT id, vaf
+                            FROM mdx.vpanels
+                            WHERE name=:n
+                              AND (:panel_base IS NULL OR panel_base=:panel_base)
+                            ORDER BY version DESC, updated_at DESC
+                            LIMIT 1
+                            """
+                        ),
+                        params,
+                    ).mappings().first()
                 if row_vp:
                     vpanel_id_val = row_vp.get("id")
                     vpanel_vaf_val = row_vp.get("vaf")

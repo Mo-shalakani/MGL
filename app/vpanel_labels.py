@@ -64,3 +64,15 @@ def base_from_allowed_panel_label(raw: str | None) -> Optional[str]:
     """Extract canonical base (e.g., 'RMH200Solid') from a label."""
     parsed = parse_allowed_panel_label(raw)
     return parsed.base if parsed else None
+
+
+def canonical_target_bed_base(raw: str | None) -> Optional[str]:
+    """Map target_bed values to canonical panel bases used by vpanels."""
+    if not raw:
+        return None
+    val = raw.strip().lower()
+    if val in ("rmh200", "rmh200solid"):
+        return "RMH200Solid"
+    if val == "haemonc":
+        return "Haemonc"
+    return None
