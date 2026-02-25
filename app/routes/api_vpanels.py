@@ -20,6 +20,23 @@ from ..vpanel_labels import (
 router = APIRouter(prefix="/api/vpanels", tags=["vpanels"])
 
 
+_GENERIC_VERSIONED_LABEL_RE = re.compile(r"^\s*(.+?)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", re.IGNORECASE)
+
+
+def _parse_generic_versioned_label(raw: str | None) -> tuple[str, str, str] | None:
+    """Parse generic versioned labels like 'MyPanelv2.0' for master bootstrap."""
+    if not raw:
+        return None
+    m = _GENERIC_VERSIONED_LABEL_RE.match(raw.strip())
+    if not m:
+        return None
+    base = (m.group(1) or "").strip()
+    version = (m.group(2) or "").strip()
+    if not base or not version:
+        return None
+    return base, version, f"{base}v{version}"
+
+
 def _require_api_key(x_api_key: Optional[str]) -> None:
     settings = get_settings()
     expected = getattr(settings, "api_key", None) or "dev-api-key"
@@ -146,14 +163,24 @@ def create_vpanel(
     if not norm_genes:
         raise HTTPException(status_code=422, detail="no valid genes after normalization")
 
+    is_master = bool(body.master)
     aps: list[str] = []
     for ap in body.allowed_panels or []:
-        canon = canonical_allowed_panel_label_versioned(ap)
-        if not canon:
-            raise HTTPException(
-                status_code=422,
-                detail=f"invalid allowed_panels entry (version required): {ap}",
-            )
+        if is_master:
+            parsed_generic = _parse_generic_versioned_label(ap)
+            if not parsed_generic:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"invalid allowed_panels entry (version required): {ap}",
+                )
+            canon = parsed_generic[2]
+        else:
+            canon = canonical_allowed_panel_label_versioned(ap)
+            if not canon:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"invalid allowed_panels entry (version required): {ap}",
+                )
         if canon not in aps:
             aps.append(canon)
     if not aps:
@@ -180,19 +207,27 @@ def create_vpanel(
             version = "1.0"
     version = version or "1.0"
 
-    is_master = bool(body.master)
     warnings: list[str] = []
     created: list[dict[str, object]] = []
     for label in aps:
-        parsed = parse_allowed_panel_label(label)
-        if not parsed or not parsed.version:
-            raise HTTPException(status_code=422, detail=f"invalid panel label: {label}")
+        parsed_std = parse_allowed_panel_label(label)
+        parsed_generic = _parse_generic_versioned_label(label)
+        if is_master:
+            if not parsed_generic:
+                raise HTTPException(status_code=422, detail=f"invalid panel label: {label}")
+            parsed_base = parsed_generic[0]
+            parsed_version = parsed_generic[1]
+        else:
+            if not parsed_std or not parsed_std.version:
+                raise HTTPException(status_code=422, detail=f"invalid panel label: {label}")
+            parsed_base = parsed_std.base
+            parsed_version = parsed_std.version
 
         # Master bootstrap mode:
         # - allow creating a panel even when no pre-existing master exists.
         # - enforce that provided name/version align with associated panel label.
         if is_master:
-            if parsed.base != base_name or parsed.version != version:
+            if parsed_base != base_name or parsed_version != version:
                 raise HTTPException(
                     status_code=422,
                     detail=(
@@ -204,15 +239,15 @@ def create_vpanel(
             master = db.execute(
                 text(
                     """
-                    SELECT genes
-                    FROM mdx.vpanels
-                    WHERE name = :n
-                      AND version = :v
-                      AND panel_label = :panel_label
-                    LIMIT 1
-                    """
-                ),
-                {"n": parsed.base, "v": parsed.version, "panel_label": label},
+                SELECT genes
+                FROM mdx.vpanels
+                WHERE name = :n
+                  AND version = :v
+                  AND panel_label = :panel_label
+                LIMIT 1
+                """
+            ),
+                {"n": parsed_base, "v": parsed_version, "panel_label": label},
             ).mappings().first()
             if not master:
                 warnings.append(f"{label}: no master panel found")
@@ -224,7 +259,7 @@ def create_vpanel(
                 warnings.append(f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
                 continue
 
-        panel_base = base_from_allowed_panel_label(label) or ""
+        panel_base = base_from_allowed_panel_label(label) or parsed_base
         vp_id = db.execute(
             text(
                 """
