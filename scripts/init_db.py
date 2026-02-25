@@ -654,8 +654,8 @@ BEGIN
       panel_base = COALESCE(
         NULLIF(panel_base, ''),
         CASE
-          WHEN lower(COALESCE(panel_label, allowed_panels[1], '')) LIKE 'rmh200%' THEN 'RMH200Solid'
-          WHEN lower(COALESCE(panel_label, allowed_panels[1], '')) LIKE 'haemonc%' THEN 'Haemonc'
+          WHEN lower(COALESCE(panel_label, allowed_panels[1], '')) LIKE 'rmh200%%' THEN 'RMH200Solid'
+          WHEN lower(COALESCE(panel_label, allowed_panels[1], '')) LIKE 'haemonc%%' THEN 'Haemonc'
           ELSE ''
         END
       )
