@@ -629,6 +629,12 @@ def update_vpanel_vaf(
         raise HTTPException(status_code=404, detail="VPanel not found")
 
     old_vaf = cur.get("vaf")
+    # Decimal can come back from SQLAlchemy; normalize for JSON audit payload.
+    if old_vaf is not None:
+        try:
+            old_vaf = float(old_vaf)
+        except Exception:
+            old_vaf = str(old_vaf)
     db.execute(
         text("UPDATE mdx.vpanels SET vaf=:v WHERE id=:id"),
         {"v": vaf_f, "id": int(vpanel_id)},
