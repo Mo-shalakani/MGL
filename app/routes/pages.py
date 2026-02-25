@@ -2665,7 +2665,7 @@ async def upload_samplesheet_root(
         def _write_cfdna_demultiplex_csv(path: Path) -> None:
             # cfDNA-specific demultiplex structure.
             # TODO: make OverrideCycles configurable from UI/API (currently fixed default).
-            override_cycles_default = "Y101,I8U9,I8,Y101"
+            override_cycles_default = "Y101;I8U9;I8;Y101"
             with path.open("w", newline="", encoding="utf-8") as fh:
                 # Keep explicit row text so OverrideCycles stays unquoted.
                 fh.write("[Header],,,\n")
