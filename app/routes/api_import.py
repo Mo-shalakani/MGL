@@ -1086,7 +1086,7 @@ def import_full(
                         FROM mdx.vpanels
                         WHERE name=:n
                           AND version=:v
-                          AND (:panel_base IS NULL OR panel_base=:panel_base)
+                          AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
                         ORDER BY updated_at DESC
                         LIMIT 1
                         """
@@ -1100,7 +1100,7 @@ def import_full(
                         SELECT id, vaf
                         FROM mdx.vpanels
                         WHERE name=:n
-                          AND (:panel_base IS NULL OR panel_base=:panel_base)
+                          AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
                         ORDER BY version DESC, updated_at DESC
                         LIMIT 1
                         """
