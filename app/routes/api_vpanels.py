@@ -34,6 +34,7 @@ class VirtualPanelCreate(BaseModel):
     active: Optional[bool] = True
     genes: list[str]
     allowed_panels: Optional[list[str]] = None
+    master: Optional[bool] = False
 
 
 class VirtualPanelActiveUpdate(BaseModel):
@@ -179,6 +180,7 @@ def create_vpanel(
             version = "1.0"
     version = version or "1.0"
 
+    is_master = bool(body.master)
     warnings: list[str] = []
     created: list[dict[str, object]] = []
     for label in aps:
@@ -186,28 +188,41 @@ def create_vpanel(
         if not parsed or not parsed.version:
             raise HTTPException(status_code=422, detail=f"invalid panel label: {label}")
 
-        master = db.execute(
-            text(
-                """
-                SELECT genes
-                FROM mdx.vpanels
-                WHERE name = :n
-                  AND version = :v
-                  AND panel_label = :panel_label
-                LIMIT 1
-                """
-            ),
-            {"n": parsed.base, "v": parsed.version, "panel_label": label},
-        ).mappings().first()
-        if not master:
-            warnings.append(f"{label}: no master panel found")
-            continue
+        # Master bootstrap mode:
+        # - allow creating a panel even when no pre-existing master exists.
+        # - enforce that provided name/version align with associated panel label.
+        if is_master:
+            if parsed.base != base_name or parsed.version != version:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"master=true requires name/version to match allowed_panels label; "
+                        f"got name='{base_name}' version='{version}' label='{label}'"
+                    ),
+                )
+        else:
+            master = db.execute(
+                text(
+                    """
+                    SELECT genes
+                    FROM mdx.vpanels
+                    WHERE name = :n
+                      AND version = :v
+                      AND panel_label = :panel_label
+                    LIMIT 1
+                    """
+                ),
+                {"n": parsed.base, "v": parsed.version, "panel_label": label},
+            ).mappings().first()
+            if not master:
+                warnings.append(f"{label}: no master panel found")
+                continue
 
-        canon = {str(g).strip().upper() for g in (master.get("genes") or []) if g}
-        missing = [g for g in norm_genes if g not in canon]
-        if missing:
-            warnings.append(f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
-            continue
+            canon = {str(g).strip().upper() for g in (master.get("genes") or []) if g}
+            missing = [g for g in norm_genes if g not in canon]
+            if missing:
+                warnings.append(f"{label}: missing {', '.join(missing[:10])}{'...' if len(missing)>10 else ''}")
+                continue
 
         panel_base = base_from_allowed_panel_label(label) or ""
         vp_id = db.execute(
@@ -246,6 +261,7 @@ def create_vpanel(
                 "genes": norm_genes,
                 "created": created,
                 "warnings": warnings,
+                "master": is_master,
             }
         )
         for item in created:
