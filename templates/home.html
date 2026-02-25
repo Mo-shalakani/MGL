@@ -97,6 +97,9 @@
               {% if message == 'vpanel_created' %}
                 <p class="notice notice--success">VPanel created.</p>
               {% endif %}
+              {% if message == 'vpanel_vaf_updated' %}
+                <p class="notice notice--success">VPanel VAF updated.</p>
+              {% endif %}
             </div>
             <div class="card__body" style="display:grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items:start;">
               <div>
@@ -181,6 +184,27 @@
                 </form>
                 <p class="muted" style="margin-top:8px">Teaching note: vpanels store genes as a single array. VAF is 0..1.</p>
                 <p class="muted">Tip: choose a versioned allowed panel to pin a reference build (e.g., hg19 vs hg38).</p>
+                <form method="post" action="{{ request.url_for('update_vpanel_vaf') }}" id="form-update-vpanel-vaf" style="margin-top:14px;">
+                  <h4 style="margin-top:0">Update VPanel VAF</h4>
+                  <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+                    <div>
+                      <label class="label" for="vp_sel">VPanel</label>
+                      <select class="input" id="vp_sel" name="vpanel_id" required>
+                        {% for vp in vpanels or [] %}
+                          <option value="{{ vp.id }}">{{ vp.name }} v{{ vp.version }} (current {{ '%.3f'|format(vp.vaf|float) }})</option>
+                        {% endfor %}
+                      </select>
+                    </div>
+                    <div>
+                      <label class="label" for="vp_vaf_update">New VAF (0..1)</label>
+                      <input class="input" type="number" id="vp_vaf_update" name="vaf" step="0.001" min="0" max="1" required />
+                    </div>
+                    <div style="grid-column: 1 / -1; display:flex; gap:8px; align-items:center;">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                      <button class="btn" type="submit">Update VAF</button>
+                    </div>
+                  </div>
+                </form>
               </div>
             </div>
           </div>

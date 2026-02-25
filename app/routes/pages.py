@@ -593,6 +593,70 @@ def create_vpanel(
     return RedirectResponse(url=f"{request.url_for('home')}?msg=vpanel_created&select_tab=vpanels", status_code=303)
 
 
+@router.post("/vpanels/vaf")
+def update_vpanel_vaf(
+    request: Request,
+    vpanel_id: int = Form(...),
+    vaf: str = Form(...),
+    csrf_token: str | None = Form(None),
+    db: Session = Depends(get_db),
+    user = Depends(require_auth),
+):
+    # CSRF validation
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    if not cookie_token or not candidate or cookie_token != candidate:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+    # Parse and validate VAF (0..1)
+    try:
+        vaf_f = float((vaf or "").strip())
+    except Exception:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Invalid VAF value")
+    if not (0.0 <= vaf_f <= 1.0):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="VAF must be between 0 and 1")
+
+    cur = db.execute(
+        text("SELECT id, name, version, vaf FROM mdx.vpanels WHERE id=:id"),
+        {"id": int(vpanel_id)},
+    ).mappings().first()
+    if not cur:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="VPanel not found")
+
+    old_vaf = cur.get("vaf")
+    db.execute(
+        text("UPDATE mdx.vpanels SET vaf=:v WHERE id=:id"),
+        {"v": vaf_f, "id": int(vpanel_id)},
+    )
+
+    # Audit
+    import json as _json
+    det = _json.dumps(
+        {
+            "name": cur.get("name"),
+            "version": cur.get("version"),
+            "from_vaf": old_vaf,
+            "to_vaf": vaf_f,
+        }
+    )
+    db.execute(
+        text(
+            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+            "VALUES (:uid, 'panel', :eid, 'update_vpanel_vaf', CAST(:det AS jsonb))"
+        ),
+        {"uid": user.get("id"), "eid": int(vpanel_id), "det": det},
+    )
+    db.commit()
+
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url=f"{request.url_for('home')}?msg=vpanel_vaf_updated&select_tab=vpanels", status_code=303)
+
+
 @router.get("/pools/{pool_id}")
 def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
     # Fetch pool metadata
