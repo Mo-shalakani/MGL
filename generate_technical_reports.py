@@ -37,14 +37,13 @@ Exit codes:
   64 usage error
   66 missing DB URL
 """
-
+from __future__ import annotations
 import os
 import argparse
 import shlex
 import subprocess
 import sys
 import json as _json
-
 
 def _e(name, default=None):
     v = os.getenv(name)
