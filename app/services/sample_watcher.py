@@ -90,7 +90,26 @@ def _scan_once() -> None:
             return
 
         pools = db.execute(
-            text("SELECT id, pool_code, updated_at FROM mdx.pools WHERE status = 'pipeline'::mdx.pool_status")
+            text(
+                """
+                SELECT
+                    p.id,
+                    p.pool_code,
+                    COALESCE(st.pipeline_at, p.created_at) AS pipeline_since
+                FROM mdx.pools p
+                LEFT JOIN LATERAL (
+                    SELECT al.created_at AS pipeline_at
+                    FROM mdx.audit_logs al
+                    WHERE al.entity_type = 'pool'
+                      AND al.entity_id = p.id
+                      AND al.action = 'status_update'
+                      AND COALESCE(al.details->>'to', '') = 'pipeline'
+                    ORDER BY al.created_at DESC
+                    LIMIT 1
+                ) st ON TRUE
+                WHERE p.status = 'pipeline'::mdx.pool_status
+                """
+            )
         ).mappings().all()
         if not pools:
             return
@@ -99,13 +118,13 @@ def _scan_once() -> None:
 
         for p in pools:
             pid = int(p["id"])
-            updated_at = p.get("updated_at")
-            if updated_at is not None:
+            pipeline_since = p.get("pipeline_since")
+            if pipeline_since is not None:
                 # Guard against queue submission lag: wait a short grace period
                 # after the pool transitions to pipeline before checking sample jobs.
                 now_utc = datetime.now(timezone.utc)
                 try:
-                    elapsed = (now_utc - updated_at).total_seconds()
+                    elapsed = (now_utc - pipeline_since).total_seconds()
                 except Exception:
                     elapsed = grace_seconds
                 if elapsed < grace_seconds:
