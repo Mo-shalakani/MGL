@@ -30,6 +30,20 @@ class PoolImportRequest(BaseModel):
     advance_status: bool = True
 
 
+def _status_update_error_payload(e: Exception) -> dict:
+    """Return rich, JSON-safe exception details for status-update failures."""
+    payload = {
+        "ok": False,
+        "error": str(e),
+        "error_repr": repr(e),
+        "error_type": type(e).__name__,
+    }
+    detail = getattr(e, "detail", None)
+    if detail is not None:
+        payload["error_detail"] = detail
+    return payload
+
+
 def _require_api_key(x_api_key: Optional[str]) -> None:
     settings = get_settings()
     expected = getattr(settings, "api_key", None) or "dev-api-key"
@@ -206,7 +220,7 @@ def import_pool(
                 x_api_key=x_api_key,
             )
         except Exception as e:
-            status_update = {"ok": False, "error": str(e)}
+            status_update = _status_update_error_payload(e)
 
     # Success audit: summarize QC imports for the pool
     try:
@@ -720,7 +734,7 @@ def import_interop(
                     x_api_key=x_api_key,
                 )
             except Exception as e:
-                status_update = {"ok": False, "error": str(e)}
+                status_update = _status_update_error_payload(e)
 
     db.commit()
     # Verify counts
@@ -902,7 +916,7 @@ def import_interop_lanes(
                     x_api_key=x_api_key,
                 )
             except Exception as e:
-                status_update = {"ok": False, "error": str(e)}
+                status_update = _status_update_error_payload(e)
 
     # Success audit: log interop import for this run
     try:
