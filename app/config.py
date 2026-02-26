@@ -124,6 +124,9 @@ class Settings:
     # Sample completion watcher (SSH squeue)
     samples_watch_enabled: bool = os.getenv("SAMPLES_WATCH_ENABLED", "true").lower() == "true"
     samples_watch_interval_seconds: int = int(os.getenv("SAMPLES_WATCH_INTERVAL_SECONDS", "60"))
+    # Delay sample completion checks after pool enters 'pipeline' to avoid
+    # false-complete during remote queue submission lag.
+    samples_watch_pipeline_grace_seconds: int = int(os.getenv("SAMPLES_WATCH_PIPELINE_GRACE_SECONDS", "180"))
 
     # Report output root (parent of 001.reports)
     report_formatter_root: str = os.getenv("REPORT_FORMATTER_ROOT", "/data")

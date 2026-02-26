@@ -15,6 +15,7 @@ Assumptions (current phase):
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import text
@@ -65,6 +66,7 @@ async def _watch_loop() -> None:
 
 def _scan_once() -> None:
     settings = get_settings()
+    grace_seconds = max(0, int(getattr(settings, "samples_watch_pipeline_grace_seconds", 180) or 180))
 
     # 1) Fetch current job names (one SSH call). Avoid aliases; use squeue directly.
     try:
@@ -88,7 +90,7 @@ def _scan_once() -> None:
             return
 
         pools = db.execute(
-            text("SELECT id, pool_code FROM mdx.pools WHERE status = 'pipeline'::mdx.pool_status")
+            text("SELECT id, pool_code, updated_at FROM mdx.pools WHERE status = 'pipeline'::mdx.pool_status")
         ).mappings().all()
         if not pools:
             return
@@ -97,6 +99,23 @@ def _scan_once() -> None:
 
         for p in pools:
             pid = int(p["id"])
+            updated_at = p.get("updated_at")
+            if updated_at is not None:
+                # Guard against queue submission lag: wait a short grace period
+                # after the pool transitions to pipeline before checking sample jobs.
+                now_utc = datetime.now(timezone.utc)
+                try:
+                    elapsed = (now_utc - updated_at).total_seconds()
+                except Exception:
+                    elapsed = grace_seconds
+                if elapsed < grace_seconds:
+                    log.debug(
+                        "Sample watcher: skipping pool %s during pipeline grace window (%ss/%ss)",
+                        p.get("pool_code"),
+                        int(elapsed),
+                        grace_seconds,
+                    )
+                    continue
             # samples currently processing
             rows = db.execute(
                 text(
