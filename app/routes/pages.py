@@ -2175,7 +2175,7 @@ async def upload_samplesheet_root(
     # the two accepted bed labels in the sheet.
     is_somatic_upload = (pipeline_type or "").strip().lower() == "somatic"
     is_cfdna_upload = (pipeline_type or "").strip().lower() == "cfdna"
-    somatic_allowed_beds = {"rmh200solid", "haemonc"}
+    somatic_allowed_beds = {"RMH200Solid", "Haemonc"}
     # Line numbers start at 2 (header is line 1)
     for i, rr in enumerate(rows, start=2):
         try:
@@ -2186,7 +2186,7 @@ async def upload_samplesheet_root(
         if is_cfdna_upload and not (rr.get("vpanel") or "").strip():
             errs = [e for e in errs if e not in {"vpanel", "vpanel_not_found", "target_bed_not_allowed"}]
         if is_somatic_upload:
-            bed_val = (rr.get("target_bed") or "").strip().lower()
+            bed_val = canonical_target_bed_base(rr.get("target_bed"))
             if bed_val not in somatic_allowed_beds:
                 # Keep wording explicit for UI and operators triaging uploads.
                 error_lines.append(f"Not somatic bedfile row {i}")

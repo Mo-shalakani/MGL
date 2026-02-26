@@ -70,9 +70,16 @@ def canonical_target_bed_base(raw: str | None) -> Optional[str]:
     """Map target_bed values to canonical panel bases used by vpanels."""
     if not raw:
         return None
-    val = raw.strip().lower()
-    if val in ("rmh200", "rmh200solid"):
+    val = raw.strip()
+    m = re.match(
+        r"(?i)^(rmh200solid|rmh200|haemonc)\s*(?:v\s*[0-9]+(?:\.[0-9]+)?)?\s*$",
+        val,
+    )
+    if not m:
+        return None
+    base_raw = (m.group(1) or "").lower()
+    if base_raw in ("rmh200solid", "rmh200"):
         return "RMH200Solid"
-    if val == "haemonc":
+    if base_raw == "haemonc":
         return "Haemonc"
     return None

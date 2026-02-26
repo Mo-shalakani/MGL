@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Callable
 import re
-from ..vpanel_labels import base_from_allowed_panel_label
+from ..vpanel_labels import base_from_allowed_panel_label, canonical_target_bed_base
 
 
 class SamplesheetValidator:
@@ -153,12 +153,8 @@ class SamplesheetValidator:
         # target_bed evaluation against vpanel-associated panel bases
         bed_raw = (row.get("target_bed", "") or "").strip()
         bed_lc = bed_raw.lower()
-        bed_canon = None
-        if bed_lc in ("rmh200", "rmh200solid"):
-            bed_canon = "RMH200Solid"
-        elif bed_lc == "haemonc":
-            bed_canon = "Haemonc"
-        elif bed_lc == "wgs":
+        bed_canon = canonical_target_bed_base(bed_raw)
+        if bed_lc == "wgs":
             # WGS is allowed as a free-form special and should not be enforced against allowed_panels
             bed_canon = "WGS"
         if bed_canon:
