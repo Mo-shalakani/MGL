@@ -495,6 +495,19 @@ CREATE TABLE IF NOT EXISTS mdx.udi_ids (
   p5_index VARCHAR(100)
 );
 
+-- I5/I7 index lookup tables (static lookup seeded from 7.resources/I5_index_sequence.csv and I7_index_sequence.csv)
+CREATE TABLE IF NOT EXISTS mdx.i5_index (
+  index_id VARCHAR(50) PRIMARY KEY,
+  index_sequence VARCHAR(100) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS i5_index_seq_idx ON mdx.i5_index(index_sequence);
+
+CREATE TABLE IF NOT EXISTS mdx.i7_index (
+  index_id VARCHAR(50) PRIMARY KEY,
+  index_sequence VARCHAR(100) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS i7_index_seq_idx ON mdx.i7_index(index_sequence);
+
 -- Virtual Panels (vpanels)
 CREATE TABLE IF NOT EXISTS mdx.vpanels (
   id           BIGSERIAL PRIMARY KEY,
@@ -1106,6 +1119,43 @@ def _seed_udi_ids(conn) -> None:
     print(f"[seed] udi_ids: upserted {len(rows)} row(s)")
 
 
+def _seed_i_index_table(conn, table_name: str, csv_name: str, seed_label: str) -> None:
+    """Seed mdx.i5_index/mdx.i7_index from local CSV if present."""
+    import csv
+    csv_path = ROOT / "7.resources" / csv_name
+    if not csv_path.exists():
+        print(f"[seed] {seed_label}: skipped (file not found: {csv_path})")
+        return
+    print(f"[seed] {seed_label}: loading from {csv_path}")
+
+    rows = []
+    with csv_path.open("r", newline="", encoding="utf-8-sig") as fh:
+        reader = csv.DictReader(fh)
+        for r in reader:
+            index_id = (r.get("Index_ID") or r.get("Index ID") or "").strip()
+            index_sequence = (r.get("Index_Sequence") or r.get("Index Sequence") or "").strip().upper()
+            if not index_id or not index_sequence:
+                continue
+            rows.append({"index_id": index_id, "index_sequence": index_sequence})
+    if not rows:
+        print(f"[seed] {seed_label}: skipped (no valid rows parsed)")
+        return
+
+    for r in rows:
+        conn.execute(
+            text(
+                f"""
+                INSERT INTO mdx.{table_name} (index_id, index_sequence)
+                VALUES (:index_id, :index_sequence)
+                ON CONFLICT (index_id)
+                DO UPDATE SET index_sequence = EXCLUDED.index_sequence
+                """
+            ),
+            r,
+        )
+    print(f"[seed] {seed_label}: upserted {len(rows)} row(s)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Initialize MarsGenLab demo database")
     parser.add_argument(
@@ -1161,6 +1211,8 @@ def main() -> None:
         _seed_epic_specimen_source(conn)
         _seed_sequencer_type(conn)
         _seed_udi_ids(conn)
+        _seed_i_index_table(conn, "i5_index", "I5_index_sequence.csv", "i5_index")
+        _seed_i_index_table(conn, "i7_index", "I7_index_sequence.csv", "i7_index")
 
         # Rebuild test dataset from a samplesheet if explicitly provided.
         # Teaching note:
