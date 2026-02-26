@@ -66,7 +66,7 @@ async def _watch_loop() -> None:
 
 def _scan_once() -> None:
     settings = get_settings()
-    grace_seconds = max(0, int(getattr(settings, "samples_watch_pipeline_grace_seconds", 180) or 180))
+    grace_seconds = max(0, int(getattr(settings, "samples_watch_pipeline_grace_seconds", 300) or 300))
 
     # 1) Fetch current job names (one SSH call). Avoid aliases; use squeue directly.
     try:
