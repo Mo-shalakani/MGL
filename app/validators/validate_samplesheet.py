@@ -8,7 +8,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Callable
 import re
-from ..vpanel_labels import base_from_allowed_panel_label, canonical_target_bed_base
+from ..vpanel_labels import (
+    base_from_allowed_panel_label,
+    canonical_target_bed_base,
+    resolve_vpanel_reference,
+)
 
 
 class SamplesheetValidator:
@@ -145,6 +149,22 @@ class SamplesheetValidator:
                 for c in candidates:
                     if c in self.vpanel_allowed_map:
                         return c
+                # Alias-aware fallback (e.g., ct_PAED_Diagnostic2 -> ct_PAED_Diagnosticv2.0)
+                ref = resolve_vpanel_reference(val)
+                if ref:
+                    alias_candidates: List[str] = [ref.name, ref.name.upper()]
+                    if ref.version:
+                        alias_candidates.extend(
+                            [
+                                f"{ref.name}v{ref.version}",
+                                f"{ref.name}V{ref.version}",
+                                f"{ref.name.upper()}v{ref.version}",
+                                f"{ref.name.upper()}V{ref.version}",
+                            ]
+                        )
+                    for c in alias_candidates:
+                        if c in self.vpanel_allowed_map:
+                            return c
                 return None
 
             if self.vpanel_allowed_map and (not special_vp) and (_resolve_key(vpanel_val) is None):

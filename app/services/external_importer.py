@@ -23,6 +23,7 @@ from sqlalchemy import text
 
 from ..config import get_settings
 from ..db import SessionLocal
+from ..vpanel_labels import preferred_vpanel_export_label
 
 
 @dataclass
@@ -64,8 +65,7 @@ def _vpanel_label(row: dict) -> str:
         else:
             label = txt or (name + ("v" + ver if ver else ""))
     label = re.sub(r"\s+", "", label)
-
-    return label
+    return preferred_vpanel_export_label(name, ver, label)
 
 
 def _somatic_panel_v3(value: str) -> Optional[str]:

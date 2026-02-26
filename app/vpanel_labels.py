@@ -15,6 +15,44 @@ from typing import Optional
 _LABEL_RE = re.compile(
     r"(?i)^(rmh200solid|rmh200|haemonc)\s*(?:v\s*([0-9]+(?:\.[0-9]+)?))?\s*$"
 )
+_GENERIC_VPANEL_RE = re.compile(
+    r"(?i)^\s*(.+?)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$"
+)
+
+
+@dataclass(frozen=True)
+class VPanelReference:
+    name: str
+    version: Optional[str]
+
+
+_SPECIAL_VPANEL_ALIASES = {
+    # Alias token -> canonical name/version + preferred export label.
+    "ct_paed_diagnostic2": {
+        "name": "ct_PAED_Diagnostic",
+        "version": "2.0",
+        "export_label": "ct_PAED_Diagnostic2",
+        "panel_base": "ct_PAED_Diagnostic",
+    },
+    "ct_paed_diagnosticv2": {
+        "name": "ct_PAED_Diagnostic",
+        "version": "2.0",
+        "export_label": "ct_PAED_Diagnostic2",
+        "panel_base": "ct_PAED_Diagnostic",
+    },
+    "ct_paed_diagnosticv2.0": {
+        "name": "ct_PAED_Diagnostic",
+        "version": "2.0",
+        "export_label": "ct_PAED_Diagnostic2",
+        "panel_base": "ct_PAED_Diagnostic",
+    },
+}
+
+
+def _norm_alias_key(raw: str | None) -> str:
+    if not raw:
+        return ""
+    return re.sub(r"\s+", "", raw).lower()
 
 
 @dataclass(frozen=True)
@@ -70,6 +108,9 @@ def canonical_target_bed_base(raw: str | None) -> Optional[str]:
     """Map target_bed values to canonical panel bases used by vpanels."""
     if not raw:
         return None
+    alias = _SPECIAL_VPANEL_ALIASES.get(_norm_alias_key(raw))
+    if alias:
+        return str(alias.get("panel_base") or alias.get("name") or "").strip() or None
     val = raw.strip()
     m = re.match(
         r"(?i)^(rmh200solid|rmh200|haemonc)\s*(?:v\s*[0-9]+(?:\.[0-9]+)?)?\s*$",
@@ -83,3 +124,34 @@ def canonical_target_bed_base(raw: str | None) -> Optional[str]:
     if base_raw == "haemonc":
         return "Haemonc"
     return None
+
+
+def resolve_vpanel_reference(raw: str | None) -> Optional[VPanelReference]:
+    """Resolve a free-text vpanel reference into canonical name/version."""
+    if not raw:
+        return None
+    txt = raw.strip()
+    if not txt:
+        return None
+    alias = _SPECIAL_VPANEL_ALIASES.get(_norm_alias_key(txt))
+    if alias:
+        return VPanelReference(
+            name=str(alias["name"]),
+            version=str(alias["version"]),
+        )
+    m = _GENERIC_VPANEL_RE.match(txt)
+    if m:
+        return VPanelReference(name=m.group(1).strip(), version=m.group(2).strip())
+    return VPanelReference(name=txt, version=None)
+
+
+def preferred_vpanel_export_label(name: str | None, version: str | None, fallback: str) -> str:
+    """Return preferred display/export token for known panel aliases."""
+    n = (name or "").strip()
+    v = (version or "").strip()
+    for alias in _SPECIAL_VPANEL_ALIASES.values():
+        if str(alias.get("name") or "") == n and str(alias.get("version") or "") == v:
+            lbl = str(alias.get("export_label") or "").strip()
+            if lbl:
+                return lbl
+    return fallback
