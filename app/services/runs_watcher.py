@@ -5,7 +5,7 @@ Run completion watcher
 
 Teaching note:
 - A lightweight background task polls for Illumina run completion by checking
-  for an "RTAComplete.txt" sentinel in each run folder.
+  for both "CopyComplete.txt" and "RTAComplete.txt" sentinels in each run folder.
 - When a run completes and the associated pool is in 'sequencing', we import
   InterOp metrics using the same code path as the API and advance status to
   'pipeline'.
@@ -76,8 +76,9 @@ def _scan_once(root: Path) -> None:
 
     Logic:
     - Select pools with status 'sequencing' and a non-null run_folder_id.
-    - For each pool, check `<root>/<run_folder_id>/RTAComplete.txt`.
-    - If present, invoke InterOp import for that run and advance pool status.
+    - For each pool, check `<root>/<run_folder_id>/CopyComplete.txt` and
+      `<root>/<run_folder_id>/RTAComplete.txt`.
+    - If both are present, invoke InterOp import for that run and advance pool status.
 
     Idempotency:
     - The import endpoint upserts interop rows and only advances status when appropriate,
@@ -112,12 +113,19 @@ def _scan_once(root: Path) -> None:
                 # No run folder associated yet; skip
                 continue
             run_path = root / run_folder
-            marker = run_path / "RTAComplete.txt"
-            if not marker.exists():
-                log.debug("[watch] No marker for run %s (pool %s) at %s", run_folder, pool_code, marker)
+            rta_marker = run_path / "RTAComplete.txt"
+            copy_marker = run_path / "CopyComplete.txt"
+            if not (rta_marker.exists() and copy_marker.exists()):
+                log.debug(
+                    "[watch] Waiting for completion markers for run %s (pool %s): RTA=%s Copy=%s",
+                    run_folder,
+                    pool_code,
+                    str(rta_marker.exists()),
+                    str(copy_marker.exists()),
+                )
                 continue
 
-            log.info("Detected RTAComplete.txt for run %s (pool %s)", run_folder, pool_code)
+            log.info("Detected CopyComplete.txt + RTAComplete.txt for run %s (pool %s)", run_folder, pool_code)
             # Import InterOp lanes + summary and advance status to 'pipeline' using existing route logic
             try:
                 # 1) Per-lane aggregates
