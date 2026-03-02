@@ -166,6 +166,12 @@ class Settings:
     external_api_password: str = os.getenv("EXTERNAL_API_PASSWORD", "MarsGenLab2026")
     external_api_timeout_seconds: int = int(os.getenv("EXTERNAL_API_TIMEOUT_SECONDS", "20"))
     external_api_dry_run: bool = os.getenv("EXTERNAL_API_DRY_RUN", "false").lower() == "true"
+    # When true, still call external /add_new_run but append ?dry_run=true so the
+    # external API validates and rolls back server-side.
+    # Teaching note:
+    # - This is distinct from EXTERNAL_API_DRY_RUN, which keeps the call local-only
+    #   in our app and does not contact the external API at all.
+    external_api_call_with_dry_run: bool = os.getenv("EXTERNAL_API_CALL_WITH_DRY_RUN", "false").lower() == "true"
     # Constant mappings required by the external API
     germline_import_pipeline_value: str = os.getenv("GERMLINE_IMPORT_PIPELINE_VALUE", "fullanalysis")
     somatic_import_pipeline_value: str = os.getenv("SOMATIC_IMPORT_PIPELINE_VALUE", "fullanalysis")

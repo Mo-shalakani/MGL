@@ -79,6 +79,19 @@ def test_update_pool_status_rejects_unknown_status() -> None:
     assert exc.value.status_code == 422
 
 
+def test_update_pool_status_rejects_invalid_api_key() -> None:
+    db = FakePoolDB(pool_row={"id": 1, "status": "sequencing"})
+    with pytest.raises(HTTPException) as exc:
+        api_pools.update_pool_status(
+            pool_code="Pool_1",
+            body=api_pools.PoolStatusUpdate(status="failed"),
+            db=db,
+            x_api_key="wrong-key",
+        )
+    assert exc.value.status_code == 401
+    assert db.commit_calls == 0
+
+
 def test_update_pool_status_returns_404_when_pool_missing() -> None:
     db = FakePoolDB(pool_row=None)
     with pytest.raises(HTTPException) as exc:

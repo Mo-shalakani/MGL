@@ -141,3 +141,108 @@ def test_login_success_redirects_home(auth_app: FastAPI) -> None:
     assert resp.status_code == 302
     assert resp.headers["location"].endswith("/")
     assert "csrf_token=" in resp.headers.get("set-cookie", "")
+
+
+def test_login_allows_header_csrf_token(auth_app: FastAPI) -> None:
+    fake_db = FakeAuthDB(
+        login_row={
+            "id": 9,
+            "email": "user@example.com",
+            "password_hash": hash_password("correct-password"),
+        }
+    )
+
+    def _get_db() -> Generator[FakeAuthDB, None, None]:
+        yield fake_db
+
+    auth_app.dependency_overrides[auth_routes.get_db] = _get_db
+
+    with TestClient(auth_app) as client:
+        client.cookies.set("csrf_token", "cookie-token")
+        resp = client.post(
+            "/login",
+            data={"email": "user@example.com", "password": "correct-password"},
+            headers={"X-CSRF-Token": "cookie-token"},
+            follow_redirects=False,
+        )
+
+    assert resp.status_code == 302
+    assert resp.headers["location"].endswith("/")
+
+
+def test_signup_rejects_invalid_email(auth_app: FastAPI) -> None:
+    fake_db = FakeAuthDB()
+
+    def _get_db() -> Generator[FakeAuthDB, None, None]:
+        yield fake_db
+
+    auth_app.dependency_overrides[auth_routes.get_db] = _get_db
+
+    with TestClient(auth_app) as client:
+        client.cookies.set("csrf_token", "match")
+        resp = client.post(
+            "/signup",
+            data={"email": "invalid-email", "password": "long-enough", "csrf_token": "match"},
+        )
+
+    assert resp.status_code == 400
+    assert "Enter a valid email" in resp.text
+
+
+def test_signup_rejects_short_password(auth_app: FastAPI) -> None:
+    fake_db = FakeAuthDB()
+
+    def _get_db() -> Generator[FakeAuthDB, None, None]:
+        yield fake_db
+
+    auth_app.dependency_overrides[auth_routes.get_db] = _get_db
+
+    with TestClient(auth_app) as client:
+        client.cookies.set("csrf_token", "match")
+        resp = client.post(
+            "/signup",
+            data={"email": "new@example.com", "password": "123", "csrf_token": "match"},
+        )
+
+    assert resp.status_code == 400
+    assert "Password must be at least 6 characters" in resp.text
+
+
+def test_signup_rejects_duplicate_email(auth_app: FastAPI) -> None:
+    fake_db = FakeAuthDB(existing_email=True)
+
+    def _get_db() -> Generator[FakeAuthDB, None, None]:
+        yield fake_db
+
+    auth_app.dependency_overrides[auth_routes.get_db] = _get_db
+
+    with TestClient(auth_app) as client:
+        client.cookies.set("csrf_token", "match")
+        resp = client.post(
+            "/signup",
+            data={"email": "exists@example.com", "password": "long-enough", "csrf_token": "match"},
+        )
+
+    assert resp.status_code == 409
+    assert "Email already registered" in resp.text
+
+
+def test_signup_success_redirects_and_commits(auth_app: FastAPI) -> None:
+    fake_db = FakeAuthDB(existing_email=False)
+
+    def _get_db() -> Generator[FakeAuthDB, None, None]:
+        yield fake_db
+
+    auth_app.dependency_overrides[auth_routes.get_db] = _get_db
+
+    with TestClient(auth_app) as client:
+        client.cookies.set("csrf_token", "match")
+        resp = client.post(
+            "/signup",
+            data={"email": "created@example.com", "password": "long-enough", "csrf_token": "match"},
+            follow_redirects=False,
+        )
+
+    assert resp.status_code == 302
+    assert resp.headers["location"].endswith("/")
+    assert fake_db.commit_calls == 1

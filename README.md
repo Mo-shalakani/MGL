@@ -57,6 +57,24 @@ docker compose -f docker-compose.local.yml build app
 docker compose -f docker-compose.prod.yml build app
 ```
 
+### Testing
+
+Quick commands:
+
+- Unit tests (default, fast): `pytest`
+- All integration tests (local Docker Postgres): `scripts/run_local_integration_tests.sh`
+- Optional live external contract test (explicit opt-in only): see `tests/README.md`
+
+Test markers:
+
+- `integration`: real Postgres integration tests
+- `live_contract`: external system contract checks (not run by default)
+
+Documentation:
+
+- Test runbook (recommended day-to-day reference): `tests/README.md`
+- Local integration architecture and CI-forward notes: `docs/LOCAL_INTEGRATION_TESTING.md`
+
 ---
 
 ## 2) Full API Endpoint List (CLI-callable) + Examples
