@@ -100,10 +100,19 @@ class SamplesheetValidator:
         """Validate a single normalized row and return list of invalid field keys."""
         errors: List[str] = []
 
+        def _has_whitespace(val: str) -> bool:
+            return bool(re.search(r"\s", val or ""))
+
         if not self.validate_pool_id(row.get("pool_id", "")):
             errors.append("pool_id")
         if not (row.get("samp_id", "").strip()):
             errors.append("samp_id")
+        # Reject whitespace in sample identifiers/names so downstream tools that
+        # parse CSV tokens by delimiters do not receive ambiguous IDs.
+        if _has_whitespace((row.get("samp_id") or "").strip()):
+            errors.append("samp_id_spaces")
+        if _has_whitespace((row.get("samp_name") or "").strip()):
+            errors.append("samp_name_spaces")
         if row.get("samp_pair") and row.get("samp_pair") == row.get("samp_id"):
             errors.append("samp_pair")
         # Temporarily skip samp_origin validation (to be reintroduced later)
