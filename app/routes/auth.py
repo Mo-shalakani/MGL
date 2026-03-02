@@ -22,7 +22,7 @@ def login_form(request: Request, user = Depends(get_current_user)):
     # Ensure CSRF cookie exists for the login POST
     csrf_token = ensure_csrf_cookie(request)
     from ..templates import templates
-    response = templates.TemplateResponse("login.html", {"request": request, "csrf_token": csrf_token})
+    response = templates.TemplateResponse(request, "login.html", {"request": request, "csrf_token": csrf_token})
     # Expose the CSRF cookie to the browser so it can be sent back in the header
     response.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return response
@@ -52,9 +52,7 @@ def login(
     if not row or not verify_password(password, row["password_hash"]):
         from ..templates import templates
         csrf_token = ensure_csrf_cookie(request)
-        resp = templates.TemplateResponse(
-            "login.html",
-            {"request": request, "error": "Invalid credentials", "csrf_token": csrf_token},
+        resp = templates.TemplateResponse(request, "login.html", {"request": request, "error": "Invalid credentials", "csrf_token": csrf_token},
             status_code=status.HTTP_401_UNAUTHORIZED,
         )
         resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
@@ -96,9 +94,7 @@ def signup(
     if not email or "@" not in email:
         from ..templates import templates
         csrf_token = ensure_csrf_cookie(request)
-        resp = templates.TemplateResponse(
-            "login.html",
-            {"request": request, "csrf_token": csrf_token, "signup_error": "Enter a valid email"},
+        resp = templates.TemplateResponse(request, "login.html", {"request": request, "csrf_token": csrf_token, "signup_error": "Enter a valid email"},
             status_code=status.HTTP_400_BAD_REQUEST,
         )
         resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
@@ -106,9 +102,7 @@ def signup(
     if not password or len(password) < 6:
         from ..templates import templates
         csrf_token = ensure_csrf_cookie(request)
-        resp = templates.TemplateResponse(
-            "login.html",
-            {"request": request, "csrf_token": csrf_token, "signup_error": "Password must be at least 6 characters"},
+        resp = templates.TemplateResponse(request, "login.html", {"request": request, "csrf_token": csrf_token, "signup_error": "Password must be at least 6 characters"},
             status_code=status.HTTP_400_BAD_REQUEST,
         )
         resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
@@ -119,9 +113,7 @@ def signup(
     if exists:
         from ..templates import templates
         csrf_token = ensure_csrf_cookie(request)
-        resp = templates.TemplateResponse(
-            "login.html",
-            {"request": request, "csrf_token": csrf_token, "signup_error": "Email already registered"},
+        resp = templates.TemplateResponse(request, "login.html", {"request": request, "csrf_token": csrf_token, "signup_error": "Email already registered"},
             status_code=status.HTTP_409_CONFLICT,
         )
         resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")

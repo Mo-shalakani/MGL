@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import sys
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+# Keep this test unit-level and independent from optional SSH deps.
+if "paramiko" not in sys.modules:
+    sys.modules["paramiko"] = SimpleNamespace()
+
+from app.routes import api_pools
+
+
+class _MappingsResult:
+    def __init__(self, row: dict | None):
+        self._row = row
+
+    def mappings(self) -> "_MappingsResult":
+        return self
+
+    def first(self) -> dict | None:
+        return self._row
+
+
+class _DummyResult:
+    pass
+
+
+class FakePoolDB:
+    def __init__(self, *, pool_row: dict | None):
+        self.pool_row = pool_row
+        self.commit_calls = 0
+        self.sql_calls: list[str] = []
+        self.status_updates = 0
+        self.audit_inserts = 0
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        self.sql_calls.append(sql)
+
+        if "SELECT id, status::text AS status FROM mdx.pools WHERE pool_code=:c" in sql:
+            return _MappingsResult(self.pool_row)
+        if "UPDATE mdx.pools SET status = CAST(:s AS mdx.pool_status) WHERE id=:pid" in sql:
+            self.status_updates += 1
+            return _DummyResult()
+        if "INSERT INTO mdx.audit_logs" in sql:
+            self.audit_inserts += 1
+            return _DummyResult()
+
+        raise AssertionError(f"Unexpected SQL in test double: {sql}")
+
+    def commit(self) -> None:
+        self.commit_calls += 1
+
+
+@pytest.fixture(autouse=True)
+def fixed_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api_pools, "get_settings", lambda: SimpleNamespace(api_key="unit-key"))
+
+
+def test_require_api_key_rejects_wrong_value() -> None:
+    with pytest.raises(HTTPException) as exc:
+        api_pools._require_api_key("bad-key")
+    assert exc.value.status_code == 401
+    assert "Invalid API key" in str(exc.value.detail)
+
+
+def test_update_pool_status_rejects_unknown_status() -> None:
+    db = FakePoolDB(pool_row={"id": 1, "status": "sequencing"})
+    with pytest.raises(HTTPException) as exc:
+        api_pools.update_pool_status(
+            pool_code="Pool_1",
+            body=api_pools.PoolStatusUpdate(status="not-real"),
+            db=db,
+            x_api_key="unit-key",
+        )
+    assert exc.value.status_code == 422
+
+
+def test_update_pool_status_returns_404_when_pool_missing() -> None:
+    db = FakePoolDB(pool_row=None)
+    with pytest.raises(HTTPException) as exc:
+        api_pools.update_pool_status(
+            pool_code="Pool_404",
+            body=api_pools.PoolStatusUpdate(status="failed"),
+            db=db,
+            x_api_key="unit-key",
+        )
+    assert exc.value.status_code == 404
+
+
+def test_update_pool_status_blocks_invalid_transition_without_force() -> None:
+    db = FakePoolDB(pool_row={"id": 1, "status": "sequencing"})
+    with pytest.raises(HTTPException) as exc:
+        api_pools.update_pool_status(
+            pool_code="Pool_1",
+            body=api_pools.PoolStatusUpdate(status="completed", force=False),
+            db=db,
+            x_api_key="unit-key",
+        )
+    assert exc.value.status_code == 409
+    assert db.status_updates == 0
+    assert db.commit_calls == 0
+
+
+def test_update_pool_status_allows_forced_transition() -> None:
+    db = FakePoolDB(pool_row={"id": 1, "status": "sequencing"})
+    result = api_pools.update_pool_status(
+        pool_code="Pool_1",
+        body=api_pools.PoolStatusUpdate(status="completed", force=True, reason="manual override"),
+        db=db,
+        x_api_key="unit-key",
+    )
+    assert result["ok"] is True
+    assert result["status"] == "completed"
+    assert db.status_updates == 1
+    assert db.audit_inserts >= 1
+    assert db.commit_calls == 1
+
+
+def test_update_pool_status_idempotent_still_audits() -> None:
+    db = FakePoolDB(pool_row={"id": 1, "status": "failed"})
+    result = api_pools.update_pool_status(
+        pool_code="Pool_1",
+        body=api_pools.PoolStatusUpdate(status="failed"),
+        db=db,
+        x_api_key="unit-key",
+    )
+    assert result["ok"] is True
+    assert db.status_updates == 0
+    assert db.audit_inserts >= 1
+    assert db.commit_calls == 1
