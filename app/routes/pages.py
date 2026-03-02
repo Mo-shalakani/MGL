@@ -1079,7 +1079,7 @@ def process_pool(
     # Branch processing by pipeline type
     pipeline_label = (prow.get("pipeline") or "").strip()
     pl = (pipeline_label or "").lower()
-    if pl not in ("somatic", "germline", "cfdna"):
+    if pl not in ("somatic", "germline", "cfdna", "mixed"):
         # Record an audit note and return with a friendly message
         try:
             det = _json.dumps({"by": user.get("email") or "user", "pool_code": pool_code, "pipeline": pipeline_label})
@@ -1240,6 +1240,15 @@ def process_pool(
                 if settings.cfdna_import_enabled:
                     from ..services.external_importer import import_cfdna_for_pool
                     background_tasks.add_task(import_cfdna_for_pool, pool_id, pool_code, user.get("id"))
+            except Exception:
+                pass
+        elif pl == "mixed":
+            # Mixed processing performs external API export (no technical report generation).
+            try:
+                settings = get_settings()
+                if settings.mixed_import_enabled:
+                    from ..services.external_importer import import_mixed_for_pool
+                    background_tasks.add_task(import_mixed_for_pool, pool_id, pool_code, user.get("id"))
             except Exception:
                 pass
 
@@ -1832,9 +1841,10 @@ async def upload_samplesheet_root(
         raise HTTPException(status_code=403, detail="CSRF validation failed")
 
     # Validate pipeline selection.
-    # TODO: Re-enable additional pipeline types (RNA, Mixed) when those upload
-    # paths are ready for production use again.
-    allowed = {"Somatic", "Germline", "cfDNA"}
+    # Teaching note:
+    # - Mixed uploads are allowed.
+    # - Processing behavior remains controlled by downstream pool/process rules.
+    allowed = {"Somatic", "Germline", "cfDNA", "Mixed"}
     if pipeline_type not in allowed:
         from fastapi import HTTPException
         raise HTTPException(status_code=422, detail="Invalid pipeline type")
@@ -2176,6 +2186,7 @@ async def upload_samplesheet_root(
     # the two accepted bed labels in the sheet.
     is_somatic_upload = (pipeline_type or "").strip().lower() == "somatic"
     is_cfdna_upload = (pipeline_type or "").strip().lower() == "cfdna"
+    is_mixed_upload = (pipeline_type or "").strip().lower() == "mixed"
     somatic_allowed_beds = {"RMH200Solid", "Haemonc"}
     # Line numbers start at 2 (header is line 1)
     for i, rr in enumerate(rows, start=2):
@@ -2235,7 +2246,9 @@ async def upload_samplesheet_root(
         raise HTTPException(status_code=400, detail=f"No run_id values found; columns seen: {cols}")
 
     # Validate ExperimentName in RunParameters.xml matches the Pool_ID (exact)
-    # Only run for UI uploads; supports multiple run folders if present
+    # and parse RunInfo.xml read cycles for Mixed overrides.
+    # Only run for UI uploads; supports multiple run folders if present.
+    run_read_cycles_by_name: dict[str, dict[int, int]] = {}
     try:
         settings = get_settings()
         run_root = Path(settings.interop_root)
@@ -2257,6 +2270,29 @@ async def upload_samplesheet_root(
                         return txt
             return None
 
+        def _read_runinfo_cycles(run_name: str) -> tuple[dict[int, int] | None, str | None]:
+            ri = run_root / str(run_name) / "RunInfo.xml"
+            if not ri.exists():
+                return None, f"RunInfo.xml not found for run '{run_name}' at {ri}"
+            try:
+                tree = ET.parse(str(ri))
+                root = tree.getroot()
+            except Exception as e:
+                return None, f"RunInfo.xml parse failed for run '{run_name}': {e}"
+            reads: dict[int, int] = {}
+            for elem in root.iter():
+                tag = elem.tag.split("}", 1)[-1] if "}" in elem.tag else elem.tag
+                if tag.lower() != "read":
+                    continue
+                num_raw = (elem.attrib.get("Number") or "").strip()
+                cyc_raw = (elem.attrib.get("NumCycles") or "").strip()
+                if not (num_raw.isdigit() and cyc_raw.isdigit()):
+                    continue
+                reads[int(num_raw)] = int(cyc_raw)
+            if not reads:
+                return None, f"No <Read> entries found in RunInfo.xml for run '{run_name}'"
+            return reads, None
+
         for rn in run_names:
             if not rn:
                 continue
@@ -2270,8 +2306,47 @@ async def upload_samplesheet_root(
                 continue
             if exp != effective_pool_code:
                 xml_errors.append(f"Run '{rn}' ExperimentName='{exp}' does not match Pool_ID='{effective_pool_code}'")
+            if is_mixed_upload:
+                reads, runinfo_err = _read_runinfo_cycles(str(rn))
+                if runinfo_err:
+                    xml_errors.append(runinfo_err)
+                    continue
+                assert reads is not None
+                run_read_cycles_by_name[str(rn)] = reads
+                for needed in (1, 2, 3, 4):
+                    if needed not in reads:
+                        xml_errors.append(f"Run '{rn}' RunInfo.xml missing Read Number='{needed}'")
+                if reads.get(2) != 17:
+                    xml_errors.append(
+                        f"Run '{rn}' Read Number='2' NumCycles must be 17 for Mixed (found {reads.get(2)})"
+                    )
 
         if xml_errors:
+            if is_mixed_upload:
+                try:
+                    existing_pool_id = db.execute(
+                        text("SELECT id FROM mdx.pools WHERE pool_code=:c"),
+                        {"c": effective_pool_code},
+                    ).scalar()
+                    mixed_det = _json.dumps(
+                        {
+                            "by": user.get("email") or "user",
+                            "pool_code": effective_pool_code,
+                            "action": "mixed_runinfo_validation_failed",
+                            "errors": xml_errors,
+                            "runs": run_names,
+                        }
+                    )
+                    db.execute(
+                        text(
+                            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                            "VALUES (:uid, 'pool', :eid, 'upload_mixed_runinfo_error', CAST(:det AS jsonb))"
+                        ),
+                        {"uid": user.get("id"), "eid": int(existing_pool_id or 0), "det": mixed_det},
+                    )
+                    db.commit()
+                except Exception:
+                    db.rollback()
             # Re-render home with an error popup and keep Upload tab selected
             sql = (
                 """
@@ -2651,8 +2726,9 @@ async def upload_samplesheet_root(
         rows_for_demux = db.execute(
             text(
                 """
-                SELECT s.id, s.molecular_sample_id, s.ngs_sample_name, s.metadata
+                SELECT s.id, s.molecular_sample_id, s.ngs_sample_name, s.metadata, r.run_name
                 FROM mdx.samples s
+                LEFT JOIN mdx.runs r ON r.id = s.run_id
                 WHERE s.pool_id = :pid
                 ORDER BY s.id
                 """
@@ -2693,11 +2769,70 @@ async def upload_samplesheet_root(
                     "sample_id": sid,
                     "index": _meta_value(md, "index"),
                     "index2": _meta_value(md, "index2"),
+                    "index_id": _meta_value(md, "index_id"),
+                    "umi": _meta_value(md, "umi"),
+                    "run_name": str(rec.get("run_name") or ""),
                     # lane metadata is stored now for future lane-aware demultiplex output.
                     "lane_specific": bool(md.get("lane_specific")),
                     "lanes": (md.get("lanes") if isinstance(md.get("lanes"), list) else []),
                 }
             )
+
+        def _normalize_lane_value(v: object) -> str:
+            try:
+                if isinstance(v, int):
+                    return str(v)
+                txt = str(v or "").strip()
+                if not txt:
+                    return ""
+                up = txt.upper()
+                if up.startswith("L") and up[1:].isdigit():
+                    return up[1:]
+                if txt.isdigit():
+                    return txt
+            except Exception:
+                return ""
+            return ""
+
+        def _resolve_override_cycles(rr: dict[str, object]) -> str:
+            # Mixed override cycles are derived from RunInfo.xml:
+            # Y<read1>;I8(U9|N9);I<read3>;Y<read4>
+            # Upload-time validation enforces read2 == 17 for mixed.
+            default_cycles = "Y151;I8N9;I8;Y151"
+            run_name = str(rr.get("run_name") or "").strip()
+            run_reads = run_read_cycles_by_name.get(run_name, {})
+            r1 = int(run_reads.get(1, 151))
+            r3 = int(run_reads.get(3, 8))
+            r4 = int(run_reads.get(4, r1))
+            umi_val = str(rr.get("umi") or "").strip().upper()
+            index_id_val = str(rr.get("index_id") or "").strip().upper()
+            if "IDT" in umi_val and "UMI" in index_id_val:
+                i1_token = "I8U9"
+            else:
+                i1_token = "I8N9"
+            try:
+                return f"Y{r1};{i1_token};I{r3};Y{r4}"
+            except Exception:
+                return default_cycles
+
+        def _expand_demux_rows(records: list[dict[str, object]]) -> tuple[list[list[str]], bool]:
+            out_rows: list[list[str]] = []
+            include_lane_col = False
+            for rr in records:
+                sample_id = str(rr.get("sample_id") or "")
+                index = str(rr.get("index") or "")
+                index2 = str(rr.get("index2") or "")
+                override_cycles = _resolve_override_cycles(rr)
+                lane_vals_raw = rr.get("lanes") if isinstance(rr.get("lanes"), list) else []
+                lane_vals = [lv for lv in (_normalize_lane_value(x) for x in lane_vals_raw) if lv]
+                lane_vals = sorted(set(lane_vals), key=lambda x: int(x) if x.isdigit() else x)
+                if lane_vals:
+                    include_lane_col = True
+                    for lane in lane_vals:
+                        out_rows.append([sample_id, index, index2, override_cycles, lane])
+                else:
+                    out_rows.append([sample_id, index, index2, override_cycles, ""])
+            return out_rows, include_lane_col
 
         def _write_standard_demultiplex_csv(path: Path) -> None:
             with path.open("w", newline="", encoding="utf-8") as fh:
@@ -2709,13 +2844,11 @@ async def upload_samplesheet_root(
                 fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
                 fh.write("[BCLConvert_Data]\n")
                 fh.write("Sample_ID,index,index2\n")
-                _wr = csv.writer(fh)
                 for rr in demux_records:
-                    _wr.writerow([rr.get("sample_id") or "", rr.get("index") or "", rr.get("index2") or ""])
+                    fh.write(f"{rr.get('sample_id') or ''},{rr.get('index') or ''},{rr.get('index2') or ''}\n")
 
         def _write_cfdna_demultiplex_csv(path: Path) -> None:
             # cfDNA-specific demultiplex structure.
-            # TODO: make OverrideCycles configurable from UI/API (currently fixed default).
             override_cycles_default = "Y101;I8U9;I8;Y101"
             with path.open("w", newline="", encoding="utf-8") as fh:
                 # Keep explicit row text so OverrideCycles stays unquoted.
@@ -2728,10 +2861,35 @@ async def upload_samplesheet_root(
                 fh.write("[BCLConvert_Data],,,\n")
                 fh.write("Sample_ID,index,index2,OverrideCycles\n")
                 for rr in demux_records:
-                    fh.write(f"{rr.get('sample_id') or ''},{rr.get('index') or ''},{rr.get('index2') or ''},{override_cycles_default}\n")
+                    fh.write(
+                        f"{rr.get('sample_id') or ''},{rr.get('index') or ''},{rr.get('index2') or ''},{override_cycles_default}\n"
+                    )
 
-        if (pipeline_type or "").strip().lower() == "cfdna":
+        def _write_mixed_demultiplex_csv(path: Path) -> None:
+            rows_out, include_lane = _expand_demux_rows(demux_records)
+            with path.open("w", newline="", encoding="utf-8") as fh:
+                fh.write("[Header]\n")
+                fh.write("FileFormatVersion,2\n")
+                fh.write("[BCLConvert_Settings]\n")
+                fh.write("AdapterBehavior,trim\n")
+                fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
+                fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT\n")
+                fh.write("[BCLConvert_Data]\n")
+                if include_lane:
+                    fh.write("Sample_ID,index,index2,OverrideCycles,lane\n")
+                else:
+                    fh.write("Sample_ID,index,index2,OverrideCycles\n")
+                for row_out in rows_out:
+                    if include_lane:
+                        fh.write(",".join(row_out) + "\n")
+                    else:
+                        fh.write(",".join(row_out[:4]) + "\n")
+
+        pipeline_lc = (pipeline_type or "").strip().lower()
+        if pipeline_lc == "cfdna":
             _write_cfdna_demultiplex_csv(dm_path)
+        elif pipeline_lc == "mixed":
+            _write_mixed_demultiplex_csv(dm_path)
         else:
             _write_standard_demultiplex_csv(dm_path)
 

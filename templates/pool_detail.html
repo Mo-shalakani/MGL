@@ -13,11 +13,11 @@
       from the card body content (tables/forms). This is a pure presentation change.
   #}
   {% set header_actions_html %}
-    {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline','cfdna']) %}
+    {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline','cfdna','mixed']) %}
       {{ mdui.md_button("Process Pool", variant="filled", size="md", type="button", attrs="onclick=\"document.getElementById('confirm-box').style.display='block';\"") }}
     {% else %}
-      {% if not pool.pipeline or (pool.pipeline|lower not in ['somatic','germline','cfdna']) %}
-        {{ mdui.md_button("Process Pool", variant="filled", size="md", type="button", attrs='disabled title=\"Only available for Somatic, Germline, or cfDNA pools\"') }}
+      {% if not pool.pipeline or (pool.pipeline|lower not in ['somatic','germline','cfdna','mixed']) %}
+        {{ mdui.md_button("Process Pool", variant="filled", size="md", type="button", attrs='disabled title=\"Only available for Somatic, Germline, cfDNA, or Mixed pools\"') }}
       {% else %}
         {{ mdui.md_button("Process Pool", variant="filled", size="md", type="button", attrs='disabled title=\"Available when pool is Completed\"') }}
       {% endif %}
