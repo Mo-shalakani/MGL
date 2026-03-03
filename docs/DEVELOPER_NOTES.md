@@ -2,7 +2,7 @@ MarsGenLab — Developer Notes (Scaffold)
 
 Goals
 - Keep database objects in a separate `mdx` schema.
-- Manage schema via `scripts/init_db.py` (idempotent); no migration tool in use.
+- Manage schema bootstrap via `scripts/init_db.py` (idempotent) and forward data/schema changes via Alembic revisions.
 - Prefer optimistic concurrency on mutable entities (`samples.updated_at`).
 - Centralize observability/audit via `audit_logs`.
 
@@ -38,5 +38,8 @@ Security Baseline
 - Password hashing: argon2 (preferred) or bcrypt; never store plaintext.
 
 Schema Changes
-- For now, evolve schema by editing `scripts/init_db.py` and re-running with `--reset` (destructive) in dev, or creating additive, idempotent blocks.
-- When/if migrations are needed, introduce a tool then; keep SQL objects schema-qualified under `mdx`.
+- Use `scripts/init_db.py` for fresh/bootstrap setup and destructive local resets.
+- Use Alembic for forward changes in ordered revisions:
+  - `alembic/versions/20260303_0001_baseline.py` = baseline stamp for restored DBs.
+  - `alembic/versions/20260303_0002_sync_vpanels_from_csv.py` = safe `vpanels` sync workflow.
+- Keep SQL objects schema-qualified under `mdx`.

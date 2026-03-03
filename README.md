@@ -491,8 +491,30 @@ docker compose -f docker-compose.prod.yml exec db \
   pg_restore -U mdx -d mdx --clean --if-exists /tmp/mdx.dump
 ```
 
+### Alembic Migration Workflow (Local)
+We keep `scripts/init_db.py` for bootstrap/reset and use Alembic for ordered forward migrations.
+
+1. Restore a safe DB snapshot (example dump from `7.resources/pg_dumpall_2026-02-27_0800.sql.gz`).
+2. Stamp baseline revision:
+```bash
+alembic stamp 20260303_0001
+```
+3. Apply migrations:
+```bash
+alembic upgrade head
+```
+
+`20260303_0002_sync_vpanels_from_csv` behavior:
+- Reads `7.resources/vpanels.csv`.
+- Discovers active master rows for `RMH200Solid` and `Haemonc` from `mdx.vpanels`.
+- Attempts both variants for each CSV row; skips variants when genes are missing from the master gene list.
+- Resets VAF by panel type (`0.03` RMH200Solid, `0.01` Haemonc).
+- Deactivates DB rows not present in the desired CSV-derived set.
+- Attempts `samples.vpanel_id` remaps to active replacements when unambiguous; otherwise keeps existing inactive links.
+- Writes audit entries and a migration report JSON under `001.reports/` (or `VPANEL_MIGRATION_REPORT_DIR` if set).
+
 ### Known Architecture Notes
-- Schema management is currently script-based (`scripts/init_db.py`), not Alembic migrations.
+- Bootstrap is script-based (`scripts/init_db.py`); forward migrations are Alembic-managed.
 - For live environments, apply schema changes cautiously and test on staging first.
 - If you edit scripts used in containers, rebuild image before running them.
 
