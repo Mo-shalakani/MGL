@@ -337,9 +337,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
     # Ensure CSRF for upload form on this page
     csrf_token = ensure_csrf_cookie(request)
     msg = request.query_params.get("msg")
-    resp = templates.TemplateResponse(
-        "home.html",
-        {
+    resp = templates.TemplateResponse(request, "home.html", {
             "request": request,
             "user": user,
             "pools": pools,
@@ -537,9 +535,7 @@ def create_vpanel(
             except Exception:
                 pools = []
             csrf = ensure_csrf_cookie(request)
-            resp = templates.TemplateResponse(
-                "home.html",
-                {
+            resp = templates.TemplateResponse(request, "home.html", {
                     "request": request,
                     "user": user,
                     "pools": pools,
@@ -924,9 +920,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     csrf_token = ensure_csrf_cookie(request)
     # Optional message
     msg = request.query_params.get("msg")
-    resp = templates.TemplateResponse(
-        "pool_detail.html",
-        {
+    resp = templates.TemplateResponse(request, "pool_detail.html", {
             "request": request,
             "user": user,
             "pool": dict(pool_row),
@@ -1540,9 +1534,7 @@ def sample_detail(sample_id: int, request: Request, user = Depends(require_auth)
 
     # Ensure CSRF available for inline forms on this page
     csrf_token = ensure_csrf_cookie(request)
-    resp = templates.TemplateResponse(
-        "sample_detail.html",
-        {
+    resp = templates.TemplateResponse(request, "sample_detail.html", {
             "request": request,
             "user": user,
             "sample": dict(row),
@@ -1694,9 +1686,7 @@ def db_explorer(request: Request, user = Depends(require_auth), db: Session = De
             """
         )
     ).mappings().all()
-    return templates.TemplateResponse(
-        "db_explorer.html",
-        {"request": request, "user": user, "tables": [dict(t) for t in tables], "results": None, "error": None},
+    return templates.TemplateResponse(request, "db_explorer.html", {"request": request, "user": user, "tables": [dict(t) for t in tables], "results": None, "error": None},
     )
 
 
@@ -1729,9 +1719,7 @@ def db_table_detail(table: str, request: Request, user = Depends(require_auth), 
         text("SELECT table_name, table_type FROM information_schema.tables WHERE table_schema='mdx' ORDER BY table_name")
     ).mappings().all()
 
-    return templates.TemplateResponse(
-        "db_explorer.html",
-        {
+    return templates.TemplateResponse(request, "db_explorer.html", {
             "request": request,
             "user": user,
             "tables": [dict(t) for t in tables],
@@ -1788,9 +1776,7 @@ def db_run_query(
         text("SELECT table_name, table_type FROM information_schema.tables WHERE table_schema='mdx' ORDER BY table_name")
     ).mappings().all()
 
-    return templates.TemplateResponse(
-        "db_explorer.html",
-        {
+    return templates.TemplateResponse(request, "db_explorer.html", {
             "request": request,
             "user": user,
             "tables": [dict(t) for t in tables],
@@ -1912,9 +1898,7 @@ async def upload_samplesheet_root(
         p_rows = db.execute(text(sql))
         pools = [dict(r._mapping) for r in p_rows]
         csrf = ensure_csrf_cookie(request)
-        resp = templates.TemplateResponse(
-            "home.html",
-            {
+        resp = templates.TemplateResponse(request, "home.html", {
                 "request": request,
                 "user": user,
                 "pools": pools,
@@ -2007,9 +1991,7 @@ async def upload_samplesheet_root(
                 p_rows = db.execute(text(sql))
                 pools = [dict(r._mapping) for r in p_rows]
                 csrf = ensure_csrf_cookie(request)
-                resp = templates.TemplateResponse(
-                    "home.html",
-                    {
+                resp = templates.TemplateResponse(request, "home.html", {
                         "request": request,
                         "user": user,
                         "pools": pools,
@@ -2220,9 +2202,7 @@ async def upload_samplesheet_root(
         p_rows = db.execute(text(sql))
         pools = [dict(r._mapping) for r in p_rows]
         csrf = ensure_csrf_cookie(request)
-        resp = templates.TemplateResponse(
-            "home.html",
-            {
+        resp = templates.TemplateResponse(request, "home.html", {
                 "request": request,
                 "user": user,
                 "pools": pools,
@@ -2361,9 +2341,7 @@ async def upload_samplesheet_root(
             p_rows = db.execute(text(sql))
             pools = [dict(r._mapping) for r in p_rows]
             csrf = ensure_csrf_cookie(request)
-            resp = templates.TemplateResponse(
-                "home.html",
-                {
+            resp = templates.TemplateResponse(request, "home.html", {
                     "request": request,
                     "user": user,
                     "pools": pools,
@@ -2405,9 +2383,7 @@ async def upload_samplesheet_root(
             p_rows = db.execute(text(sql))
             pools = [dict(r._mapping) for r in p_rows]
             csrf = ensure_csrf_cookie(request)
-            resp = templates.TemplateResponse(
-                "home.html",
-                {
+            resp = templates.TemplateResponse(request, "home.html", {
                     "request": request,
                     "user": user,
                     "pools": pools,
@@ -2448,9 +2424,7 @@ async def upload_samplesheet_root(
         pools = [dict(r._mapping) for r in p_rows]
         csrf = ensure_csrf_cookie(request)
         err_msg = f"Failed to write samplesheet artifact for {effective_pool_code}: {e}"
-        resp = templates.TemplateResponse(
-            "home.html",
-            {
+        resp = templates.TemplateResponse(request, "home.html", {
                 "request": request,
                 "user": user,
                 "pools": pools,

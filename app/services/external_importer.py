@@ -139,6 +139,7 @@ def _import_pool_for_external(
 
     with SessionLocal() as db:
         is_somatic_import = action_prefix == "somatic"
+        server_dry_run = bool(getattr(settings, "external_api_call_with_dry_run", False))
         # Load run (most recent for this pool)
         run = db.execute(
             text(
@@ -288,7 +289,7 @@ def _import_pool_for_external(
             pass
 
         # Dry-run: write JSON to file and audit
-        if settings.external_api_dry_run:
+        if settings.external_api_dry_run and not server_dry_run:
             det = json.dumps({
                 "action": f"{action_prefix}_import_dry_run",
                 "pool_code": pool_code,
@@ -316,11 +317,17 @@ def _import_pool_for_external(
         if token:
             headers["Authorization"] = f"Bearer {token}"
         url = settings.external_api_base_url.rstrip("/") + "/add_new_run"
-        resp = requests.post(url, headers=headers, json=req_body, timeout=settings.external_api_timeout_seconds)
+        resp = requests.post(
+            url,
+            headers=headers,
+            json=req_body,
+            params={"dry_run": "true" if server_dry_run else "false"},
+            timeout=settings.external_api_timeout_seconds,
+        )
         # External API contract:
         # - 200 => dry_run validated and rolled back
         # - 201 => committed
-        accepted_statuses = {200, 201}
+        accepted_statuses = {200} if server_dry_run else {200, 201}
         ok = resp.status_code in accepted_statuses
         mode = "dry_run" if resp.status_code == 200 else ("committed" if resp.status_code == 201 else "unexpected_status")
         external_run_id: Optional[str] = None
@@ -369,6 +376,7 @@ def _import_pool_for_external(
             "status": resp.status_code,
             "status_mode": mode,
             "accepted_statuses": sorted(accepted_statuses),
+            "request_dry_run": server_dry_run,
             "external_run_id": external_run_id,
             "sample_ids": external_sample_ids,
             "sample_panel_pair_ids": external_sample_panel_pair_ids,
