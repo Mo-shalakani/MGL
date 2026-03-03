@@ -318,30 +318,12 @@ def upgrade() -> None:
         updated.append(details)
         _insert_audit(bind, entity_type="panel", entity_id=int(existing["id"]), action="vpanel_update", details=details)
 
+    # Non-destructive sync rule:
+    # If an existing vpanel is not represented in the CSV-derived desired set,
+    # leave it untouched (no deactivate/delete). This keeps master rows and any
+    # historical/manual records stable unless explicitly changed by CSV content.
     deactivated = report["deactivated"]
     assert isinstance(deactivated, list)
-    deactivated_rows: list[dict] = []
-
-    for key, existing in existing_by_key.items():
-        if key in desired_keys:
-            continue
-        if not bool(existing.get("active")):
-            continue
-
-        bind.execute(
-            text("UPDATE mdx.vpanels SET active = FALSE WHERE id = :id"),
-            {"id": int(existing["id"])},
-        )
-        details = {
-            "id": int(existing["id"]),
-            "name": existing["name"],
-            "version": existing["version"],
-            "panel_label": existing["panel_label"],
-            "reason": "missing_from_csv_or_skipped",
-        }
-        deactivated.append(details)
-        deactivated_rows.append(dict(existing))
-        _insert_audit(bind, entity_type="panel", entity_id=int(existing["id"]), action="vpanel_deactivate", details=details)
 
     # Safety-first rule:
     # Keep historical sample links untouched, even when a vpanel is deactivated.
