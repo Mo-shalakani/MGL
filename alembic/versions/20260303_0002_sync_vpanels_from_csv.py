@@ -365,7 +365,7 @@ def upgrade() -> None:
         if not report_dir.is_absolute():
             report_dir = repo_root / report_dir
     else:
-        report_dir = repo_root / "7.resources"
+        report_dir = repo_root / "001.reports"
     report_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     report_path = report_dir / f"vpanels_migration_{stamp}.json"
