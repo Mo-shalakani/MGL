@@ -358,7 +358,14 @@ def upgrade() -> None:
     }
     report["summary"] = summary
 
-    report_dir = Path(os.getenv("VPANEL_MIGRATION_REPORT_DIR", "001.reports"))
+    repo_root = Path(__file__).resolve().parents[2]
+    report_dir_env = os.getenv("VPANEL_MIGRATION_REPORT_DIR", "")
+    if report_dir_env:
+        report_dir = Path(report_dir_env)
+        if not report_dir.is_absolute():
+            report_dir = repo_root / report_dir
+    else:
+        report_dir = repo_root / "7.resources"
     report_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     report_path = report_dir / f"vpanels_migration_{stamp}.json"
