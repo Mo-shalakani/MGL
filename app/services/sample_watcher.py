@@ -68,26 +68,27 @@ def _scan_once() -> None:
     settings = get_settings()
     grace_seconds = max(0, int(getattr(settings, "samples_watch_pipeline_grace_seconds", 300) or 300))
 
-    # 1) Fetch current job names (one SSH call). Avoid aliases; use squeue directly.
-    try:
-        res = remote_exec('squeue -h -o %j')
-    except RemoteSubmitError as e:
-        log.warning("Sample watcher: remote unavailable: %s", e)
-        return
-
-    if not res.get("ok"):
-        log.debug("Sample watcher: remote not enabled/misconfigured: %s", res)
-        return
-    jobs_stdout = (res.get("stdout") or "")
-
     # 2) For pools in 'pipeline', find processing samples and mark complete when absent
     db = SessionLocal()
+    lock_acquired = False
     try:
         # Leader lock: only one worker should run the watcher loop at a time.
         # Advisory locks are process-scoped and auto-release on connection close.
         got_lock = db.execute(text("SELECT pg_try_advisory_lock(982343)")).scalar()
         if not got_lock:
             return
+        lock_acquired = True
+
+        # Only the lock owner should perform remote queue polling.
+        try:
+            res = remote_exec('squeue -h -o %j')
+        except RemoteSubmitError as e:
+            log.warning("Sample watcher: remote unavailable: %s", e)
+            return
+        if not res.get("ok"):
+            log.debug("Sample watcher: remote not enabled/misconfigured: %s", res)
+            return
+        jobs_stdout = (res.get("stdout") or "")
 
         pools = db.execute(
             text(
@@ -158,13 +159,19 @@ def _scan_once() -> None:
                 # Not robust substring matching; improved later with job naming API posts
                 present = sid_label and (sid_label in jobs_stdout)
                 if not present:
-                    # Mark complete and stamp completed_at
-                    db.execute(
+                    # Mark complete and stamp completed_at.
+                    # Guard with status='processing' so this transition is idempotent
+                    # even if multiple watcher workers race.
+                    updated = db.execute(
                         text(
-                            "UPDATE mdx.samples SET status='complete'::mdx.sample_status, completed_at = NOW() WHERE id = :sid"
+                            "UPDATE mdx.samples "
+                            "SET status='complete'::mdx.sample_status, completed_at = NOW() "
+                            "WHERE id = :sid AND status='processing'::mdx.sample_status"
                         ),
                         {"sid": int(r["id"])},
                     )
+                    if updated.rowcount == 0:
+                        continue
                     try:
                         det = {
                             "action": "sample_complete",
@@ -184,8 +191,14 @@ def _scan_once() -> None:
                         pass
             db.commit()
     finally:
-        try:
-            db.execute(text("SELECT pg_advisory_unlock(982343)"))
-        except Exception:
-            pass
+        if lock_acquired:
+            try:
+                # Clear failed transaction state before unlock attempt.
+                db.rollback()
+            except Exception:
+                pass
+            try:
+                db.execute(text("SELECT pg_advisory_unlock(982343)"))
+            except Exception:
+                log.exception("Sample watcher: failed to release advisory lock")
         db.close()

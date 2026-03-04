@@ -87,12 +87,14 @@ def _scan_once(root: Path) -> None:
     settings = get_settings()
     # Use a short-lived session for this scan
     db = SessionLocal()
+    lock_acquired = False
     try:
         # Leader lock: only one worker should run the watcher loop at a time.
         # Advisory locks are process-scoped and auto-release on connection close.
         got_lock = db.execute(text("SELECT pg_try_advisory_lock(982341)")).scalar()
         if not got_lock:
             return
+        lock_acquired = True
 
         rows = db.execute(
             text(
@@ -165,8 +167,14 @@ def _scan_once(root: Path) -> None:
                 db.rollback()
                 log.exception("Interop import failed for run %s (pool %s)", run_folder, pool_code)
     finally:
-        try:
-            db.execute(text("SELECT pg_advisory_unlock(982341)"))
-        except Exception:
-            pass
+        if lock_acquired:
+            try:
+                # Clear failed transaction state before unlock attempt.
+                db.rollback()
+            except Exception:
+                pass
+            try:
+                db.execute(text("SELECT pg_advisory_unlock(982341)"))
+            except Exception:
+                log.exception("Runs watcher: failed to release advisory lock")
         db.close()

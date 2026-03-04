@@ -66,26 +66,28 @@ async def _watch_loop() -> None:
 def _scan_once() -> None:
     settings = get_settings()
 
-    # 1) Fetch current job names once.
-    try:
-        res = remote_exec('squeue -h -o %j')
-    except RemoteSubmitError as e:
-        log.warning("Pipeline watcher: remote unavailable: %s", e)
-        return
-    if not res.get("ok"):
-        log.debug("Pipeline watcher: remote not enabled or not configured: %s", res)
-        return
-    jobs_stdout = (res.get("stdout") or "")
-
     # 2) For each pool in 'pipeline': if all samples complete and no pool job present,
     #    import MultiQC+coverage and advance.
     db = SessionLocal()
+    lock_acquired = False
     try:
         # Leader lock: only one worker should run the watcher loop at a time.
         # Advisory locks are process-scoped and auto-release on connection close.
         got_lock = db.execute(text("SELECT pg_try_advisory_lock(982342)")).scalar()
         if not got_lock:
             return
+        lock_acquired = True
+
+        # Only the lock owner should perform remote queue polling.
+        try:
+            res = remote_exec('squeue -h -o %j')
+        except RemoteSubmitError as e:
+            log.warning("Pipeline watcher: remote unavailable: %s", e)
+            return
+        if not res.get("ok"):
+            log.debug("Pipeline watcher: remote not enabled or not configured: %s", res)
+            return
+        jobs_stdout = (res.get("stdout") or "")
 
         rows = db.execute(text("SELECT id, pool_code, pipeline FROM mdx.pools WHERE status = 'pipeline'::mdx.pool_status")).mappings().all()
         if not rows:
@@ -201,8 +203,14 @@ def _scan_once() -> None:
                 db.rollback()
                 log.exception("Pool %s: submission/import step failed", pool_code)
     finally:
-        try:
-            db.execute(text("SELECT pg_advisory_unlock(982342)"))
-        except Exception:
-            pass
+        if lock_acquired:
+            try:
+                # Clear failed transaction state before unlock attempt.
+                db.rollback()
+            except Exception:
+                pass
+            try:
+                db.execute(text("SELECT pg_advisory_unlock(982342)"))
+            except Exception:
+                log.exception("Pipeline watcher: failed to release advisory lock")
         db.close()
