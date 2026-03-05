@@ -10,6 +10,7 @@ Usage:
 Behavior:
 - Connects to the MarsGenLab database using DATABASE_URL.
 - Selects samples in the pool marked as "technical" (samples.external = TRUE).
+- Fetches per-sample VAF from mdx.vpanels and passes it to the renderer.
 - For each sample, derives identifiers and invokes:
 
     apptainer exec -B /mnt/:/mnt/ \
@@ -20,6 +21,7 @@ Behavior:
       --pool <POOL> \
       --panel <PANEL> \
       --vpanel <VPANEL> \
+      --vaf_filter <VAF_FILTER> \
       --genome <GENOME> \
       --filename <SAMP_ID>
 
@@ -121,7 +123,8 @@ def main():
     sql = (
         """
         SELECT s.id, s.molecular_sample_id, s.ngs_sample_name, s.target_bed,
-               s.vpanel AS vpanel_text, s.vpanel_id, vp.name AS vp_name, vp.version AS vp_version
+               s.vpanel AS vpanel_text, s.vpanel_id, vp.name AS vp_name, vp.version AS vp_version,
+               vp.vaf AS vp_vaf
         FROM mdx.samples s
         LEFT JOIN mdx.vpanels vp ON vp.id = s.vpanel_id
         JOIN mdx.pools p ON p.id = s.pool_id
@@ -177,6 +180,15 @@ def main():
         label = re.sub(r"\s+", "", label)
         return label
 
+    def vaf_filter_value(r):
+        # Teaching note: vaf is stored as NUMERIC in PostgreSQL and may come back
+        # as Decimal; convert to a plain decimal string for CLI argument passing.
+        raw = r.get("vp_vaf")
+        if raw is None:
+            return None
+        s = str(raw).strip()
+        return s or None
+
     ok = 0
     fail = 0
     results = []
@@ -184,6 +196,28 @@ def main():
         sid = choose_sid(r)
         panel = (r.get("target_bed") or "").strip()
         vpanel = vpanel_label(r)
+        vaf_filter = vaf_filter_value(r)
+        if vaf_filter is None:
+            fail += 1
+            sys.stderr.write(
+                "[ERROR] {}: missing vpanel VAF (sample.vpanel_id={})\n".format(
+                    sid, r.get("vpanel_id")
+                )
+            )
+            results.append(
+                {
+                    "sample": sid,
+                    "panel": panel,
+                    "vpanel": vpanel,
+                    "vaf_filter": None,
+                    "genome": genome,
+                    "genelist_ok": False,
+                    "returncode": 1,
+                    "stdout": "",
+                    "stderr": "MISSING_VAF",
+                }
+            )
+            continue
 
         cmd = [
             apptainer,
@@ -203,6 +237,8 @@ def main():
             panel,
             "--vpanel",
             vpanel,
+            "--vaf_filter",
+            vaf_filter,
             "--genome",
             genome,
             "--filename",
@@ -234,6 +270,7 @@ def main():
                     "sample": sid,
                     "panel": panel,
                     "vpanel": vpanel,
+                    "vaf_filter": vaf_filter,
                     "genome": genome,
                     "genelist_ok": True,
                     "returncode": rc,
@@ -251,6 +288,7 @@ def main():
                     "sample": sid,
                     "panel": panel,
                     "vpanel": vpanel,
+                    "vaf_filter": vaf_filter,
                     "genome": genome,
                     "genelist_ok": False,
                     "returncode": 1,
