@@ -23,6 +23,11 @@ class _MappingsResult:
     def first(self) -> dict | None:
         return self._row
 
+    def all(self) -> list[dict]:
+        if self._row is None:
+            return []
+        return [self._row]
+
 
 class _DummyResult:
     pass
@@ -42,6 +47,10 @@ class FakePoolDB:
 
         if "SELECT id, status::text AS status FROM mdx.pools WHERE pool_code=:c FOR UPDATE" in sql:
             return _MappingsResult(self.pool_row)
+        if "SELECT pipeline FROM mdx.pools WHERE id=:pid" in sql:
+            return _MappingsResult({"pipeline": "dragen"})
+        if "FROM mdx.samples s" in sql and "LEFT JOIN mdx.vpanels" in sql:
+            return _MappingsResult(None)
         if "UPDATE mdx.pools SET status = CAST(:s AS mdx.pool_status) WHERE id=:pid" in sql:
             self.status_updates += 1
             return _DummyResult()
@@ -165,4 +174,36 @@ def test_update_pool_status_pipeline_idempotent_does_not_resubmit(monkeypatch: p
     )
 
     assert result["ok"] is True
+    assert calls["n"] == 0
+
+
+def test_update_pool_status_skips_submit_when_pool_job_already_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakePoolDB(pool_row={"id": 1, "status": "sequencing"})
+    calls = {"n": 0}
+
+    def _fake_submit(pool_code: str, pipeline_type=None):
+        calls["n"] += 1
+        return {"ok": True}
+
+    monkeypatch.setattr(api_pools, "submit_pool_script", _fake_submit)
+    monkeypatch.setattr(api_pools, "remote_exec", lambda cmd: {"ok": True, "stdout": "Pool_1_job\nother"})
+    monkeypatch.setattr(
+        api_pools,
+        "get_settings",
+        lambda: SimpleNamespace(
+            api_key="unit-key",
+            analysis_root="/tmp/analysis",
+            report_formatter_root="/tmp/reports",
+        ),
+    )
+
+    result = api_pools.update_pool_status(
+        pool_code="Pool_1",
+        body=api_pools.PoolStatusUpdate(status="pipeline"),
+        db=db,
+        x_api_key="unit-key",
+    )
+
+    assert result["ok"] is True
+    assert result["remote_submission"]["reason"] == "job_already_running"
     assert calls["n"] == 0

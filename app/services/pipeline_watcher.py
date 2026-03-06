@@ -57,7 +57,9 @@ async def _watch_loop() -> None:
     interval = max(10, int(settings.pipeline_watch_interval_seconds or 60))
     while True:
         try:
-            _scan_once()
+            # Run blocking DB/SSH/filesystem work in a worker thread so the asyncio
+            # event loop can continue serving heartbeats and requests.
+            await asyncio.to_thread(_scan_once)
         except Exception as e:
             log.exception("Pipeline watcher iteration failed: %s", e)
         await asyncio.sleep(interval)

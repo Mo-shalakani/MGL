@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..config import get_settings
-from ..services.remote_runner import submit_pool_script, RemoteSubmitError
+from ..services.remote_runner import submit_pool_script, remote_exec, RemoteSubmitError
 from ..config import get_settings
 from pathlib import Path
 import os
@@ -93,7 +93,13 @@ def update_pool_status(
                 # Fetch pipeline type stored on the pool (used by remote wrapper)
                 prow = db.execute(text("SELECT pipeline FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).mappings().first()
                 pipeline_type = (prow.get("pipeline") if prow else None)
-                remote_submission = submit_pool_script(pool_code, pipeline_type=pipeline_type)
+                # Guard against duplicate submission when a previous worker already
+                # submitted the job but crashed/restarted before status/audit commit.
+                queue = remote_exec("squeue -h -o %j")
+                if queue.get("ok") and pool_code and (pool_code in (queue.get("stdout") or "")):
+                    remote_submission = {"ok": True, "skipped": True, "reason": "job_already_running"}
+                else:
+                    remote_submission = submit_pool_script(pool_code, pipeline_type=pipeline_type)
             except RemoteSubmitError as e:
                 remote_submission = {"ok": False, "error": str(e)}
 

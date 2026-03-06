@@ -58,7 +58,8 @@ async def _watch_loop() -> None:
     interval = max(10, int(getattr(settings, "samples_watch_interval_seconds", 60) or 60))
     while True:
         try:
-            _scan_once()
+            # Run blocking DB/SSH work in a worker thread to keep the event loop responsive.
+            await asyncio.to_thread(_scan_once)
         except Exception as e:
             log.exception("Sample watcher iteration failed: %s", e)
         await asyncio.sleep(interval)

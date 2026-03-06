@@ -65,7 +65,9 @@ async def _watch_loop() -> None:
     # Teaching note: use a simple while True + sleep loop. Keep iterations short.
     while True:
         try:
-            _scan_once(root)
+            # Run blocking DB/FS/interop work off the event loop so Uvicorn heartbeats
+            # are not starved under Gunicorn worker supervision.
+            await asyncio.to_thread(_scan_once, root)
         except Exception as e:
             log.exception("Runs watcher iteration failed: %s", e)
         await asyncio.sleep(interval)
