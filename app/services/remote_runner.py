@@ -54,7 +54,7 @@ def submit_pool_script(pool_code: str, pipeline_type: Optional[str] = None) -> d
         if pipeline_type is not None and str(pipeline_type).strip() != "":
             args.append(str(pipeline_type))
         cmd = " ".join(shlex.quote(a) for a in args)
-        stdin, stdout, stderr = ssh.exec_command(cmd, timeout=30)
+        stdin, stdout, stderr = ssh.exec_command(cmd, timeout=300)
         out = stdout.read().decode("utf-8", errors="replace").strip()
         err = stderr.read().decode("utf-8", errors="replace").strip()
         job_id: Optional[str] = None
