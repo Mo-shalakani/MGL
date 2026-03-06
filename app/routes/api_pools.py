@@ -63,8 +63,10 @@ def update_pool_status(
     if new_status not in ALLOWED_POOL_STATUSES:
         raise HTTPException(status_code=422, detail=f"Invalid status: {body.status}")
 
+    # Lock the pool row to serialize concurrent transitions. This prevents
+    # duplicate side-effects (e.g., submitting the same pipeline twice).
     row = db.execute(
-        text("SELECT id, status::text AS status FROM mdx.pools WHERE pool_code=:c"),
+        text("SELECT id, status::text AS status FROM mdx.pools WHERE pool_code=:c FOR UPDATE"),
         {"c": pool_code},
     ).mappings().first()
     if not row:

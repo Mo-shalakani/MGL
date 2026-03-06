@@ -37,13 +37,21 @@ def submit_pool_script(pool_code: str, pipeline_type: Optional[str] = None) -> d
     password = settings.remote_password
     port = settings.remote_port
     script = settings.remote_script_path
+    connect_timeout = max(1, int(getattr(settings, "remote_connect_timeout_seconds", 300) or 300))
+    command_timeout = max(1, int(getattr(settings, "remote_command_timeout_seconds", 300) or 300))
     if not host or not user or not script:
         return {"ok": False, "reason": "remote_not_configured"}
 
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     try:
-        ssh.connect(hostname=host, port=port, username=user, password=password, timeout=15)
+        ssh.connect(
+            hostname=host,
+            port=port,
+            username=user,
+            password=password,
+            timeout=connect_timeout,
+        )
     except Exception as e:
         raise RemoteSubmitError(f"SSH connect failed: {e}")
 
@@ -54,7 +62,7 @@ def submit_pool_script(pool_code: str, pipeline_type: Optional[str] = None) -> d
         if pipeline_type is not None and str(pipeline_type).strip() != "":
             args.append(str(pipeline_type))
         cmd = " ".join(shlex.quote(a) for a in args)
-        stdin, stdout, stderr = ssh.exec_command(cmd, timeout=300)
+        stdin, stdout, stderr = ssh.exec_command(cmd, timeout=command_timeout)
         out = stdout.read().decode("utf-8", errors="replace").strip()
         err = stderr.read().decode("utf-8", errors="replace").strip()
         job_id: Optional[str] = None
@@ -82,17 +90,25 @@ def remote_exec(cmd: str) -> dict:
     user = settings.remote_user
     password = settings.remote_password
     port = settings.remote_port
+    connect_timeout = max(1, int(getattr(settings, "remote_connect_timeout_seconds", 300) or 300))
+    command_timeout = max(1, int(getattr(settings, "remote_command_timeout_seconds", 300) or 300))
     if not host or not user:
         return {"ok": False, "reason": "remote_not_configured"}
 
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     try:
-        ssh.connect(hostname=host, port=port, username=user, password=password, timeout=15)
+        ssh.connect(
+            hostname=host,
+            port=port,
+            username=user,
+            password=password,
+            timeout=connect_timeout,
+        )
     except Exception as e:
         raise RemoteSubmitError(f"SSH connect failed: {e}")
     try:
-        stdin, stdout, stderr = ssh.exec_command(cmd, timeout=30)
+        stdin, stdout, stderr = ssh.exec_command(cmd, timeout=command_timeout)
         out = stdout.read().decode("utf-8", errors="replace").strip()
         err = stderr.read().decode("utf-8", errors="replace").strip()
         code = stdout.channel.recv_exit_status()
@@ -110,15 +126,24 @@ def remote_exec_on(host: str, port: int, user: str, password: str, cmd: str) -> 
     if not host or not user:
         return {"ok": False, "reason": "remote_not_configured"}
 
-    import paramiko
+    settings = get_settings()
+    connect_timeout = max(1, int(getattr(settings, "remote_connect_timeout_seconds", 300) or 300))
+    command_timeout = max(1, int(getattr(settings, "remote_command_timeout_seconds", 300) or 300))
+
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     try:
-        ssh.connect(hostname=host, port=port or 22, username=user, password=password or None, timeout=15)
+        ssh.connect(
+            hostname=host,
+            port=port or 22,
+            username=user,
+            password=password or None,
+            timeout=connect_timeout,
+        )
     except Exception as e:
         raise RemoteSubmitError(f"SSH connect failed: {e}")
     try:
-        stdin, stdout, stderr = ssh.exec_command(cmd, timeout=30)
+        stdin, stdout, stderr = ssh.exec_command(cmd, timeout=command_timeout)
         out = stdout.read().decode("utf-8", errors="replace").strip()
         err = stderr.read().decode("utf-8", errors="replace").strip()
         code = stdout.channel.recv_exit_status()

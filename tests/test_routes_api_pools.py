@@ -40,7 +40,7 @@ class FakePoolDB:
         sql = str(statement)
         self.sql_calls.append(sql)
 
-        if "SELECT id, status::text AS status FROM mdx.pools WHERE pool_code=:c" in sql:
+        if "SELECT id, status::text AS status FROM mdx.pools WHERE pool_code=:c FOR UPDATE" in sql:
             return _MappingsResult(self.pool_row)
         if "UPDATE mdx.pools SET status = CAST(:s AS mdx.pool_status) WHERE id=:pid" in sql:
             self.status_updates += 1
@@ -145,3 +145,24 @@ def test_update_pool_status_idempotent_still_audits() -> None:
     assert db.status_updates == 0
     assert db.audit_inserts >= 1
     assert db.commit_calls == 1
+
+
+def test_update_pool_status_pipeline_idempotent_does_not_resubmit(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakePoolDB(pool_row={"id": 1, "status": "pipeline"})
+    calls = {"n": 0}
+
+    def _fake_submit(pool_code: str, pipeline_type=None):
+        calls["n"] += 1
+        return {"ok": True}
+
+    monkeypatch.setattr(api_pools, "submit_pool_script", _fake_submit)
+
+    result = api_pools.update_pool_status(
+        pool_code="Pool_1",
+        body=api_pools.PoolStatusUpdate(status="pipeline"),
+        db=db,
+        x_api_key="unit-key",
+    )
+
+    assert result["ok"] is True
+    assert calls["n"] == 0
