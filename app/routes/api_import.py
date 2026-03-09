@@ -51,6 +51,32 @@ def _require_api_key(x_api_key: Optional[str]) -> None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
 
 
+def _to_num(val: Any) -> Any:
+    """Best-effort numeric coercion for QC coverage values.
+
+    Teaching note:
+    - Upstream CSVs may contain placeholders like 'NA', empty strings, or percentages.
+    - We coerce invalid/non-finite values to None so NUMERIC inserts become SQL NULL
+      instead of failing the whole pool import transaction.
+    """
+    try:
+        if isinstance(val, str):
+            v = val.strip().replace("%", "")
+            if v == "":
+                return None
+            if v.lower() in ("na", "nan", "inf", "infinity", "+inf", "+infinity", "-inf", "-infinity"):
+                return None
+            if any(ch in v for ch in (".", "e", "E")):
+                return float(v)
+            return int(v)
+        if isinstance(val, (int, float)):
+            import math
+            return val if (isinstance(val, int) or math.isfinite(val)) else None
+    except Exception:
+        return None
+    return None
+
+
 def _parse_cov_csv(path: Path) -> Optional[Dict[str, Any]]:
     import csv
     sample_name = path.name.split(".")[0]
@@ -80,9 +106,9 @@ def _parse_cov_csv(path: Path) -> Optional[Dict[str, Any]]:
         return None
     return {
         "sample_name": sample_name,
-        "aligned_bases_pct": aligned_bases_pct,
-        "avg_alignment_cov": avg_alignment_cov,
-        "aligned_reads_pct": aligned_reads_pct,
+        "aligned_bases_pct": _to_num(aligned_bases_pct),
+        "avg_alignment_cov": _to_num(avg_alignment_cov),
+        "aligned_reads_pct": _to_num(aligned_reads_pct),
     }
 
 
