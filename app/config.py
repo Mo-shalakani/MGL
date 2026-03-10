@@ -124,6 +124,15 @@ class Settings:
     # advances pools in 'pipeline' to 'completed' when no matching jobs remain.
     pipeline_watch_enabled: bool = os.getenv("PIPELINE_WATCH_ENABLED", "true").lower() == "true"
     pipeline_watch_interval_seconds: int = int(os.getenv("PIPELINE_WATCH_INTERVAL_SECONDS", "60"))
+    # Minimum seconds between MultiQC submission attempts for the same pool.
+    # Prevents duplicate submits when queue visibility lags or retries are active.
+    pipeline_watch_multiqc_retry_seconds: int = int(os.getenv("PIPELINE_WATCH_MULTIQC_RETRY_SECONDS", "600"))
+    # After a MultiQC submit, wait this long before re-evaluating import/resubmit
+    # to allow scheduler + filesystem propagation.
+    pipeline_watch_multiqc_check_seconds: int = int(os.getenv("PIPELINE_WATCH_MULTIQC_CHECK_SECONDS", "300"))
+    # Number of allowed re-submissions after the initial MultiQC submit.
+    # Example: 2 => at most 3 total submissions (1 initial + 2 retries).
+    pipeline_watch_multiqc_max_resubmits: int = int(os.getenv("PIPELINE_WATCH_MULTIQC_MAX_RESUBMITS", "2"))
 
     # Sample completion watcher (SSH squeue)
     samples_watch_enabled: bool = os.getenv("SAMPLES_WATCH_ENABLED", "true").lower() == "true"

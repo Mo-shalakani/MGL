@@ -215,26 +215,28 @@ def update_pool_status(
                 except Exception:
                     pass
 
-            # Persist a compact audit entry with a slice of stdout/stderr from the wrapper
+            # Persist a compact audit entry for pipeline submission.
+            # Teaching note:
+            # - Keep success payloads minimal to reduce audit bloat.
+            # - Include short tails only when submission failed to aid debugging.
             try:
                 if remote_submission is not None:
                     rs = remote_submission or {}
                     stdout = (rs.get("stdout") or "")
                     stderr = (rs.get("stderr") or "")
-                    def _slices(s: str) -> dict:
-                        try:
-                            n = len(s)
-                            head = s[:2048]
-                            tail = s[-2048:] if n > 2048 else ""
-                            return {"len": n, "head": head, "tail": tail}
-                        except Exception:
-                            return {"len": 0, "head": "", "tail": ""}
+                    ok = bool(rs.get("ok"))
+                    debug_payload = {
+                        "stdout_len": len(stdout),
+                        "stderr_len": len(stderr),
+                    }
+                    if not ok:
+                        debug_payload["stdout_tail"] = stdout[-512:] if stdout else ""
+                        debug_payload["stderr_tail"] = stderr[-512:] if stderr else ""
                     det = _json_dumps({
                         "action": "pipeline_submit",
-                        "ok": bool(rs.get("ok")),
+                        "ok": ok,
                         "job_id": rs.get("job_id"),
-                        "stdout": _slices(stdout),
-                        "stderr": _slices(stderr),
+                        **debug_payload,
                     })
                     db.execute(
                         text(
