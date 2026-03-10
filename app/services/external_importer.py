@@ -23,7 +23,11 @@ from sqlalchemy import text
 
 from ..config import get_settings
 from ..db import SessionLocal
-from ..vpanel_labels import preferred_vpanel_export_label
+from ..vpanel_labels import (
+    preferred_vpanel_export_label,
+    canonical_target_bed_base,
+    resolve_vpanel_reference,
+)
 
 
 @dataclass
@@ -79,6 +83,56 @@ def _somatic_panel_v3(value: str) -> Optional[str]:
         return None
     base = m.group(1).lower()
     return "RMH200Solidv3" if base == "rmh200solid" else "Haemoncv3"
+
+
+def _panel_vaf_maps(db) -> tuple[dict[str, float], dict[str, float]]:
+    """Return VAF lookups for supported panel families.
+
+    Returns:
+    - label_map: exact label key (e.g., rmh200solidv3) -> vaf
+    - base_map: latest per panel_base (RMH200Solid/Haemonc) -> vaf
+    """
+    rows = db.execute(
+        text(
+            """
+            SELECT panel_base, name, version, vaf, updated_at, id
+            FROM mdx.vpanels
+            WHERE panel_base IN ('RMH200Solid', 'Haemonc')
+            ORDER BY panel_base, version DESC NULLS LAST, updated_at DESC, id DESC
+            """
+        )
+    ).mappings().all()
+    label_map: dict[str, float] = {}
+    base_map: dict[str, float] = {}
+    for r in rows:
+        base = (r.get("panel_base") or "").strip()
+        if not base:
+            continue
+        try:
+            vaf = float(r.get("vaf"))
+        except Exception:
+            continue
+        name = (r.get("name") or "").strip().replace(" ", "")
+        ver = (r.get("version") or "").strip()
+        if name and ver:
+            label_map[f"{name}v{ver}".lower()] = vaf
+        elif name:
+            label_map[name.lower()] = vaf
+        # Ordered query gives latest first per base.
+        if base not in base_map:
+            base_map[base] = vaf
+    return label_map, base_map
+
+
+def _panel_label_key(raw: str | None) -> str | None:
+    ref = resolve_vpanel_reference(raw)
+    if not ref:
+        return None
+    name = (ref.name or "").strip().replace(" ", "")
+    ver = (ref.version or "").strip()
+    if not name:
+        return None
+    return f"{name}v{ver}".lower() if ver else name.lower()
 
 
 def _iso_date(date_val) -> str:
@@ -193,14 +247,17 @@ def _import_pool_for_external(
         body_samples: List[Dict[str, Any]] = []
         samples_with_vpanel = 0
         plan_samples: List[Dict[str, Any]] = []
+        panel_label_vaf_map, panel_base_vaf_map = _panel_vaf_maps(db)
         for r in rows:
             sid = _choose_sample_id(r)
             vlabel = _vpanel_label(r)
             target_bed = (r.get("target_bed") or "").strip()
+            panel_base = canonical_target_bed_base(target_bed)
             # Somatic-only normalization rule requested by operations:
             # - Normalize target_bed independently from the target_bed value.
             # - Normalize vpanel only when the original vpanel itself indicates
             #   RMH200Solid/Haemonc.
+            forced_bed = None
             if is_somatic_import:
                 forced_bed = _somatic_panel_v3(target_bed)
                 if forced_bed:
@@ -208,6 +265,12 @@ def _import_pool_for_external(
                 forced_vpanel = _somatic_panel_v3(vlabel)
                 if forced_vpanel:
                     vlabel = forced_vpanel
+                elif forced_bed and not vlabel:
+                    # No explicit vpanel selected; align vpanel token with normalized target_bed.
+                    vlabel = forced_bed
+            if not vlabel and target_bed:
+                # Fallback label for rows with empty samples.vpanel.
+                vlabel = (target_bed or "").replace(" ", "")
             if vlabel:
                 samples_with_vpanel += 1
             plan_samples.append(
@@ -218,6 +281,27 @@ def _import_pool_for_external(
                     "target_bed": target_bed or None,
                 }
             )
+            resolved_panel_vaf = None
+            for raw_lbl in (r.get("vpanel_text"), target_bed):
+                key = _panel_label_key(raw_lbl)
+                if key and key in panel_label_vaf_map:
+                    resolved_panel_vaf = panel_label_vaf_map[key]
+                    break
+            if resolved_panel_vaf is None and panel_base and panel_base in panel_base_vaf_map:
+                resolved_panel_vaf = panel_base_vaf_map[panel_base]
+
+            min_freq_val = None
+            # For RMH200Solid/Haemonc rows without explicit vpanel_id, prefer panel VAF
+            # resolved from sample's label/target_bed metadata.
+            if (r.get("vpanel_id") is None) and (panel_base in ("RMH200Solid", "Haemonc")) and (resolved_panel_vaf is not None):
+                min_freq_val = resolved_panel_vaf
+            try:
+                if min_freq_val is None and r.get("min_freq") is not None:
+                    min_freq_val = float(r.get("min_freq"))
+            except Exception:
+                min_freq_val = None
+            if min_freq_val is None and resolved_panel_vaf is not None:
+                min_freq_val = resolved_panel_vaf
             item: Dict[str, Any] = {
                 "molecular_sample_id": sid,
                 "ngs_sample_name": r.get("ngs_sample_name") or sid,
@@ -226,7 +310,7 @@ def _import_pool_for_external(
                 "tumour_type": (r.get("tumour_type") or "0|any"),
                 "tumour_content": float(r.get("tumour_content") or 0.5),
                 "coverage": float(r.get("coverage") or 0.85),
-                "min_freq": float(r.get("min_freq") or 0.01),
+                "min_freq": float(min_freq_val if min_freq_val is not None else 0.01),
                 "min_alt": int(r.get("min_alt") or 5),
                 "CNV_threshold": 2,
                 "target_bed": target_bed or None,

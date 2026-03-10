@@ -46,6 +46,7 @@ import shlex
 import subprocess
 import sys
 import json as _json
+import re
 
 def _e(name, default=None):
     v = os.getenv(name)
@@ -135,6 +136,39 @@ def main():
 
     with engine.begin() as conn:
         rows = [dict(r._mapping) for r in conn.execute(text(sql), {"pool": pool}).all()]
+        # Fallback VAF maps for samples without vpanel_id.
+        # - label map: exact panel token (e.g. RMH200Solidv3) -> vaf
+        # - base map: latest per panel_base (RMH200Solid/Haemonc) -> vaf
+        vaf_rows = conn.execute(
+            text(
+                """
+                SELECT panel_base, name, version, vaf, updated_at, id
+                FROM mdx.vpanels
+                WHERE panel_base IN ('RMH200Solid', 'Haemonc')
+                ORDER BY panel_base, version DESC NULLS LAST, updated_at DESC, id DESC
+                """
+            )
+        ).mappings().all()
+    panel_vaf_label_map = {}
+    panel_vaf_base_map = {}
+    for vr in vaf_rows:
+        base = (vr.get("panel_base") or "").strip()
+        if not base:
+            continue
+        try:
+            sval = str(vr.get("vaf")).strip()
+            if not sval:
+                continue
+        except Exception:
+            continue
+        name = (vr.get("name") or "").strip().replace(" ", "")
+        ver = (vr.get("version") or "").strip()
+        if name and ver:
+            panel_vaf_label_map[f"{name}v{ver}".lower()] = sval
+        elif name:
+            panel_vaf_label_map[name.lower()] = sval
+        if base not in panel_vaf_base_map:
+            panel_vaf_base_map[base] = sval
 
     if not rows:
         print("No technical samples found for {}".format(pool))
@@ -159,7 +193,6 @@ def main():
         )
 
     def vpanel_label(r):
-        import re
         name = (r.get("vp_name") or "").strip()
         ver = (r.get("vp_version") or "").strip()
         txt = (r.get("vpanel_text") or "").strip()
@@ -178,16 +211,57 @@ def main():
                     label = txt
         # Remove spaces to ensure a joined piece of text
         label = re.sub(r"\s+", "", label)
+        if not label:
+            # Fallback for samples with no explicit vpanel selected.
+            label = re.sub(r"\s+", "", (r.get("target_bed") or "").strip())
         return label
+
+    def _target_bed_base(raw):
+        v = (raw or "").strip()
+        if not v:
+            return None
+        m = re.match(r"(?i)^(rmh200solid|rmh200|haemonc)\s*(?:v\s*[0-9]+(?:\.[0-9]+)?)?\s*$", v)
+        if not m:
+            return None
+        base = (m.group(1) or "").lower()
+        if base in ("rmh200solid", "rmh200"):
+            return "RMH200Solid"
+        if base == "haemonc":
+            return "Haemonc"
+        return None
+
+    def _panel_label_key(raw):
+        v = re.sub(r"\s+", "", (raw or "").strip())
+        if not v:
+            return None
+        # Normalize RMH aliases so rmh200 == rmh200solid.
+        m = re.match(r"(?i)^(rmh200solid|rmh200|haemonc)(?:v([0-9]+(?:\.[0-9]+)?))?$", v)
+        if m:
+            base = (m.group(1) or "").lower()
+            ver = (m.group(2) or "").strip()
+            name = "RMH200Solid" if base in ("rmh200solid", "rmh200") else "Haemonc"
+            return f"{name}v{ver}".lower() if ver else name.lower()
+        return v.lower()
 
     def vaf_filter_value(r):
         # Teaching note: vaf is stored as NUMERIC in PostgreSQL and may come back
         # as Decimal; convert to a plain decimal string for CLI argument passing.
         raw = r.get("vp_vaf")
-        if raw is None:
-            return None
-        s = str(raw).strip()
-        return s or None
+        if raw is not None:
+            s = str(raw).strip()
+            if s:
+                return s
+        for raw_lbl in (r.get("vpanel_text"), r.get("target_bed")):
+            key = _panel_label_key(raw_lbl)
+            if key and key in panel_vaf_label_map:
+                s = str(panel_vaf_label_map[key]).strip()
+                if s:
+                    return s
+        base = _target_bed_base(r.get("target_bed"))
+        if base and base in panel_vaf_base_map:
+            s = str(panel_vaf_base_map[base]).strip()
+            return s or None
+        return None
 
     ok = 0
     fail = 0
