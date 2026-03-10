@@ -33,7 +33,7 @@
       {{ mdui.md_link_button("fastq data", "https://marsgenreporter.icr.ac.uk/fastqs/" ~ pool.pool_code ~ "/", variant="outlined", size="md", attrs='target=\"_blank\" rel=\"noopener\" aria-label=\"Open fastq data\"') }}
       {{ mdui.md_link_button("Sulley data", "https://marsgenreporter.icr.ac.uk/sulley-data/" ~ pool.pool_code ~ "/", variant="outlined", size="md", attrs='target=\"_blank\" rel=\"noopener\" aria-label=\"Open Sulley data\"') }}
     {% endif %}
-    {% if (proc_status and proc_status|length > 0) or germline_status %}
+    {% if (proc_status and proc_status|length > 0) or germline_status or somatic_status %}
       {{ mdui.md_button("View Processing Status", variant="outlined", size="md", type="button", attrs='id=\"btn-proc-status\"') }}
     {% endif %}
   {% endset %}
@@ -284,7 +284,7 @@
         </tbody>
       </table>
       </div>
-      {% if (proc_status and proc_status|length > 0) or germline_status %}
+      {% if (proc_status and proc_status|length > 0) or germline_status or somatic_status %}
       <div id="proc-status-content" style="display:none;">
         {% if proc_status and proc_status|length > 0 %}
           {% set ns = namespace(ok=0, total=0) %}
