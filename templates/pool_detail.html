@@ -375,6 +375,16 @@
           {% elif germline_status.action == 'germline_import_dry_run' %}
             <p class="muted">Dry-run payload written. Samples with vpanel: {{ germline_status.samples_with_vpanel }}/{{ germline_status.samples }}.</p>
             <p class="muted">Request JSON: <span class="mono">{{ germline_status.file_path }}</span></p>
+          {% elif germline_status.action == 'germline_import_result' %}
+            {% if germline_status.ok %}
+              <p class="muted"><strong>Import success for {{ germline_status.samples_total or 0 }} samples.</strong></p>
+            {% else %}
+              <p class="muted"><strong>IMPORT FAILED.</strong></p>
+            {% endif %}
+          {% elif germline_status.action in ['germline_import_plan', 'germline_import_start'] %}
+            <p class="muted">Import in progress. Planned samples: {{ germline_status.samples_total or germline_status.samples or 0 }}.</p>
+          {% else %}
+            <p class="muted">Import status recorded ({{ germline_status.action or 'unknown' }}).</p>
           {% endif %}
           </section>
         {% endif %}
@@ -416,6 +426,16 @@
           {% elif somatic_status.action == 'somatic_import_dry_run' %}
             <p class="muted">Dry-run payload written. Samples with vpanel: {{ somatic_status.samples_with_vpanel }}/{{ somatic_status.samples }}.</p>
             <p class="muted">Request JSON: <span class="mono">{{ somatic_status.file_path }}</span></p>
+          {% elif somatic_status.action == 'somatic_import_result' %}
+            {% if somatic_status.ok %}
+              <p class="muted"><strong>Import success for {{ somatic_status.samples_total or 0 }} samples.</strong></p>
+            {% else %}
+              <p class="muted"><strong>IMPORT FAILED.</strong></p>
+            {% endif %}
+          {% elif somatic_status.action in ['somatic_import_plan', 'somatic_import_start'] %}
+            <p class="muted">Import in progress. Planned samples: {{ somatic_status.samples_total or somatic_status.samples or 0 }}.</p>
+          {% else %}
+            <p class="muted">Import status recorded ({{ somatic_status.action or 'unknown' }}).</p>
           {% endif %}
           </section>
         {% endif %}

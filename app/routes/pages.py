@@ -790,7 +790,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
                 SELECT action, details
                 FROM mdx.audit_logs
                 WHERE entity_type='pool' AND entity_id=:pid
-                  AND action IN ('germline_import_plan','germline_import_result','germline_import_failed_trial_lookup','germline_import_dry_run','germline_import_summary')
+                  AND action IN ('germline_import_start','germline_import_plan','germline_import_result','germline_import_failed_trial_lookup','germline_import_dry_run','germline_import_summary')
                 ORDER BY (action = 'germline_import_summary') DESC, created_at DESC
                 LIMIT 1
                 """
@@ -815,7 +815,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
                 SELECT action, details
                 FROM mdx.audit_logs
                 WHERE entity_type='pool' AND entity_id=:pid
-                  AND action IN ('somatic_import_plan','somatic_import_result','somatic_import_failed_trial_lookup','somatic_import_dry_run','somatic_import_summary')
+                  AND action IN ('somatic_import_start','somatic_import_plan','somatic_import_result','somatic_import_failed_trial_lookup','somatic_import_dry_run','somatic_import_summary')
                 ORDER BY (action = 'somatic_import_summary') DESC, created_at DESC
                 LIMIT 1
                 """
