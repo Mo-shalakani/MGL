@@ -802,7 +802,14 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             if not isinstance(det, dict):
                 import json as _j
                 det = _j.loads(det)
-            germline_status = {"action": ga.get("action"), **(det or {})}
+            # Keep DB audit action authoritative for template branching.
+            # Some details payloads also contain an "action" key (e.g. *_import_submit),
+            # which should not override the row action selected above.
+            _det = dict(det or {})
+            detail_action = _det.pop("action", None)
+            germline_status = {"action": ga.get("action"), **_det}
+            if detail_action:
+                germline_status["detail_action"] = detail_action
     except Exception:
         germline_status = None
 
@@ -827,7 +834,14 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             if not isinstance(det, dict):
                 import json as _j
                 det = _j.loads(det)
-            somatic_status = {"action": sa.get("action"), **(det or {})}
+            # Keep DB audit action authoritative for template branching.
+            # Some details payloads also contain an "action" key (e.g. *_import_submit),
+            # which should not override the row action selected above.
+            _det = dict(det or {})
+            detail_action = _det.pop("action", None)
+            somatic_status = {"action": sa.get("action"), **_det}
+            if detail_action:
+                somatic_status["detail_action"] = detail_action
     except Exception:
         somatic_status = None
 
