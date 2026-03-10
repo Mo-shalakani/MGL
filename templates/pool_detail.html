@@ -367,7 +367,6 @@
               {% else %}
                 <p class="muted"><strong>IMPORT FAILED (HTTP {{ germline_status.status }}).</strong></p>
               {% endif %}
-              <p class="muted">External Run ID: {{ germline_status.external_run_id or '—' }}</p>
             {% endif %}
             {% if germline_status.file_path %}
               <p class="muted">Request JSON: <span class="mono">{{ germline_status.file_path }}</span></p>
@@ -418,7 +417,6 @@
               {% else %}
                 <p class="muted"><strong>IMPORT FAILED (HTTP {{ somatic_status.status }}).</strong></p>
               {% endif %}
-              <p class="muted">External Run ID: {{ somatic_status.external_run_id or '—' }}</p>
             {% endif %}
             {% if somatic_status.file_path %}
               <p class="muted">Request JSON: <span class="mono">{{ somatic_status.file_path }}</span></p>
