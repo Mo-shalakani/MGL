@@ -70,10 +70,13 @@
                     <table class="table table--compact">
                       <thead>
                         <tr>
+                          <th>PF%</th>
+                          <th>% Occupied</th>
+                          <th>% Occupied Upper</th>
+                          <th>% Occupied Lower</th>
                           <th>% Q30</th>
                           <th>% Aligned</th>
                           <th>Error Rate</th>
-                          <th>Reads PF</th>
                           <th>Reads (total)</th>
                           <th>Yield (G)</th>
                           <th>Projected Yield (G)</th>
@@ -84,10 +87,13 @@
                       </thead>
                       <tbody>
                         <tr>
+                          <td>{{ (run_summary.pf_percent|float)|round(2) ~ '%' if run_summary.pf_percent is not none else '—' }}</td>
+                          <td>{{ (run_summary.percent_occupied|float)|round(2) ~ '%' if run_summary.percent_occupied is not none else '—' }}</td>
+                          <td>{{ (run_summary.percent_occupied_upper_limit|float)|round(2) ~ '%' if run_summary.percent_occupied_upper_limit is not none else '—' }}</td>
+                          <td>{{ (run_summary.percent_occupied_lower_limit|float)|round(2) ~ '%' if run_summary.percent_occupied_lower_limit is not none else '—' }}</td>
                           <td>{{ (run_summary.percent_gt_q30|float)|round(2) ~ '%' if run_summary.percent_gt_q30 is not none else '—' }}</td>
                           <td>{{ (run_summary.percent_aligned|float)|round(2) ~ '%' if run_summary.percent_aligned is not none else '—' }}</td>
                           <td>{{ (run_summary.error_rate|float)|round(3) if run_summary.error_rate is not none else '—' }}</td>
-                          <td>{{ (run_summary.reads_pf|float)|round(2) if run_summary.reads_pf is not none else '—' }}</td>
                           <td>{{ (run_summary.reads|float)|round(2) if run_summary.reads is not none else '—' }}</td>
                           <td>{{ (run_summary.yield_g|float)|round(2) if run_summary.yield_g is not none else '—' }}</td>
                           <td>{{ (run_summary.projected_yield_g|float)|round(2) if run_summary.projected_yield_g is not none else '—' }}</td>
@@ -104,6 +110,10 @@
                         <thead>
                           <tr>
                             <th>Lane</th>
+                            <th>PF%</th>
+                            <th>% Occupied</th>
+                            <th>% Occupied Upper</th>
+                            <th>% Occupied Lower</th>
                             <th>% Q30</th>
                             <th>% Aligned</th>
                             <th>Error Rate</th>
@@ -119,6 +129,10 @@
                           {% for ln in run_lanes %}
                           <tr>
                             <td>{{ ln.lane }}</td>
+                            <td>{{ (ln.pf_percent|float)|round(2) ~ '%' if ln.pf_percent is not none else '—' }}</td>
+                            <td>{{ (ln.percent_occupied|float)|round(2) ~ '%' if ln.percent_occupied is not none else '—' }}</td>
+                            <td>{{ (ln.percent_occupied_upper_limit|float)|round(2) ~ '%' if ln.percent_occupied_upper_limit is not none else '—' }}</td>
+                            <td>{{ (ln.percent_occupied_lower_limit|float)|round(2) ~ '%' if ln.percent_occupied_lower_limit is not none else '—' }}</td>
                             <td>{{ (ln.percent_gt_q30|float)|round(2) if ln.percent_gt_q30 is not none else '—' }}</td>
                             <td>{{ (ln.percent_aligned|float)|round(2) if ln.percent_aligned is not none else '—' }}</td>
                             <td>{{ (ln.error_rate|float)|round(3) if ln.error_rate is not none else '—' }}</td>

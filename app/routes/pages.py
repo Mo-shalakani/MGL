@@ -866,8 +866,8 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             text(
                 """
                 SELECT run_folder, cluster_count_pf, error_rate, first_cycle_intensity,
-                       percent_aligned, percent_gt_q30, projected_yield_g,
-                       reads, reads_pf, yield_g, created_at
+                       percent_aligned, percent_gt_q30, percent_occupied, projected_yield_g,
+                       reads, reads_pf, yield_g, extras, created_at
                 FROM mdx.interop_run_summary
                 WHERE run_folder = :rf
                 ORDER BY created_at DESC
@@ -878,6 +878,25 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
         ).mappings().first()
         if rs:
             run_summary = dict(rs)
+            rs_extras = run_summary.get("extras")
+            if not isinstance(rs_extras, dict):
+                try:
+                    rs_extras = _json.loads(rs_extras) if rs_extras else {}
+                except Exception:
+                    rs_extras = {}
+            run_summary["extras"] = rs_extras
+            pf_percent = rs_extras.get("percent_pf")
+            if pf_percent is None:
+                try:
+                    reads = float(run_summary.get("reads")) if run_summary.get("reads") is not None else None
+                    reads_pf = float(run_summary.get("reads_pf")) if run_summary.get("reads_pf") is not None else None
+                    if reads is not None and reads_pf is not None and reads > 0:
+                        pf_percent = (reads_pf / reads) * 100.0
+                except Exception:
+                    pf_percent = None
+            run_summary["pf_percent"] = pf_percent
+            run_summary["percent_occupied_lower_limit"] = rs_extras.get("percent_occupied_lower_limit")
+            run_summary["percent_occupied_upper_limit"] = rs_extras.get("percent_occupied_upper_limit")
         # Lane-level metrics for the run folder (ordered by lane)
         lr = db.execute(
             text(
@@ -886,11 +905,14 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
                        percent_gt_q30,
                        percent_aligned,
                        error_rate,
+                       percent_occupied,
                        reads_pf,
+                       reads,
                        yield_g,
                        first_cycle_intensity,
                        cluster_count_pf,
                        projected_yield_g,
+                       extras,
                        created_at
                 FROM mdx.interop_lane_metrics
                 WHERE run_folder = :rf
@@ -900,6 +922,41 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             {"rf": rf},
         ).mappings().all()
         run_lanes = [dict(x) for x in lr] if lr else []
+        for ln in run_lanes:
+            ln_extras = ln.get("extras")
+            if not isinstance(ln_extras, dict):
+                try:
+                    ln_extras = _json.loads(ln_extras) if ln_extras else {}
+                except Exception:
+                    ln_extras = {}
+            ln["extras"] = ln_extras
+            pf_percent = ln_extras.get("percent_pf")
+            if pf_percent is None:
+                try:
+                    reads = float(ln.get("reads")) if ln.get("reads") is not None else None
+                    reads_pf = float(ln.get("reads_pf")) if ln.get("reads_pf") is not None else None
+                    if reads is not None and reads_pf is not None and reads > 0:
+                        pf_percent = (reads_pf / reads) * 100.0
+                except Exception:
+                    pf_percent = None
+            ln["pf_percent"] = pf_percent
+            ln["percent_occupied_lower_limit"] = ln_extras.get("percent_occupied_lower_limit")
+            ln["percent_occupied_upper_limit"] = ln_extras.get("percent_occupied_upper_limit")
+        # Summary fallbacks from lane values when run-level extras are missing.
+        if run_summary and run_lanes:
+            try:
+                occ_vals = [
+                    float(ln.get("percent_occupied"))
+                    for ln in run_lanes
+                    if ln.get("percent_occupied") is not None
+                ]
+                if occ_vals:
+                    if run_summary.get("percent_occupied_lower_limit") is None:
+                        run_summary["percent_occupied_lower_limit"] = min(occ_vals)
+                    if run_summary.get("percent_occupied_upper_limit") is None:
+                        run_summary["percent_occupied_upper_limit"] = max(occ_vals)
+            except Exception:
+                pass
 
     # MultiQC report (if present on disk)
     multiqc_url: str | None = None

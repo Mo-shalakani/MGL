@@ -15,7 +15,7 @@ Aggregation rules per lane (requested):
 Notes
 - We persist mapped metrics to mdx.interop_lane_metrics columns where available.
   - cluster_count, error_rate, percent_gt_q30, projected_yield_g, reads, reads_pf, percent_aligned
-  - Density (mean) and % Pf (mean) are stored under extras JSON as `density` and `percent_pf`.
+  - Density, % Pf, and occupied lower/upper limits are stored under extras JSON.
 
 CLI example (Docker dev):
   docker compose exec app python -m scripts.import_interop_lane_overall \
@@ -99,6 +99,12 @@ def compute_lane_overall(run_path: Path) -> pd.DataFrame:
     # Filter to found columns
     agg = {k: v for k, v in agg.items() if k in df.columns}
     grouped = df.groupby("Lane", as_index=False).agg(agg)
+    if "% Occupied" in df.columns:
+        occupied_limits = (
+            df.groupby("Lane", as_index=False)["% Occupied"]
+            .agg(percent_occupied_lower_limit="min", percent_occupied_upper_limit="max")
+        )
+        grouped = grouped.merge(occupied_limits, on="Lane", how="left")
     return grouped
 
 
@@ -129,6 +135,11 @@ def upsert_lane_overall(engine, run_folder: str, df: pd.DataFrame, pool_code: st
             lane = int(row["Lane"]) if "Lane" in row else None
             if not lane:
                 continue
+            reads = float(row["Reads"]) if "Reads" in row else None
+            reads_pf = float(row["Reads Pf"]) if "Reads Pf" in row else None
+            percent_pf = float(row["% Pf"]) if "% Pf" in row else None
+            if percent_pf is None and reads is not None and reads_pf is not None and reads > 0:
+                percent_pf = (reads_pf / reads) * 100.0
             payload: Dict[str, Any] = {
                 "run_id": int(rid),
                 "run_folder": run_folder,
@@ -142,12 +153,15 @@ def upsert_lane_overall(engine, run_folder: str, df: pd.DataFrame, pool_code: st
                 "percent_occupied": float(row["% Occupied"]) if "% Occupied" in row else None,
                 "projected_yield_g": float(row["Projected Yield G"]) if "Projected Yield G" in row else None,
                 "yield_g": float(row["Yield G"]) if "Yield G" in row else None,
-                "reads": float(row["Reads"]) if "Reads" in row else None,
-                "reads_pf": float(row["Reads Pf"]) if "Reads Pf" in row else None,
+                "reads": reads,
+                "reads_pf": reads_pf,
                 "percent_aligned": float(row["% Aligned"]) if "% Aligned" in row else None,
                 "extras": _json_dumps({
                     "density": float(row["Density"]) if "Density" in row else None,
-                    "percent_pf": float(row["% Pf"]) if "% Pf" in row else None,
+                    "density_pf": float(row["Density Pf"]) if "Density Pf" in row else None,
+                    "percent_pf": percent_pf,
+                    "percent_occupied_lower_limit": float(row["percent_occupied_lower_limit"]) if "percent_occupied_lower_limit" in row else None,
+                    "percent_occupied_upper_limit": float(row["percent_occupied_upper_limit"]) if "percent_occupied_upper_limit" in row else None,
                 }),
             }
             conn.execute(
@@ -176,7 +190,7 @@ def upsert_lane_overall(engine, run_folder: str, df: pd.DataFrame, pool_code: st
                       reads=EXCLUDED.reads,
                       reads_pf=EXCLUDED.reads_pf,
                       yield_g=EXCLUDED.yield_g,
-                      extras=EXCLUDED.extras
+                      extras=COALESCE(mdx.interop_lane_metrics.extras, '{}'::jsonb) || EXCLUDED.extras
                     """
                 ),
                 payload,

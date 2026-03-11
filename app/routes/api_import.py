@@ -77,6 +77,17 @@ def _to_num(val: Any) -> Any:
     return None
 
 
+def _to_float_or_none(val: Any) -> float | None:
+    if val is None:
+        return None
+    try:
+        f = float(val)
+        import math
+        return f if math.isfinite(f) else None
+    except Exception:
+        return None
+
+
 def _parse_cov_csv(path: Path) -> Optional[Dict[str, Any]]:
     import csv
     sample_name = path.name.split(".")[0]
@@ -628,16 +639,38 @@ def import_interop(
         "percent_gt_q30","percent_occupancy_proxy","percent_occupied","projected_yield_g",
         "reads","reads_pf","yield_g",
     ]
+    extra_keys = [
+        "density",
+        "density_pf",
+        "percent_pf",
+        "tile_count",
+        "phasing",
+        "phasing_offset",
+        "phasing_slope",
+        "prephasing",
+        "prephasing_offset",
+        "prephasing_slope",
+        "percent_occupied_lower_limit",
+        "percent_occupied_upper_limit",
+    ]
 
     def _pack(obj: Any) -> dict:
         d: dict = {}
         extras: dict = {}
         for k in wanted:
             v = _call_getter(obj, k)
-            if k in wanted:
-                d[k] = v
-            else:
+            d[k] = v
+        for k in extra_keys:
+            v = _call_getter(obj, k)
+            if v is not None:
                 extras[k] = v
+        # InterOp total summary often exposes Reads/Reads Pf but not % Pf.
+        # Keep the UI stable by deriving PF% when the explicit metric is absent.
+        if extras.get("percent_pf") is None:
+            reads = _to_float_or_none(d.get("reads"))
+            reads_pf = _to_float_or_none(d.get("reads_pf"))
+            if reads is not None and reads_pf is not None and reads > 0:
+                extras["percent_pf"] = (reads_pf / reads) * 100.0
         d["extras"] = extras
         return d
 
@@ -675,7 +708,7 @@ def import_interop(
                 reads=EXCLUDED.reads,
                 reads_pf=EXCLUDED.reads_pf,
                 yield_g=EXCLUDED.yield_g,
-                extras=EXCLUDED.extras
+                extras=COALESCE(mdx.interop_run_summary.extras, '{}'::jsonb) || EXCLUDED.extras
             """
         ),
         s,
@@ -719,22 +752,56 @@ def import_interop(
                 )
                 ON CONFLICT (run_folder, lane) DO UPDATE SET
                     run_id=EXCLUDED.run_id,
-                    cluster_count=EXCLUDED.cluster_count,
-                    cluster_count_pf=EXCLUDED.cluster_count_pf,
-                    error_rate=EXCLUDED.error_rate,
-                    first_cycle_intensity=EXCLUDED.first_cycle_intensity,
-                    percent_aligned=EXCLUDED.percent_aligned,
-                    percent_gt_q30=EXCLUDED.percent_gt_q30,
-                    percent_occupancy_proxy=EXCLUDED.percent_occupancy_proxy,
-                    percent_occupied=EXCLUDED.percent_occupied,
-                    projected_yield_g=EXCLUDED.projected_yield_g,
-                    reads=EXCLUDED.reads,
-                    reads_pf=EXCLUDED.reads_pf,
-                    yield_g=EXCLUDED.yield_g,
-                    extras=EXCLUDED.extras
+                    cluster_count=COALESCE(EXCLUDED.cluster_count, mdx.interop_lane_metrics.cluster_count),
+                    cluster_count_pf=COALESCE(EXCLUDED.cluster_count_pf, mdx.interop_lane_metrics.cluster_count_pf),
+                    error_rate=COALESCE(EXCLUDED.error_rate, mdx.interop_lane_metrics.error_rate),
+                    first_cycle_intensity=COALESCE(EXCLUDED.first_cycle_intensity, mdx.interop_lane_metrics.first_cycle_intensity),
+                    percent_aligned=COALESCE(EXCLUDED.percent_aligned, mdx.interop_lane_metrics.percent_aligned),
+                    percent_gt_q30=COALESCE(EXCLUDED.percent_gt_q30, mdx.interop_lane_metrics.percent_gt_q30),
+                    percent_occupancy_proxy=COALESCE(EXCLUDED.percent_occupancy_proxy, mdx.interop_lane_metrics.percent_occupancy_proxy),
+                    percent_occupied=COALESCE(EXCLUDED.percent_occupied, mdx.interop_lane_metrics.percent_occupied),
+                    projected_yield_g=COALESCE(EXCLUDED.projected_yield_g, mdx.interop_lane_metrics.projected_yield_g),
+                    reads=COALESCE(EXCLUDED.reads, mdx.interop_lane_metrics.reads),
+                    reads_pf=COALESCE(EXCLUDED.reads_pf, mdx.interop_lane_metrics.reads_pf),
+                    yield_g=COALESCE(EXCLUDED.yield_g, mdx.interop_lane_metrics.yield_g),
+                    extras=COALESCE(mdx.interop_lane_metrics.extras, '{}'::jsonb) || EXCLUDED.extras
                 """
             ),
             ld,
+        )
+
+    # Persist run-level occupied limits derived from persisted lane rows.
+    occ_row = db.execute(
+        text(
+            """
+            SELECT MIN(percent_occupied) AS occ_low, MAX(percent_occupied) AS occ_high
+            FROM mdx.interop_lane_metrics
+            WHERE run_folder = :rf
+              AND percent_occupied IS NOT NULL
+            """
+        ),
+        {"rf": run_name},
+    ).mappings().first()
+    occ_low = occ_row.get("occ_low") if occ_row else None
+    occ_high = occ_row.get("occ_high") if occ_row else None
+    if occ_low is not None and occ_high is not None:
+        db.execute(
+            text(
+                """
+                UPDATE mdx.interop_run_summary
+                SET extras = COALESCE(extras, '{}'::jsonb) || CAST(:ex AS jsonb)
+                WHERE run_folder = :rf
+                """
+            ),
+            {
+                "rf": run_name,
+                "ex": json_dumps(
+                    {
+                        "percent_occupied_lower_limit": _to_float_or_none(occ_low),
+                        "percent_occupied_upper_limit": _to_float_or_none(occ_high),
+                    }
+                ),
+            },
         )
 
     # Optionally advance pool status to 'pipeline'
@@ -785,7 +852,8 @@ def import_interop_lanes(
 
     Aggregations: mean for Cluster Count, Density, Error Rate, % >= Q30, % Aligned, % Pf;
     max for Projected Yield G, Reads, Reads Pf.
-    Density and % Pf are stored under extras JSON.
+    Lane occupancy limits are min/max of lane-level % Occupied values.
+    Density, PF%, and occupancy limits are stored under extras JSON.
     """
     _require_api_key(x_api_key)
     from ..config import get_settings
@@ -837,6 +905,14 @@ def import_interop_lanes(
     }
     agg = {k: v for k, v in agg.items() if k in df.columns}
     grouped = df.groupby("Lane", as_index=False).agg(agg)
+    occupied_limits = None
+    if "% Occupied" in df.columns:
+        occupied_limits = (
+            df.groupby("Lane", as_index=False)["% Occupied"]
+            .agg(percent_occupied_lower_limit="min", percent_occupied_upper_limit="max")
+        )
+    if occupied_limits is not None:
+        grouped = grouped.merge(occupied_limits, on="Lane", how="left")
 
     # Ensure pool/run exist
     run_name = run_path.name
@@ -865,6 +941,11 @@ def import_interop_lanes(
         lane = int(row["Lane"]) if "Lane" in row else None
         if not lane:
             continue
+        reads = float(row["Reads"]) if "Reads" in row else None
+        reads_pf = float(row["Reads Pf"]) if "Reads Pf" in row else None
+        percent_pf = float(row["% Pf"]) if "% Pf" in row else None
+        if percent_pf is None and reads is not None and reads_pf is not None and reads > 0:
+            percent_pf = (reads_pf / reads) * 100.0
         payload = {
             "run_id": int(rid),
             "run_folder": run_name,
@@ -878,12 +959,15 @@ def import_interop_lanes(
             "percent_occupied": float(row["% Occupied"]) if "% Occupied" in row else None,
             "projected_yield_g": float(row["Projected Yield G"]) if "Projected Yield G" in row else None,
             "yield_g": float(row["Yield G"]) if "Yield G" in row else None,
-            "reads": float(row["Reads"]) if "Reads" in row else None,
-            "reads_pf": float(row["Reads Pf"]) if "Reads Pf" in row else None,
+            "reads": reads,
+            "reads_pf": reads_pf,
             "percent_aligned": float(row["% Aligned"]) if "% Aligned" in row else None,
             "extras": json_dumps({
                 "density": float(row["Density"]) if "Density" in row else None,
-                "percent_pf": float(row["% Pf"]) if "% Pf" in row else None,
+                "density_pf": float(row["Density Pf"]) if "Density Pf" in row else None,
+                "percent_pf": percent_pf,
+                "percent_occupied_lower_limit": float(row["percent_occupied_lower_limit"]) if "percent_occupied_lower_limit" in row else None,
+                "percent_occupied_upper_limit": float(row["percent_occupied_upper_limit"]) if "percent_occupied_upper_limit" in row else None,
             }),
         }
         db.execute(
@@ -912,7 +996,7 @@ def import_interop_lanes(
                   reads=EXCLUDED.reads,
                   reads_pf=EXCLUDED.reads_pf,
                   yield_g=EXCLUDED.yield_g,
-                  extras=EXCLUDED.extras
+                  extras=COALESCE(mdx.interop_lane_metrics.extras, '{}'::jsonb) || EXCLUDED.extras
                 """
             ),
             payload,

@@ -39,6 +39,18 @@ METRICS = [
     "reads_pf",
     "yield_g",
 ]
+EXTRA_METRICS = [
+    "density",
+    "density_pf",
+    "percent_pf",
+    "tile_count",
+    "phasing",
+    "phasing_offset",
+    "phasing_slope",
+    "prephasing",
+    "prephasing_offset",
+    "prephasing_slope",
+]
 
 
 def _norm_url(url: str) -> str:
@@ -67,7 +79,19 @@ def _extract_summary(summary_obj: Any) -> tuple[Dict[str, Any], Dict[str, Any]]:
     extras: Dict[str, Any] = {}
     for m in METRICS:
         v = _call_getter(summary_obj, m)
-        (data if m in METRICS else extras)[m] = v
+        data[m] = v
+    for m in EXTRA_METRICS:
+        v = _call_getter(summary_obj, m)
+        if v is not None:
+            extras[m] = v
+    if extras.get("percent_pf") is None:
+        try:
+            reads = float(data.get("reads")) if data.get("reads") is not None else None
+            reads_pf = float(data.get("reads_pf")) if data.get("reads_pf") is not None else None
+            if reads is not None and reads_pf is not None and reads > 0:
+                extras["percent_pf"] = (reads_pf / reads) * 100.0
+        except Exception:
+            pass
     return data, extras
 
 
@@ -165,7 +189,7 @@ def import_run(root: Path, run_name: str, engine, pool_code: str | None = None) 
                     reads=EXCLUDED.reads,
                     reads_pf=EXCLUDED.reads_pf,
                     yield_g=EXCLUDED.yield_g,
-                    extras=EXCLUDED.extras
+                    extras=COALESCE(mdx.interop_run_summary.extras, '{}'::jsonb) || EXCLUDED.extras
                 """
             ),
             fields,
@@ -224,7 +248,7 @@ def import_run(root: Path, run_name: str, engine, pool_code: str | None = None) 
                         reads=EXCLUDED.reads,
                         reads_pf=EXCLUDED.reads_pf,
                         yield_g=EXCLUDED.yield_g,
-                        extras=EXCLUDED.extras
+                        extras=COALESCE(mdx.interop_lane_metrics.extras, '{}'::jsonb) || EXCLUDED.extras
                     """
                 ),
                 lf,
