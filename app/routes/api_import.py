@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..config import get_settings
-from ..vpanel_labels import canonical_target_bed_base, resolve_vpanel_reference
+from ..vpanel_labels import canonical_target_bed_base, resolve_vpanel_reference, version_lookup_candidates
 from .api_multiqc import (
     json_dumps,
     _extract_import_info,
@@ -517,20 +517,24 @@ def import_samplesheet(
             target_panel_base = canonical_target_bed_base(r.get("target_bed"))
             params = {"n": base, "panel_base": target_panel_base}
             if ver:
-                row_vp = db.execute(
-                    text(
-                        """
-                        SELECT id, vaf
-                        FROM mdx.vpanels
-                        WHERE name=:n
-                          AND version=:v
-                          AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
-                        ORDER BY updated_at DESC
-                        LIMIT 1
-                        """
-                    ),
-                    {**params, "v": ver},
-                ).mappings().first()
+                row_vp = None
+                for vv in version_lookup_candidates(ver):
+                    row_vp = db.execute(
+                        text(
+                            """
+                            SELECT id, vaf
+                            FROM mdx.vpanels
+                            WHERE name=:n
+                              AND version=:v
+                              AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
+                            ORDER BY updated_at DESC
+                            LIMIT 1
+                            """
+                        ),
+                        {**params, "v": vv},
+                    ).mappings().first()
+                    if row_vp:
+                        break
             else:
                 row_vp = db.execute(
                     text(
@@ -549,14 +553,16 @@ def import_samplesheet(
                 vpanel_id_val = row_vp.get("id")
                 vpanel_vaf_val = row_vp.get("vaf")
 
-        # Use CSV min_freq if present, else use vpanel VAF, else keep NULL.
+        # Prefer virtual panel VAF when available so sample thresholds stay in
+        # sync with panel definitions; fall back to CSV if vpanel could not be
+        # resolved.
         desired_min_freq = None
         mf_csv = r.get("min_freq")
         try:
-            if mf_csv is not None and str(mf_csv).strip() != "":
-                desired_min_freq = float(mf_csv)
-            elif vpanel_vaf_val is not None:
+            if vpanel_vaf_val is not None:
                 desired_min_freq = float(vpanel_vaf_val)
+            elif mf_csv is not None and str(mf_csv).strip() != "":
+                desired_min_freq = float(mf_csv)
         except Exception:
             desired_min_freq = None
 
@@ -1256,20 +1262,24 @@ def import_full(
             target_panel_base = canonical_target_bed_base(r.get("target_bed"))
             params = {"n": base, "panel_base": target_panel_base}
             if ver:
-                row_vp = db.execute(
-                    text(
-                        """
-                        SELECT id, vaf
-                        FROM mdx.vpanels
-                        WHERE name=:n
-                          AND version=:v
-                          AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
-                        ORDER BY updated_at DESC
-                        LIMIT 1
-                        """
-                    ),
-                    {**params, "v": ver},
-                ).mappings().first()
+                row_vp = None
+                for vv in version_lookup_candidates(ver):
+                    row_vp = db.execute(
+                        text(
+                            """
+                            SELECT id, vaf
+                            FROM mdx.vpanels
+                            WHERE name=:n
+                              AND version=:v
+                              AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
+                            ORDER BY updated_at DESC
+                            LIMIT 1
+                            """
+                        ),
+                        {**params, "v": vv},
+                    ).mappings().first()
+                    if row_vp:
+                        break
             else:
                 row_vp = db.execute(
                     text(
@@ -1287,14 +1297,15 @@ def import_full(
             if row_vp:
                 vpanel_vaf_val = row_vp.get("vaf")
 
-        # Determine min_freq to use: CSV value if provided, else vpanel VAF if available
+        # Prefer virtual panel VAF when available so thresholds are sourced
+        # from the vpanel configuration rather than sheet defaults.
         desired_min_freq = None
         mf_csv = r.get("min_freq")
         try:
-            if mf_csv is not None and str(mf_csv).strip() != "":
-                desired_min_freq = float(mf_csv)
-            elif vpanel_vaf_val is not None:
+            if vpanel_vaf_val is not None:
                 desired_min_freq = float(vpanel_vaf_val)
+            elif mf_csv is not None and str(mf_csv).strip() != "":
+                desired_min_freq = float(mf_csv)
         except Exception:
             desired_min_freq = None
 

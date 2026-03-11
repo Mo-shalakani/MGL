@@ -145,6 +145,30 @@ def resolve_vpanel_reference(raw: str | None) -> Optional[VPanelReference]:
     return VPanelReference(name=txt, version=None)
 
 
+def version_lookup_candidates(version: str | None) -> list[str]:
+    """Return equivalent version tokens for tolerant DB lookups.
+
+    Teaching note:
+    - Operational data may represent the same version as "3" or "3.0".
+    - We keep the original token first, then add normalized alternates.
+    """
+    if version is None:
+        return []
+    v = str(version).strip()
+    if not v:
+        return []
+    out: list[str] = [v]
+    if re.fullmatch(r"[0-9]+", v):
+        out.append(f"{v}.0")
+    elif re.fullmatch(r"[0-9]+(?:\\.0+)", v):
+        out.append(v.split(".", 1)[0])
+    dedup: list[str] = []
+    for item in out:
+        if item not in dedup:
+            dedup.append(item)
+    return dedup
+
+
 def preferred_vpanel_export_label(name: str | None, version: str | None, fallback: str) -> str:
     """Return preferred display/export token for known panel aliases."""
     n = (name or "").strip()
