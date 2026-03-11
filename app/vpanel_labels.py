@@ -46,6 +46,14 @@ _SPECIAL_VPANEL_ALIASES = {
         "export_label": "ct_PAED_Diagnostic2",
         "panel_base": "ct_PAED_Diagnostic",
     },
+    # Operational alias:
+    # "Haemoncv3" should resolve to DB panel version 3.1.
+    "haemoncv3": {
+        "name": "Haemonc",
+        "version": "3.1",
+        "export_label": "Haemoncv3",
+        "panel_base": "Haemonc",
+    },
 }
 
 
