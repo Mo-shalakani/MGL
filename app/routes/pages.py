@@ -2795,9 +2795,9 @@ async def upload_samplesheet_root(
                                 """
                                 SELECT id, vaf
                                 FROM mdx.vpanels
-                                WHERE name=:n
+                                WHERE LOWER(name)=LOWER(:n)
                                   AND version=:v
-                                  AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
+                                  AND (CAST(:panel_base AS text) IS NULL OR LOWER(panel_base) = LOWER(CAST(:panel_base AS text)))
                                 ORDER BY updated_at DESC
                                 LIMIT 1
                                 """
@@ -2812,8 +2812,8 @@ async def upload_samplesheet_root(
                             """
                             SELECT id, vaf
                             FROM mdx.vpanels
-                            WHERE name=:n
-                              AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
+                            WHERE LOWER(name)=LOWER(:n)
+                              AND (CAST(:panel_base AS text) IS NULL OR LOWER(panel_base) = LOWER(CAST(:panel_base AS text)))
                             ORDER BY version DESC, updated_at DESC
                             LIMIT 1
                             """

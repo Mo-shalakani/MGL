@@ -524,9 +524,9 @@ def import_samplesheet(
                             """
                             SELECT id, vaf
                             FROM mdx.vpanels
-                            WHERE name=:n
+                            WHERE LOWER(name)=LOWER(:n)
                               AND version=:v
-                              AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
+                              AND (CAST(:panel_base AS text) IS NULL OR LOWER(panel_base) = LOWER(CAST(:panel_base AS text)))
                             ORDER BY updated_at DESC
                             LIMIT 1
                             """
@@ -541,8 +541,8 @@ def import_samplesheet(
                         """
                         SELECT id, vaf
                         FROM mdx.vpanels
-                        WHERE name=:n
-                          AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
+                        WHERE LOWER(name)=LOWER(:n)
+                          AND (CAST(:panel_base AS text) IS NULL OR LOWER(panel_base) = LOWER(CAST(:panel_base AS text)))
                         ORDER BY version DESC, updated_at DESC
                         LIMIT 1
                         """
@@ -1255,6 +1255,7 @@ def import_full(
         # Resolve virtual panel VAF using target_bed panel context.
         vpanel_raw = (r.get("vpanel") or "").strip()
         vpanel_vaf_val = None
+        vpanel_id_val = None
         if vpanel_raw:
             ref = resolve_vpanel_reference(vpanel_raw)
             base = (ref.name if ref else vpanel_raw).strip()
@@ -1269,9 +1270,9 @@ def import_full(
                             """
                             SELECT id, vaf
                             FROM mdx.vpanels
-                            WHERE name=:n
+                            WHERE LOWER(name)=LOWER(:n)
                               AND version=:v
-                              AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
+                              AND (CAST(:panel_base AS text) IS NULL OR LOWER(panel_base) = LOWER(CAST(:panel_base AS text)))
                             ORDER BY updated_at DESC
                             LIMIT 1
                             """
@@ -1286,8 +1287,8 @@ def import_full(
                         """
                         SELECT id, vaf
                         FROM mdx.vpanels
-                        WHERE name=:n
-                          AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
+                        WHERE LOWER(name)=LOWER(:n)
+                          AND (CAST(:panel_base AS text) IS NULL OR LOWER(panel_base) = LOWER(CAST(:panel_base AS text)))
                         ORDER BY version DESC, updated_at DESC
                         LIMIT 1
                         """
@@ -1295,6 +1296,7 @@ def import_full(
                     params,
                 ).mappings().first()
             if row_vp:
+                vpanel_id_val = row_vp.get("id")
                 vpanel_vaf_val = row_vp.get("vaf")
 
         # Prefer virtual panel VAF when available so thresholds are sourced
@@ -1314,8 +1316,8 @@ def import_full(
                 """
                 INSERT INTO mdx.samples (
                   run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                  tumour_type, tumour_content, min_freq, vpanel, target_bed, status, analysed, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :min_freq, :vpanel, :tbed, 'processing', TRUE, CAST(:metadata AS jsonb))
+                  tumour_type, tumour_content, min_freq, vpanel, vpanel_id, target_bed, status, analysed, metadata
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :min_freq, :vpanel, :vpanel_id, :tbed, 'processing', TRUE, CAST(:metadata AS jsonb))
                 """
             ),
             {
@@ -1326,7 +1328,8 @@ def import_full(
                 "tt": tumour_type,
                 "tc": tc,
                 "min_freq": desired_min_freq,
-                "vpanel": r.get("vpanel") or None,
+                "vpanel": vpanel_raw or None,
+                "vpanel_id": int(vpanel_id_val) if vpanel_id_val else None,
                 "tbed": r.get("target_bed") or None,
                 "metadata": json.dumps(md),
             },
