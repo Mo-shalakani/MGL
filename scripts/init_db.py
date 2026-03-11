@@ -508,6 +508,34 @@ CREATE TABLE IF NOT EXISTS mdx.i7_index (
 );
 CREATE INDEX IF NOT EXISTS i7_index_seq_idx ON mdx.i7_index(index_sequence);
 
+-- BRCA blend reference thresholds (static lookup seeded from 7.resources/*_brca_blend.csv)
+CREATE TABLE IF NOT EXISTS mdx.brca_reference (
+  id BIGSERIAL PRIMARY KEY,
+  pipeline_type VARCHAR(20) NOT NULL,
+  gene VARCHAR(50) NOT NULL,
+  variant VARCHAR(100) NOT NULL,
+  genomic_coordinates VARCHAR(100),
+  change VARCHAR(50),
+  expected_frequency_text VARCHAR(50),
+  expected_frequency_pct NUMERIC(8,4),
+  low_text VARCHAR(50),
+  low_pct NUMERIC(8,4),
+  high_text VARCHAR(50),
+  high_pct NUMERIC(8,4),
+  source_file VARCHAR(200),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT brca_reference_pipeline_chk CHECK (pipeline_type IN ('somatic', 'germline')),
+  CONSTRAINT brca_reference_uniq UNIQUE (pipeline_type, gene, variant, genomic_coordinates)
+);
+CREATE INDEX IF NOT EXISTS brca_reference_pipeline_idx ON mdx.brca_reference(pipeline_type);
+CREATE INDEX IF NOT EXISTS brca_reference_gene_idx ON mdx.brca_reference(gene);
+
+DROP TRIGGER IF EXISTS trg_brca_reference_updated_at ON mdx.brca_reference;
+CREATE TRIGGER trg_brca_reference_updated_at
+BEFORE UPDATE ON mdx.brca_reference
+FOR EACH ROW EXECUTE FUNCTION mdx.set_updated_at();
+
 -- Virtual Panels (vpanels)
 CREATE TABLE IF NOT EXISTS mdx.vpanels (
   id           BIGSERIAL PRIMARY KEY,
@@ -1156,6 +1184,105 @@ def _seed_i_index_table(conn, table_name: str, csv_name: str, seed_label: str) -
     print(f"[seed] {seed_label}: upserted {len(rows)} row(s)")
 
 
+def _parse_percent_like(raw: str) -> float | None:
+    """Best-effort parser for strings like '50%', '5.4', '<0.01', '0.01<'."""
+    txt = (raw or "").strip()
+    if not txt:
+        return None
+    # Keep only numeric content; relational direction is preserved in *_text columns.
+    num_txt = txt.replace("%", "").replace("<", "").replace(">", "").strip()
+    try:
+        return float(num_txt)
+    except Exception:
+        return None
+
+
+def _seed_brca_reference(conn) -> None:
+    """Seed mdx.brca_reference from germline/somatic BRCA blend CSV files."""
+    import csv
+
+    csv_map = {
+        "germline": ROOT / "7.resources" / "germline_brca_blend.csv",
+        "somatic": ROOT / "7.resources" / "somatic_brca_blend.csv",
+    }
+    total_upserts = 0
+
+    for pipeline_type, csv_path in csv_map.items():
+        if not csv_path.exists():
+            print(f"[seed] brca_reference/{pipeline_type}: skipped (file not found: {csv_path})")
+            continue
+
+        print(f"[seed] brca_reference/{pipeline_type}: loading from {csv_path}")
+        rows = []
+        with csv_path.open("r", newline="", encoding="utf-8-sig") as fh:
+            reader = csv.DictReader(fh)
+            for r in reader:
+                gene = (r.get("Gene") or "").strip().upper()
+                variant = (r.get("Variant") or "").strip()
+                coords = (r.get("Genomic coordinates") or r.get("Genomic coordinates (Hg38)") or "").strip() or None
+                change = (r.get("Change") or "").strip() or None
+                expected = (r.get("Expected Frequency") or "").strip() or None
+                low = (r.get("Low") or "").strip() or None
+                high = (r.get("High") or "").strip() or None
+                if not gene or not variant:
+                    continue
+                rows.append(
+                    {
+                        "pipeline_type": pipeline_type,
+                        "gene": gene,
+                        "variant": variant,
+                        "genomic_coordinates": coords,
+                        "change": change,
+                        "expected_frequency_text": expected,
+                        "expected_frequency_pct": _parse_percent_like(expected),
+                        "low_text": low,
+                        "low_pct": _parse_percent_like(low),
+                        "high_text": high,
+                        "high_pct": _parse_percent_like(high),
+                        "source_file": csv_path.name,
+                    }
+                )
+
+        if not rows:
+            print(f"[seed] brca_reference/{pipeline_type}: skipped (no valid rows parsed)")
+            continue
+
+        for row in rows:
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO mdx.brca_reference (
+                      pipeline_type, gene, variant, genomic_coordinates, change,
+                      expected_frequency_text, expected_frequency_pct,
+                      low_text, low_pct, high_text, high_pct,
+                      source_file
+                    )
+                    VALUES (
+                      :pipeline_type, :gene, :variant, :genomic_coordinates, :change,
+                      :expected_frequency_text, :expected_frequency_pct,
+                      :low_text, :low_pct, :high_text, :high_pct,
+                      :source_file
+                    )
+                    ON CONFLICT (pipeline_type, gene, variant, genomic_coordinates)
+                    DO UPDATE
+                    SET change = EXCLUDED.change,
+                        expected_frequency_text = EXCLUDED.expected_frequency_text,
+                        expected_frequency_pct = EXCLUDED.expected_frequency_pct,
+                        low_text = EXCLUDED.low_text,
+                        low_pct = EXCLUDED.low_pct,
+                        high_text = EXCLUDED.high_text,
+                        high_pct = EXCLUDED.high_pct,
+                        source_file = EXCLUDED.source_file
+                    """
+                ),
+                row,
+            )
+        total_upserts += len(rows)
+        print(f"[seed] brca_reference/{pipeline_type}: upserted {len(rows)} row(s)")
+
+    print(f"[seed] brca_reference: total upserted {total_upserts} row(s)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Initialize MarsGenLab demo database")
     parser.add_argument(
@@ -1213,6 +1340,7 @@ def main() -> None:
         _seed_udi_ids(conn)
         _seed_i_index_table(conn, "i5_index", "I5_index_sequence.csv", "i5_index")
         _seed_i_index_table(conn, "i7_index", "I7_index_sequence.csv", "i7_index")
+        _seed_brca_reference(conn)
 
         # Rebuild test dataset from a samplesheet if explicitly provided.
         # Teaching note:

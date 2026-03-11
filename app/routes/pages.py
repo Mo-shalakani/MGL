@@ -13,6 +13,7 @@ from ..config import get_settings
 from ..security.auth import require_auth
 from ..templates import templates
 from ..security.csrf import CSRF_COOKIE_NAME, ensure_csrf_cookie
+from ..services.brca_matcher import match_brca_rows_for_report
 from ..vpanel_labels import (
     canonical_allowed_panel_label_versioned,
     parse_allowed_panel_label,
@@ -45,6 +46,87 @@ _TRACKER_FALLBACK_HEADERS = [
     "PanCancer Run ID (if applicable)",
     "Comment",
 ]
+
+
+def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
+    """Load BRCA blend checks for a pool from 001.reports files.
+
+    Returns a list of per-sample report payloads ready for template rendering.
+    """
+    status = str(pool_row.get("status") or "").strip().lower()
+    if status not in ("completed", "processed"):
+        return []
+
+    pool_code = str(pool_row.get("pool_code") or "").strip()
+    if not pool_code:
+        return []
+
+    settings = get_settings()
+    variants_root = (
+        Path(settings.report_formatter_root.rstrip("/"))
+        / "001.reports"
+        / pool_code
+        / "Variants"
+    )
+    if not variants_root.exists():
+        return []
+
+    out: list[dict] = []
+    # Filter to BRCA blend tumour reports only (requested scope: *BRCA_Blend-T*).
+    report_files = sorted(
+        p for p in variants_root.rglob("*.vcf.vaf.report") if "brca_blend-t" in p.name.lower()
+    )
+    for rp in report_files:
+        try:
+            match = match_brca_rows_for_report(db, pool_code=pool_code, report_file=rp)
+            rows = []
+            matched_count = 0
+            for r in match.rows:
+                if r.matched:
+                    matched_count += 1
+                rows.append(
+                    {
+                        "gene": r.gene,
+                        "position": r.position,
+                        "table_variant": r.table_variant,
+                        "report_variant": r.report_variant,
+                        "vaf": r.vaf,
+                        "depth": r.depth,
+                        "alt_depth": r.alt_depth,
+                        "expected_frequency_text": r.expected_frequency_text,
+                        "low_text": r.low_text,
+                        "high_text": r.high_text,
+                        "match_strategy": r.match_strategy,
+                        "matched": r.matched,
+                    }
+                )
+            out.append(
+                {
+                    "sample_id_hint": match.sample_id_hint,
+                    "pipeline_type": match.pipeline_type,
+                    "selected_altfreq_column": match.selected_altfreq_column,
+                    "column_contains_sample_id": match.column_contains_sample_id,
+                    "report_file": match.report_file,
+                    "rows": rows,
+                    "rows_total": len(rows),
+                    "rows_matched": matched_count,
+                }
+            )
+        except Exception as exc:
+            out.append(
+                {
+                    "sample_id_hint": rp.name.replace(".vcf.vaf.report", ""),
+                    "pipeline_type": str(pool_row.get("pipeline") or "").strip().lower(),
+                    "selected_altfreq_column": None,
+                    "column_contains_sample_id": False,
+                    "report_file": str(rp),
+                    "rows": [],
+                    "rows_total": 0,
+                    "rows_matched": 0,
+                    "error": str(exc),
+                }
+            )
+    return out
 
 
 def _tracker_template_headers(settings) -> list[str]:
@@ -942,6 +1024,11 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             ln["pf_percent"] = pf_percent
             ln["percent_occupied_lower_limit"] = ln_extras.get("percent_occupied_lower_limit")
             ln["percent_occupied_upper_limit"] = ln_extras.get("percent_occupied_upper_limit")
+            # Backward-compatible fallback for older imports where limits were not stored.
+            if ln["percent_occupied_lower_limit"] is None and ln.get("percent_occupied") is not None:
+                ln["percent_occupied_lower_limit"] = ln.get("percent_occupied")
+            if ln["percent_occupied_upper_limit"] is None and ln.get("percent_occupied") is not None:
+                ln["percent_occupied_upper_limit"] = ln.get("percent_occupied")
         # Summary fallbacks from lane values when run-level extras are missing.
         if run_summary and run_lanes:
             try:
@@ -987,6 +1074,12 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     except Exception:
         tracker_xlsx_url = None
 
+    brca_checks: list[dict] = []
+    try:
+        brca_checks = _load_pool_brca_checks(db, dict(pool_row))
+    except Exception:
+        brca_checks = []
+
     # Ensure CSRF cookie is available for inline forms on page
     csrf_token = ensure_csrf_cookie(request)
     # Optional message
@@ -1004,6 +1097,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "multiqc_url": multiqc_url,
             "ext_multiqc_url": ext_multiqc_url,
             "tracker_xlsx_url": tracker_xlsx_url,
+            "brca_checks": brca_checks,
             "sort_key": sort_key,
             "sort_dir": sort_dir,
             "csrf_token": csrf_token,

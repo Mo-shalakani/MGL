@@ -36,6 +36,9 @@
     {% if (proc_status and proc_status|length > 0) or germline_status or somatic_status %}
       {{ mdui.md_button("View Processing Status", variant="outlined", size="md", type="button", attrs='id=\"btn-proc-status\"') }}
     {% endif %}
+    {% if pool.status and (pool.status|lower in ['completed','processed']) and brca_checks and brca_checks|length > 0 %}
+      {{ mdui.md_button("View BRCA Check", variant="outlined", size="md", type="button", attrs='id=\"btn-brca-check\"') }}
+    {% endif %}
   {% endset %}
 
   {% call mdui.md_card(title=pool_title, subtitle=pool_sub, classes="md-card--hero md-card--pool", header_actions_html=header_actions_html) %}
@@ -111,7 +114,6 @@
                           <tr>
                             <th>Lane</th>
                             <th>PF%</th>
-                            <th>% Occupied</th>
                             <th>% Occupied Upper</th>
                             <th>% Occupied Lower</th>
                             <th>% Q30</th>
@@ -130,7 +132,6 @@
                           <tr>
                             <td>{{ ln.lane }}</td>
                             <td>{{ (ln.pf_percent|float)|round(2) ~ '%' if ln.pf_percent is not none else '—' }}</td>
-                            <td>{{ (ln.percent_occupied|float)|round(2) ~ '%' if ln.percent_occupied is not none else '—' }}</td>
                             <td>{{ (ln.percent_occupied_upper_limit|float)|round(2) ~ '%' if ln.percent_occupied_upper_limit is not none else '—' }}</td>
                             <td>{{ (ln.percent_occupied_lower_limit|float)|round(2) ~ '%' if ln.percent_occupied_lower_limit is not none else '—' }}</td>
                             <td>{{ (ln.percent_gt_q30|float)|round(2) if ln.percent_gt_q30 is not none else '—' }}</td>
@@ -473,6 +474,110 @@
               <div class="md-card__header modal__header" style="display:flex; align-items:center; justify-content:space-between;">
                 <h3 class="md-card__title modal__title">Processing Status</h3>
                 <button type="button" class="modal__close js-close" aria-label="Close processing status">✕</button>
+              </div>
+              <div class="md-card__body modal__body" style="overflow:auto;">${content.innerHTML}</div>
+              <div class="modal__footer" style="display:flex; justify-content:flex-end; gap:8px; padding: 0 18px 18px;">
+                <button class="md-btn md-btn--outlined md-btn--sm js-close" type="button">Close</button>
+              </div>
+            `;
+            wrap.appendChild(card);
+            function close(){ if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap); document.removeEventListener('keydown', onKey); }
+            function onKey(e){ if (e.key === 'Escape') close(); }
+            wrap.addEventListener('click', (e)=>{ if(e.target===wrap) close(); });
+            card.querySelectorAll('.js-close').forEach(el => el.addEventListener('click', close));
+            document.addEventListener('keydown', onKey);
+            document.body.appendChild(wrap);
+          });
+        })();
+      </script>
+      {% endif %}
+
+      {% if pool.status and (pool.status|lower in ['completed','processed']) and brca_checks and brca_checks|length > 0 %}
+      <div id="brca-check-content" style="display:none;">
+        {% for bc in brca_checks %}
+          <section class="procstat-section">
+            <div class="procstat-head">
+              <h4 class="procstat-title">BRCA Blend Check · {{ bc.sample_id_hint }}</h4>
+              <p class="procstat-summary">
+                {% if bc.rows_total > 0 and bc.rows_matched == bc.rows_total %}
+                  <span class="badge badge--ok">{{ bc.rows_matched }}/{{ bc.rows_total }}</span>
+                {% elif bc.rows_total > 0 %}
+                  <span class="badge badge--warn">{{ bc.rows_matched }}/{{ bc.rows_total }}</span>
+                {% else %}
+                  <span class="badge badge--muted">0/0</span>
+                {% endif %}
+                <span class="muted">rows matched · pipeline: <span class="mono">{{ bc.pipeline_type or '—' }}</span></span>
+              </p>
+            </div>
+            <p class="muted mono" style="margin:4px 0 8px;">
+              Column: {{ bc.selected_altfreq_column or '—' }}{% if bc.column_contains_sample_id %} · sample id detected{% endif %}
+            </p>
+            {% if bc.error %}
+              <p class="muted">Unable to parse report: <span class="mono">{{ bc.error }}</span></p>
+            {% else %}
+            <div class="table-scroll procstat-table-wrap" role="region" aria-label="BRCA blend variant check">
+              <table class="table table--compact table--sticky">
+                <thead>
+                  <tr>
+                    <th>Gene</th>
+                    <th>Position</th>
+                    <th>Table Variant</th>
+                    <th>Report Variant</th>
+                    <th>Expected</th>
+                    <th>Low</th>
+                    <th>High</th>
+                    <th>VAF</th>
+                    <th>Depth</th>
+                    <th>AltDepth</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for r in bc.rows %}
+                  {% set variant_diff = (r.report_variant and r.table_variant and (r.table_variant != r.report_variant)) %}
+                  <tr>
+                    <td class="mono">{{ r.gene }}</td>
+                    <td class="mono">{{ r.position }}</td>
+                    <td class="mono" {% if variant_diff %}style="background:#fff3b0;" title="Variant differs from report"{% endif %}>{{ r.table_variant }}</td>
+                    <td class="mono" {% if variant_diff %}style="background:#fff3b0;" title="Variant differs from reference table"{% endif %}>{{ r.report_variant or '—' }}</td>
+                    <td class="mono">{{ r.expected_frequency_text or '—' }}</td>
+                    <td class="mono">{{ r.low_text or '—' }}</td>
+                    <td class="mono">{{ r.high_text or '—' }}</td>
+                    <td class="mono">
+                      {% if r.vaf is not none and (r.vaf|string)|trim != '' %}
+                        {{ (((r.vaf|float) * 100.0)|round(2)) ~ '%' }}
+                      {% else %}
+                        —
+                      {% endif %}
+                    </td>
+                    <td class="mono">{{ r.depth or '—' }}</td>
+                    <td class="mono">{{ r.alt_depth or '—' }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            {% endif %}
+          </section>
+        {% endfor %}
+      </div>
+      <script>
+        (function(){
+          const btn = document.getElementById('btn-brca-check');
+          const content = document.getElementById('brca-check-content');
+          if (!btn || !content) return;
+          btn.addEventListener('click', function(){
+            const wrap = document.createElement('div');
+            wrap.id = 'brca-check-modal';
+            wrap.className = 'modal';
+            wrap.style.cssText = 'position:fixed; inset:0; background:rgba(0,0,0,0.65); display:flex; align-items:center; justify-content:center; z-index:1000; backdrop-filter:saturate(120%) blur(1px);';
+
+            const card = document.createElement('div');
+            card.className = 'md-card modal__card';
+            card.style.cssText = 'width:96%; max-width:1300px; max-height:90vh; display:flex; flex-direction:column;';
+            card.innerHTML = `
+              <div class="md-card__header modal__header" style="display:flex; align-items:center; justify-content:space-between;">
+                <h3 class="md-card__title modal__title">BRCA Blend Check</h3>
+                <button type="button" class="modal__close js-close" aria-label="Close BRCA check">✕</button>
               </div>
               <div class="md-card__body modal__body" style="overflow:auto;">${content.innerHTML}</div>
               <div class="modal__footer" style="display:flex; justify-content:flex-end; gap:8px; padding: 0 18px 18px;">
