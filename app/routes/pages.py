@@ -1594,19 +1594,26 @@ def update_sample_thresholds(
         }
 
     # Optional: update vpanel with constraint check against target_bed
+    # and automatic min_freq sync from vpanel VAF when min_freq is not
+    # explicitly provided in the form.
     pool_status = db.execute(text("SELECT status::text FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).scalar()
     allow_vpanel_edit = (str(pool_status or '').lower() == 'sequencing')
     if allow_vpanel_edit and ((vp_id_new is None and cur.get("vpanel_id") is not None) or (vp_id_new is not None and vp_id_new != (cur.get("vpanel_id") or None))):
         # If setting a non-null virtual panel, validate it matches sample target_bed.
+        selected_vpanel_vaf = None
         if vp_id_new is not None:
             row = db.execute(
-                text("SELECT panel_base FROM mdx.vpanels WHERE id=:id AND active=TRUE"),
+                text("SELECT panel_base, vaf FROM mdx.vpanels WHERE id=:id AND active=TRUE"),
                 {"id": vp_id_new},
             ).mappings().first()
             if not row:
                 from fastapi import HTTPException
                 raise HTTPException(status_code=400, detail=f"Unknown or inactive vpanel")
             panel_base = (row.get("panel_base") or "").strip()
+            try:
+                selected_vpanel_vaf = float(row.get("vaf")) if row.get("vaf") is not None else None
+            except Exception:
+                selected_vpanel_vaf = None
             bed_canon = canonical_target_bed_base(cur.get("target_bed"))
             # Enforce only for target_bed values tied to virtual panel bases.
             if bed_canon and panel_base and bed_canon != panel_base:
@@ -1621,6 +1628,17 @@ def update_sample_thresholds(
             "from": (int(old_vp) if old_vp is not None else None),
             "to": (int(vp_id_new) if vp_id_new is not None else None),
         }
+        # Keep sample min_freq aligned with the selected vpanel's VAF unless the
+        # user explicitly set min_freq in this same request.
+        if mf_new is None and selected_vpanel_vaf is not None:
+            cur_mf = (float(cur["min_freq"]) if cur["min_freq"] is not None else None)
+            if cur_mf is None or cur_mf != selected_vpanel_vaf:
+                updates["min_freq"] = selected_vpanel_vaf
+                diffs["min_freq"] = {
+                    "from": cur_mf,
+                    "to": selected_vpanel_vaf,
+                    "reason": "auto_sync_from_vpanel_vaf",
+                }
 
     if updates:
         sets = ", ".join([f"{k} = :{k}" for k in updates.keys()])

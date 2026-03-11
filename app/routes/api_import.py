@@ -505,13 +505,68 @@ def import_samplesheet(
                 "source_norm": k,
             }
 
+        # Resolve virtual panel VAF using target_bed panel context so legacy
+        # samplesheet imports stay aligned with mdx.vpanels thresholds.
+        vpanel_raw = (r.get("vpanel") or "").strip()
+        vpanel_vaf_val = None
+        vpanel_id_val = None
+        if vpanel_raw:
+            ref = resolve_vpanel_reference(vpanel_raw)
+            base = (ref.name if ref else vpanel_raw).strip()
+            ver = (ref.version if ref else None)
+            target_panel_base = canonical_target_bed_base(r.get("target_bed"))
+            params = {"n": base, "panel_base": target_panel_base}
+            if ver:
+                row_vp = db.execute(
+                    text(
+                        """
+                        SELECT id, vaf
+                        FROM mdx.vpanels
+                        WHERE name=:n
+                          AND version=:v
+                          AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
+                        ORDER BY updated_at DESC
+                        LIMIT 1
+                        """
+                    ),
+                    {**params, "v": ver},
+                ).mappings().first()
+            else:
+                row_vp = db.execute(
+                    text(
+                        """
+                        SELECT id, vaf
+                        FROM mdx.vpanels
+                        WHERE name=:n
+                          AND (CAST(:panel_base AS text) IS NULL OR panel_base = CAST(:panel_base AS text))
+                        ORDER BY version DESC, updated_at DESC
+                        LIMIT 1
+                        """
+                    ),
+                    params,
+                ).mappings().first()
+            if row_vp:
+                vpanel_id_val = row_vp.get("id")
+                vpanel_vaf_val = row_vp.get("vaf")
+
+        # Use CSV min_freq if present, else use vpanel VAF, else keep NULL.
+        desired_min_freq = None
+        mf_csv = r.get("min_freq")
+        try:
+            if mf_csv is not None and str(mf_csv).strip() != "":
+                desired_min_freq = float(mf_csv)
+            elif vpanel_vaf_val is not None:
+                desired_min_freq = float(vpanel_vaf_val)
+        except Exception:
+            desired_min_freq = None
+
         db.execute(
             text(
                 """
                 INSERT INTO samples (
                   run_id, pool_id, molecular_sample_id, ngs_sample_name, sample_name_t,
-                  tumour_type, tumour_content, external, status, analysed, vpanel, target_bed, metadata
-                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :external, 'processing', TRUE, :vpanel, :tbed, CAST(:metadata AS jsonb))
+                  tumour_type, tumour_content, min_freq, external, status, analysed, vpanel, vpanel_id, target_bed, metadata
+                ) VALUES (:run, :pool, :msid, :ngs, :ngs, :tt, :tc, :min_freq, :external, 'processing', TRUE, :vpanel, :vpanel_id, :tbed, CAST(:metadata AS jsonb))
                 """
             ),
             {
@@ -521,8 +576,10 @@ def import_samplesheet(
                 "ngs": ngs,
                 "tt": tumour_type,
                 "tc": tc,
+                "min_freq": desired_min_freq,
                 "external": is_external,
-                "vpanel": r.get("vpanel") or None,
+                "vpanel": vpanel_raw or None,
+                "vpanel_id": int(vpanel_id_val) if vpanel_id_val else None,
                 "tbed": r.get("target_bed") or None,
                 "metadata": json.dumps(md),
             },
