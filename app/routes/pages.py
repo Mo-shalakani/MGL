@@ -3048,6 +3048,21 @@ async def upload_samplesheet_root(
         def _write_cfdna_demultiplex_csv(path: Path) -> None:
             # cfDNA-specific demultiplex structure.
             override_cycles_default = "Y101;I8U9;I8;Y101"
+            rows_out: list[list[str]] = []
+            include_lane = False
+            for rr in demux_records:
+                sample_id = str(rr.get("sample_id") or "")
+                index = str(rr.get("index") or "")
+                index2 = str(rr.get("index2") or "")
+                lane_vals_raw = rr.get("lanes") if isinstance(rr.get("lanes"), list) else []
+                lane_vals = [lv for lv in (_normalize_lane_value(x) for x in lane_vals_raw) if lv]
+                lane_vals = sorted(set(lane_vals), key=lambda x: int(x) if x.isdigit() else x)
+                if lane_vals:
+                    include_lane = True
+                    for lane in lane_vals:
+                        rows_out.append([sample_id, index, index2, override_cycles_default, lane])
+                else:
+                    rows_out.append([sample_id, index, index2, override_cycles_default, ""])
             with path.open("w", newline="", encoding="utf-8") as fh:
                 # Keep explicit row text so OverrideCycles stays unquoted.
                 fh.write("[Header],,,\n")
@@ -3057,11 +3072,15 @@ async def upload_samplesheet_root(
                 fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
                 fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
                 fh.write("[BCLConvert_Data],,,\n")
-                fh.write("Sample_ID,index,index2,OverrideCycles\n")
-                for rr in demux_records:
-                    fh.write(
-                        f"{rr.get('sample_id') or ''},{rr.get('index') or ''},{rr.get('index2') or ''},{override_cycles_default}\n"
-                    )
+                if include_lane:
+                    fh.write("Sample_ID,index,index2,OverrideCycles,lane\n")
+                else:
+                    fh.write("Sample_ID,index,index2,OverrideCycles\n")
+                for row_out in rows_out:
+                    if include_lane:
+                        fh.write(",".join(row_out) + "\n")
+                    else:
+                        fh.write(",".join(row_out[:4]) + "\n")
 
         def _write_mixed_demultiplex_csv(path: Path) -> None:
             rows_out, include_lane = _expand_demux_rows(demux_records)
