@@ -74,9 +74,17 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
 
     out: list[dict] = []
     # Filter to BRCA blend tumour reports only (requested scope: *BRCA_Blend-T*).
-    report_files = sorted(
-        p for p in variants_root.rglob("*.vcf.vaf.report") if "brca_blend-t" in p.name.lower()
-    )
+    # Prefer the known folder layout first (<Variants>/<sample>/<sample>.vcf.vaf.report)
+    # to avoid expensive deep recursion on large/shared filesystems.
+    direct_children = [
+        p for p in variants_root.glob("*/*.vcf.vaf.report") if "brca_blend-t" in p.name.lower()
+    ]
+    report_files = sorted(direct_children)
+    if not report_files:
+        # Backward-compatible fallback for legacy deeper trees.
+        report_files = sorted(
+            p for p in variants_root.rglob("*.vcf.vaf.report") if "brca_blend-t" in p.name.lower()
+        )
     for rp in report_files:
         try:
             match = match_brca_rows_for_report(db, pool_code=pool_code, report_file=rp)
@@ -1075,11 +1083,9 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     except Exception:
         tracker_xlsx_url = None
 
-    brca_checks: list[dict] = []
-    try:
-        brca_checks = _load_pool_brca_checks(db, dict(pool_row))
-    except Exception:
-        brca_checks = []
+    # Keep pool detail responsive: BRCA file parsing is loaded on-demand from
+    # a dedicated endpoint when the modal is opened.
+    brca_checks_enabled = str(pool_row.get("status") or "").strip().lower() in ("completed", "processed")
 
     # Ensure CSRF cookie is available for inline forms on page
     csrf_token = ensure_csrf_cookie(request)
@@ -1098,7 +1104,8 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "multiqc_url": multiqc_url,
             "ext_multiqc_url": ext_multiqc_url,
             "tracker_xlsx_url": tracker_xlsx_url,
-            "brca_checks": brca_checks,
+            "brca_checks_enabled": brca_checks_enabled,
+            "brca_checks_url": str(request.url_for("pool_brca_check_content", pool_id=pool_id)),
             "sort_key": sort_key,
             "sort_dir": sort_dir,
             "csrf_token": csrf_token,
@@ -1110,6 +1117,34 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     resp.headers["Cache-Control"] = "no-store"
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return resp
+
+
+@router.get("/pools/{pool_id}/brca-check-content")
+def pool_brca_check_content(pool_id: int, request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
+    """Render BRCA check content lazily for the pool detail modal."""
+    pool_row = db.execute(
+        text("SELECT id, pool_code, name, status, pipeline, run_folder_id FROM pools WHERE id = :pid"),
+        {"pid": pool_id},
+    ).mappings().first()
+    if not pool_row:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Pool not found")
+
+    brca_checks: list[dict] = []
+    try:
+        brca_checks = _load_pool_brca_checks(db, dict(pool_row))
+    except Exception:
+        brca_checks = []
+
+    return templates.TemplateResponse(
+        request,
+        "_brca_check_content.html",
+        {
+            "request": request,
+            "pool": dict(pool_row),
+            "brca_checks": brca_checks,
+        },
+    )
 
 
 @router.get("/pools/{pool_id}/multiqc")
@@ -3013,6 +3048,21 @@ async def upload_samplesheet_root(
         def _write_cfdna_demultiplex_csv(path: Path) -> None:
             # cfDNA-specific demultiplex structure.
             override_cycles_default = "Y101;I8U9;I8;Y101"
+            rows_out: list[list[str]] = []
+            include_lane = False
+            for rr in demux_records:
+                sample_id = str(rr.get("sample_id") or "")
+                index = str(rr.get("index") or "")
+                index2 = str(rr.get("index2") or "")
+                lane_vals_raw = rr.get("lanes") if isinstance(rr.get("lanes"), list) else []
+                lane_vals = [lv for lv in (_normalize_lane_value(x) for x in lane_vals_raw) if lv]
+                lane_vals = sorted(set(lane_vals), key=lambda x: int(x) if x.isdigit() else x)
+                if lane_vals:
+                    include_lane = True
+                    for lane in lane_vals:
+                        rows_out.append([sample_id, index, index2, override_cycles_default, lane])
+                else:
+                    rows_out.append([sample_id, index, index2, override_cycles_default, ""])
             with path.open("w", newline="", encoding="utf-8") as fh:
                 # Keep explicit row text so OverrideCycles stays unquoted.
                 fh.write("[Header],,,\n")
@@ -3022,11 +3072,15 @@ async def upload_samplesheet_root(
                 fh.write("AdapterRead1,GATCGGAAGAGCACACGTCTGAACTCCAGTCACATCTCGTATGCCGTCTTCTGCTTG+AATGATACGGCGACCACCGAGATCTACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
                 fh.write("AdapterRead2,AATGATACGGCGACCACCGAGATCTACACACACTCTTTCCCTACACGACGCTCTTCCGATCT,,\n")
                 fh.write("[BCLConvert_Data],,,\n")
-                fh.write("Sample_ID,index,index2,OverrideCycles\n")
-                for rr in demux_records:
-                    fh.write(
-                        f"{rr.get('sample_id') or ''},{rr.get('index') or ''},{rr.get('index2') or ''},{override_cycles_default}\n"
-                    )
+                if include_lane:
+                    fh.write("Sample_ID,index,index2,OverrideCycles,lane\n")
+                else:
+                    fh.write("Sample_ID,index,index2,OverrideCycles\n")
+                for row_out in rows_out:
+                    if include_lane:
+                        fh.write(",".join(row_out) + "\n")
+                    else:
+                        fh.write(",".join(row_out[:4]) + "\n")
 
         def _write_mixed_demultiplex_csv(path: Path) -> None:
             rows_out, include_lane = _expand_demux_rows(demux_records)
