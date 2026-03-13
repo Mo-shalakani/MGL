@@ -36,8 +36,8 @@
     {% if (proc_status and proc_status|length > 0) or germline_status or somatic_status %}
       {{ mdui.md_button("View Processing Status", variant="outlined", size="md", type="button", attrs='id=\"btn-proc-status\"') }}
     {% endif %}
-    {% if pool.status and (pool.status|lower in ['completed','processed']) and brca_checks and brca_checks|length > 0 %}
-      {{ mdui.md_button("View BRCA Check", variant="outlined", size="md", type="button", attrs='id=\"btn-brca-check\"') }}
+    {% if brca_checks_enabled %}
+      {{ mdui.md_button("View BRCA Check", variant="outlined", size="md", type="button", attrs='id=\"btn-brca-check\" data-url=\"' ~ brca_checks_url ~ '\"') }}
     {% endif %}
   {% endset %}
 
@@ -492,80 +492,13 @@
       </script>
       {% endif %}
 
-      {% if pool.status and (pool.status|lower in ['completed','processed']) and brca_checks and brca_checks|length > 0 %}
-      <div id="brca-check-content" style="display:none;">
-        {% for bc in brca_checks %}
-          <section class="procstat-section">
-            <div class="procstat-head">
-              <h4 class="procstat-title">BRCA Blend Check · {{ bc.sample_id_hint }}</h4>
-              <p class="procstat-summary">
-                {% if bc.rows_total > 0 and bc.rows_matched == bc.rows_total %}
-                  <span class="badge badge--ok">{{ bc.rows_matched }}/{{ bc.rows_total }}</span>
-                {% elif bc.rows_total > 0 %}
-                  <span class="badge badge--warn">{{ bc.rows_matched }}/{{ bc.rows_total }}</span>
-                {% else %}
-                  <span class="badge badge--muted">0/0</span>
-                {% endif %}
-                <span class="muted">rows matched · pipeline: <span class="mono">{{ bc.pipeline_type or '—' }}</span></span>
-              </p>
-            </div>
-            <p class="muted mono" style="margin:4px 0 8px;">
-              Column: {{ bc.selected_altfreq_column or '—' }}{% if bc.column_contains_sample_id %} · sample id detected{% endif %}
-            </p>
-            {% if bc.error %}
-              <p class="muted">Unable to parse report: <span class="mono">{{ bc.error }}</span></p>
-            {% else %}
-            <div class="table-scroll procstat-table-wrap" role="region" aria-label="BRCA blend variant check">
-              <table class="table table--compact table--sticky">
-                <thead>
-                  <tr>
-                    <th>Gene</th>
-                    <th>Position</th>
-                    <th>Table Variant</th>
-                    <th>Report Variant</th>
-                    <th>Expected</th>
-                    <th>Low</th>
-                    <th>High</th>
-                    <th>VAF</th>
-                    <th>Depth</th>
-                    <th>AltDepth</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for r in bc.rows %}
-                  {% set variant_diff = (r.report_variant and r.table_variant and (r.table_variant != r.report_variant)) %}
-                  <tr>
-                    <td class="mono">{{ r.gene }}</td>
-                    <td class="mono">{{ r.position }}</td>
-                    <td class="mono" {% if variant_diff %}style="background:#fff3b0;" title="Variant differs from report"{% endif %}>{{ r.table_variant }}</td>
-                    <td class="mono" {% if variant_diff %}style="background:#fff3b0;" title="Variant differs from reference table"{% endif %}>{{ r.report_variant or '—' }}</td>
-                    <td class="mono">{{ r.expected_frequency_text or '—' }}</td>
-                    <td class="mono">{{ r.low_text or '—' }}</td>
-                    <td class="mono">{{ r.high_text or '—' }}</td>
-                    <td class="mono">
-                      {% if r.vaf is not none and (r.vaf|string)|trim != '' %}
-                        {{ (((r.vaf|float) * 100.0)|round(2)) ~ '%' }}
-                      {% else %}
-                        —
-                      {% endif %}
-                    </td>
-                    <td class="mono">{{ r.depth or '—' }}</td>
-                    <td class="mono">{{ r.alt_depth or '—' }}</td>
-                  </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            </div>
-            {% endif %}
-          </section>
-        {% endfor %}
-      </div>
+      {% if brca_checks_enabled %}
       <script>
         (function(){
           const btn = document.getElementById('btn-brca-check');
-          const content = document.getElementById('brca-check-content');
-          if (!btn || !content) return;
-          btn.addEventListener('click', function(){
+          if (!btn) return;
+          const contentUrl = btn.getAttribute('data-url');
+          btn.addEventListener('click', async function(){
             const wrap = document.createElement('div');
             wrap.id = 'brca-check-modal';
             wrap.className = 'modal';
@@ -579,7 +512,9 @@
                 <h3 class="md-card__title modal__title">BRCA Blend Check</h3>
                 <button type="button" class="modal__close js-close" aria-label="Close BRCA check">✕</button>
               </div>
-              <div class="md-card__body modal__body" style="overflow:auto;">${content.innerHTML}</div>
+              <div class="md-card__body modal__body" style="overflow:auto;">
+                <p class="muted">Loading BRCA checks...</p>
+              </div>
               <div class="modal__footer" style="display:flex; justify-content:flex-end; gap:8px; padding: 0 18px 18px;">
                 <button class="md-btn md-btn--outlined md-btn--sm js-close" type="button">Close</button>
               </div>
@@ -591,6 +526,19 @@
             card.querySelectorAll('.js-close').forEach(el => el.addEventListener('click', close));
             document.addEventListener('keydown', onKey);
             document.body.appendChild(wrap);
+
+            try {
+              const res = await fetch(contentUrl, { credentials: 'same-origin' });
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              const html = await res.text();
+              const body = card.querySelector('.md-card__body');
+              if (body) body.innerHTML = html;
+            } catch (err) {
+              const body = card.querySelector('.md-card__body');
+              if (body) {
+                body.innerHTML = '<p class="muted">Unable to load BRCA checks right now.</p>';
+              }
+            }
           });
         })();
       </script>

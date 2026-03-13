@@ -74,9 +74,17 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
 
     out: list[dict] = []
     # Filter to BRCA blend tumour reports only (requested scope: *BRCA_Blend-T*).
-    report_files = sorted(
-        p for p in variants_root.rglob("*.vcf.vaf.report") if "brca_blend-t" in p.name.lower()
-    )
+    # Prefer the known folder layout first (<Variants>/<sample>/<sample>.vcf.vaf.report)
+    # to avoid expensive deep recursion on large/shared filesystems.
+    direct_children = [
+        p for p in variants_root.glob("*/*.vcf.vaf.report") if "brca_blend-t" in p.name.lower()
+    ]
+    report_files = sorted(direct_children)
+    if not report_files:
+        # Backward-compatible fallback for legacy deeper trees.
+        report_files = sorted(
+            p for p in variants_root.rglob("*.vcf.vaf.report") if "brca_blend-t" in p.name.lower()
+        )
     for rp in report_files:
         try:
             match = match_brca_rows_for_report(db, pool_code=pool_code, report_file=rp)
@@ -1075,11 +1083,9 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     except Exception:
         tracker_xlsx_url = None
 
-    brca_checks: list[dict] = []
-    try:
-        brca_checks = _load_pool_brca_checks(db, dict(pool_row))
-    except Exception:
-        brca_checks = []
+    # Keep pool detail responsive: BRCA file parsing is loaded on-demand from
+    # a dedicated endpoint when the modal is opened.
+    brca_checks_enabled = str(pool_row.get("status") or "").strip().lower() in ("completed", "processed")
 
     # Ensure CSRF cookie is available for inline forms on page
     csrf_token = ensure_csrf_cookie(request)
@@ -1098,7 +1104,8 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "multiqc_url": multiqc_url,
             "ext_multiqc_url": ext_multiqc_url,
             "tracker_xlsx_url": tracker_xlsx_url,
-            "brca_checks": brca_checks,
+            "brca_checks_enabled": brca_checks_enabled,
+            "brca_checks_url": str(request.url_for("pool_brca_check_content", pool_id=pool_id)),
             "sort_key": sort_key,
             "sort_dir": sort_dir,
             "csrf_token": csrf_token,
@@ -1110,6 +1117,34 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     resp.headers["Cache-Control"] = "no-store"
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return resp
+
+
+@router.get("/pools/{pool_id}/brca-check-content")
+def pool_brca_check_content(pool_id: int, request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
+    """Render BRCA check content lazily for the pool detail modal."""
+    pool_row = db.execute(
+        text("SELECT id, pool_code, name, status, pipeline, run_folder_id FROM pools WHERE id = :pid"),
+        {"pid": pool_id},
+    ).mappings().first()
+    if not pool_row:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Pool not found")
+
+    brca_checks: list[dict] = []
+    try:
+        brca_checks = _load_pool_brca_checks(db, dict(pool_row))
+    except Exception:
+        brca_checks = []
+
+    return templates.TemplateResponse(
+        request,
+        "_brca_check_content.html",
+        {
+            "request": request,
+            "pool": dict(pool_row),
+            "brca_checks": brca_checks,
+        },
+    )
 
 
 @router.get("/pools/{pool_id}/multiqc")
