@@ -12,6 +12,7 @@ from ..vpanel_labels import (
     base_from_allowed_panel_label,
     canonical_target_bed_base,
     resolve_vpanel_reference,
+    version_lookup_candidates,
 )
 
 
@@ -147,30 +148,37 @@ class SamplesheetValidator:
                 ver = m.group(1) if m else None
                 candidates: List[str] = []
                 if base:
-                    candidates.extend([base, base.upper()])
                     if ver:
-                        candidates.extend([
-                            f"{base}v{ver}",
-                            f"{base}V{ver}",
-                            f"{base.upper()}v{ver}",
-                            f"{base.upper()}V{ver}",
-                        ])
+                        # Strict version match: if uploader supplies a version,
+                        # do not fall back to base-only name.
+                        for vv in version_lookup_candidates(ver):
+                            candidates.extend([
+                                f"{base}v{vv}",
+                                f"{base}V{vv}",
+                                f"{base.upper()}v{vv}",
+                                f"{base.upper()}V{vv}",
+                            ])
+                    else:
+                        candidates.extend([base, base.upper()])
                 for c in candidates:
                     if c in self.vpanel_allowed_map:
                         return c
                 # Alias-aware fallback (e.g., ct_PAED_Diagnostic2 -> ct_PAED_Diagnosticv2.0)
                 ref = resolve_vpanel_reference(val)
                 if ref:
-                    alias_candidates: List[str] = [ref.name, ref.name.upper()]
+                    alias_candidates: List[str] = []
                     if ref.version:
-                        alias_candidates.extend(
-                            [
-                                f"{ref.name}v{ref.version}",
-                                f"{ref.name}V{ref.version}",
-                                f"{ref.name.upper()}v{ref.version}",
-                                f"{ref.name.upper()}V{ref.version}",
-                            ]
-                        )
+                        for vv in version_lookup_candidates(ref.version):
+                            alias_candidates.extend(
+                                [
+                                    f"{ref.name}v{vv}",
+                                    f"{ref.name}V{vv}",
+                                    f"{ref.name.upper()}v{vv}",
+                                    f"{ref.name.upper()}V{vv}",
+                                ]
+                            )
+                    else:
+                        alias_candidates.extend([ref.name, ref.name.upper()])
                     for c in alias_candidates:
                         if c in self.vpanel_allowed_map:
                             return c
