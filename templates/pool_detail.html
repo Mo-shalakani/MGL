@@ -229,15 +229,6 @@
             <th>Tumour</th>
             <th class="t-num"><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=tumour_content&dir={{ 'asc' if sort_key!='tumour_content' or sort_dir=='desc' else 'desc' }}">% Content</a></th>
             <th><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=vpanel&dir={{ 'asc' if sort_key!='vpanel' or sort_dir=='desc' else 'desc' }}">Panel</a></th>
-            <th class="thresholds-th">
-              Thresholds
-              <div class="threshold-head" aria-hidden="true">
-                <span>Cov</span>
-                <span>Min Freq</span>
-                <span>Min Alt</span>
-                <span class="threshold-head__spacer"></span>
-              </div>
-            </th>
             <th class="t-date"><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=updated_at&dir={{ 'asc' if sort_key!='updated_at' or sort_dir=='desc' else 'desc' }}">Updated</a></th>
             <th><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=qc_outcome&dir={{ 'asc' if sort_key!='qc_outcome' or sort_dir=='desc' else 'desc' }}">QC</a></th>
           </tr>
@@ -247,24 +238,44 @@
           <tr>
             <td><a href="{{ request.url_for('sample_detail', sample_id=s.sample_id) }}">{{ s.sample_id }}</a></td>
             <td class="mono" {% if s.ngs_sample_name %}title="{{ s.ngs_sample_name }}"{% endif %}>{{ s.ngs_sample_name or '-' }}</td>
-            <td>{{ 'Technical' if s.external else 'Clinical' }}</td>
+            <td>
+              {% set origin_locked = pool.status and pool.status|lower == 'processed' %}
+              <form method="post" action="{{ request.url_for('update_sample_origin', pool_id=pool.id, sample_id=s.sample_id) }}" class="pool-origin-form">
+                <select
+                  name="origin"
+                  class="md-input pool-origin-select"
+                  aria-label="Origin for sample {{ s.sample_id }}"
+                  onchange="this.form.submit()"
+                  {% if origin_locked %}disabled title="Origin is locked when pool status is processed"{% endif %}
+                >
+                  <option value="clinical" {% if not s.external %}selected{% endif %}>Clinical</option>
+                  <option value="technical" {% if s.external %}selected{% endif %}>Technical</option>
+                </select>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              </form>
+            </td>
             <td>{{ ui.status_badge(s.status) }}</td>
             <td>{{ s.tumour_type or '-' }}</td>
             <td class="t-num">{{ s.tumour_content or '-' }}</td>
-            <form method="post" action="{{ request.url_for('update_sample_thresholds', pool_id=pool.id, sample_id=s.sample_id) }}" style="contents;">
-              <td class="panel-cell">
-                {# Build allowed vpanel options per sample based on target_bed #}
-                {% set tb = (s.target_bed or '')|lower %}
-                {% set bed_canon = None %}
-                {% if tb in ['rmh200','rmh200solid'] %}
-                  {% set bed_canon = 'RMH200Solid' %}
-                {% elif tb == 'haemonc' %}
-                  {% set bed_canon = 'Haemonc' %}
-                {% elif tb == 'wgs' %}
-                  {% set bed_canon = 'WGS' %}
-                {% endif %}
-                {% set can_edit_vpanel = pool.status and pool.status|lower == 'sequencing' %}
-                <select name="vpanel_id" class="input" style="min-width:12rem;" {% if not can_edit_vpanel %}disabled title="Locked after sequencing"{% endif %}>
+            <td class="panel-cell">
+              {% set vpanel_locked = pool.status and pool.status|lower == 'processed' %}
+              {% set tb = (s.target_bed or '')|lower %}
+              {% set bed_canon = None %}
+              {% if tb in ['rmh200','rmh200solid'] %}
+                {% set bed_canon = 'RMH200Solid' %}
+              {% elif tb == 'haemonc' %}
+                {% set bed_canon = 'Haemonc' %}
+              {% elif tb == 'wgs' %}
+                {% set bed_canon = 'WGS' %}
+              {% endif %}
+              <form method="post" action="{{ request.url_for('update_sample_thresholds', pool_id=pool.id, sample_id=s.sample_id) }}" class="pool-vpanel-form">
+                <select
+                  name="vpanel_id"
+                  class="md-input pool-vpanel-select"
+                  aria-label="Virtual panel for sample {{ s.sample_id }}"
+                  onchange="this.form.submit()"
+                  {% if vpanel_locked %}disabled title="Virtual panel is locked when pool status is processed"{% endif %}
+                >
                   <option value="" {% if not s.vpanel_id %}selected{% endif %}>— None —</option>
                   {% for vp in vp_list %}
                     {% set allow = (vp_allowed_map.get(vp.id) or []) %}
@@ -278,20 +289,11 @@
                     {% endif %}
                   {% endfor %}
                 </select>
-                <div class="muted panel-cell__bed">{{ s.target_bed or '—' }}</div>
-              </td>
-              <td class="thresholds-cell">
-                <div class="threshold-grid">
-                  <input class="input" type="number" name="coverage" step="0.01" min="0" max="1" value="{{ s.cov_threshold if s.cov_threshold is not none else '' }}" placeholder="0.85" aria-label="Coverage threshold" />
-                  <input class="input" type="number" name="min_freq" step="0.01" min="0" max="1" value="{{ s.min_freq|fmt_num if s.min_freq is not none else '' }}" placeholder="0.05" aria-label="Minimum frequency" />
-                  <input class="input" type="number" name="min_alt" step="1" min="0" value="{{ s.min_alt if s.min_alt is not none else '' }}" placeholder="5" aria-label="Minimum alternate reads" />
-                  <div class="threshold-actions">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-                    <button class="btn btn--small" type="submit" formnovalidate>Save</button>
-                  </div>
-                </div>
-              </td>
-            </form>
+                <input type="hidden" name="return_to" value="pool" />
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              </form>
+              <div class="muted panel-cell__bed">{{ s.target_bed or '—' }}</div>
+            </td>
             <td class="t-date mono muted">{{ s.updated_at | fmt_dt }}</td>
             <td>{{ ui.qc_badge(s.qc_outcome) }}</td>
           </tr>
@@ -498,6 +500,51 @@
           const btn = document.getElementById('btn-brca-check');
           if (!btn) return;
           const contentUrl = btn.getAttribute('data-url');
+          function wireBrcaVafTools(root) {
+            if (!root || root.dataset.vafToolsBound === '1') return;
+            root.dataset.vafToolsBound = '1';
+            root.addEventListener('click', async function(evt){
+              const trigger = evt.target.closest('[data-copy-vaf]');
+              if (!trigger || !root.contains(trigger)) return;
+              const section = trigger.closest('.procstat-section');
+              if (!section) return;
+              const statusEl = section.querySelector('[data-copy-vaf-status]');
+              const cells = Array.from(section.querySelectorAll('.brca-vaf-cell'));
+              section.querySelectorAll('.brca-vaf-cell--selected').forEach((el)=>el.classList.remove('brca-vaf-cell--selected'));
+              cells.forEach((cell)=>cell.classList.add('brca-vaf-cell--selected'));
+              const vals = cells
+                .map((cell)=> (cell.textContent || '').trim())
+                .filter((v)=> v && v !== '—');
+              if (!vals.length) {
+                if (statusEl) statusEl.textContent = 'No VAF values to copy';
+                return;
+              }
+              const payload = vals.join('\n');
+              let copied = false;
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                try {
+                  await navigator.clipboard.writeText(payload);
+                  copied = true;
+                } catch (_) {}
+              }
+              if (!copied) {
+                const ta = document.createElement('textarea');
+                ta.value = payload;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.left = '-9999px';
+                document.body.appendChild(ta);
+                ta.select();
+                try { copied = document.execCommand('copy'); } catch (_) {}
+                document.body.removeChild(ta);
+              }
+              if (statusEl) {
+                statusEl.textContent = copied
+                  ? `${vals.length} VAF value${vals.length === 1 ? '' : 's'} copied`
+                  : 'Unable to copy automatically';
+              }
+            });
+          }
           btn.addEventListener('click', async function(){
             const wrap = document.createElement('div');
             wrap.id = 'brca-check-modal';
@@ -532,7 +579,10 @@
               if (!res.ok) throw new Error(`HTTP ${res.status}`);
               const html = await res.text();
               const body = card.querySelector('.md-card__body');
-              if (body) body.innerHTML = html;
+              if (body) {
+                body.innerHTML = html;
+                wireBrcaVafTools(body);
+              }
             } catch (err) {
               const body = card.querySelector('.md-card__body');
               if (body) {

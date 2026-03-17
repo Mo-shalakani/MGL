@@ -36,22 +36,33 @@
           <div class="sample-fact__v t-num">{{ sample.tumour_content or '-' }}</div>
         </div>
         <div class="sample-fact">
-          <div class="sample-fact__k">Coverage Threshold</div>
-          <div class="sample-fact__v t-num">{{ sample.coverage if sample.coverage is not none else '-' }}</div>
-        </div>
-        <div class="sample-fact">
-          <div class="sample-fact__k">Min Frequency</div>
-          <div class="sample-fact__v t-num">{{ sample.min_freq if sample.min_freq is not none else '-' }}</div>
-        </div>
-        <div class="sample-fact">
-          <div class="sample-fact__k">Min Alt</div>
-          <div class="sample-fact__v t-num">{{ sample.min_alt if sample.min_alt is not none else '-' }}</div>
-        </div>
-        <div class="sample-fact">
           <div class="sample-fact__k">Updated</div>
           <div class="sample-fact__v muted t-date">{{ sample.updated_at | fmt_dt }}</div>
         </div>
       </div>
+  {% endcall %}
+
+  {% call mdui.md_card(title="Thresholds", subtitle="Update coverage and variant calling thresholds for this sample.") %}
+    <form method="post" action="{{ request.url_for('update_sample_thresholds', pool_id=sample.pool_id, sample_id=sample.id) }}" class="sample-threshold-form">
+      <div class="sample-threshold-form__row">
+        <div class="sample-threshold-field">
+          <label class="sample-threshold-field__label" for="coverage">Coverage</label>
+          <input class="md-input" id="coverage" type="number" name="coverage" step="0.01" min="0" max="1" value="{{ sample.coverage if sample.coverage is not none else '' }}" placeholder="0.85" />
+        </div>
+        <div class="sample-threshold-field">
+          <label class="sample-threshold-field__label" for="min_freq">Min Frequency</label>
+          <input class="md-input" id="min_freq" type="number" name="min_freq" step="0.01" min="0" max="1" value="{{ sample.min_freq if sample.min_freq is not none else '' }}" placeholder="0.05" />
+        </div>
+        <div class="sample-threshold-field">
+          <label class="sample-threshold-field__label" for="min_alt">Min Alt</label>
+          <input class="md-input" id="min_alt" type="number" name="min_alt" step="1" min="0" value="{{ sample.min_alt if sample.min_alt is not none else '' }}" placeholder="5" />
+        </div>
+        <div class="sample-threshold-actions">
+          {{ mdui.md_button("Save Thresholds", type="submit", size="sm") }}
+        </div>
+      </div>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+    </form>
   {% endcall %}
 
   {% set has_mqc = mqc_stats is not none %}

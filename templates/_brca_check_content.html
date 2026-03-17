@@ -3,20 +3,35 @@
     <section class="procstat-section">
       <div class="procstat-head">
         <h4 class="procstat-title">BRCA Blend Check · {{ bc.sample_id_hint }}</h4>
-        <p class="procstat-summary">
-          {% if bc.rows_total > 0 and bc.rows_matched == bc.rows_total %}
-            <span class="badge badge--ok">{{ bc.rows_matched }}/{{ bc.rows_total }}</span>
-          {% elif bc.rows_total > 0 %}
-            <span class="badge badge--warn">{{ bc.rows_matched }}/{{ bc.rows_total }}</span>
-          {% else %}
-            <span class="badge badge--muted">0/0</span>
-          {% endif %}
-          <span class="muted">rows matched · pipeline: <span class="mono">{{ bc.pipeline_type or '—' }}</span></span>
-        </p>
+        <div class="procstat-head__actions">
+          <p class="procstat-summary">
+            {% if bc.rows_total > 0 and bc.rows_matched == bc.rows_total %}
+              <span class="badge badge--ok">{{ bc.rows_matched }}/{{ bc.rows_total }}</span>
+            {% elif bc.rows_total > 0 %}
+              <span class="badge badge--warn">{{ bc.rows_matched }}/{{ bc.rows_total }}</span>
+            {% else %}
+              <span class="badge badge--muted">0/0</span>
+            {% endif %}
+            <span class="muted">rows matched · pipeline: <span class="mono">{{ bc.pipeline_type or '—' }}</span></span>
+          </p>
+          <button type="button" class="md-btn md-btn--outlined md-btn--sm brca-vaf-copy-btn" data-copy-vaf>Copy VAF Column</button>
+          <span class="muted mono brca-vaf-copy-status" data-copy-vaf-status aria-live="polite"></span>
+        </div>
       </div>
       <p class="muted mono" style="margin:4px 0 8px;">
         Column: {{ bc.selected_altfreq_column or '—' }}{% if bc.column_contains_sample_id %} · sample id detected{% endif %}
       </p>
+      <p class="muted mono" style="margin:4px 0 8px;">
+        {% set brca1_mean_txt = (('%.2f'|format(bc.brca1_mean)).rstrip('0').rstrip('.')) if bc.brca1_mean is not none else '—' %}
+        {% set brca2_mean_txt = (('%.2f'|format(bc.brca2_mean)).rstrip('0').rstrip('.')) if bc.brca2_mean is not none else '—' %}
+        Mean coverage (gene report): BRCA1
+        <strong>{{ brca1_mean_txt }}</strong>
+        · BRCA2
+        <strong>{{ brca2_mean_txt }}</strong>
+      </p>
+      {% if bc.brca_gene_report_error %}
+        <p class="muted mono" style="margin:4px 0 8px;">Gene report note: {{ bc.brca_gene_report_error }}</p>
+      {% endif %}
       {% if bc.error %}
         <p class="muted">Unable to parse report: <span class="mono">{{ bc.error }}</span></p>
       {% else %}
@@ -47,7 +62,7 @@
               <td class="mono">{{ r.expected_frequency_text or '—' }}</td>
               <td class="mono">{{ r.low_text or '—' }}</td>
               <td class="mono">{{ r.high_text or '—' }}</td>
-              <td class="mono">
+              <td class="mono brca-vaf-cell">
                 {% if r.vaf is not none and (r.vaf|string)|trim != '' %}
                   {{ (((r.vaf|float) * 100.0)|round(2)) ~ '%' }}
                 {% else %}

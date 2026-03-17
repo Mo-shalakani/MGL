@@ -63,14 +63,95 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
         return []
 
     settings = get_settings()
-    variants_root = (
+    report_root = (
         Path(settings.report_formatter_root.rstrip("/"))
         / "001.reports"
         / pool_code
-        / "Variants"
     )
+    variants_root = report_root / "Variants"
+    stats_root = report_root / "Stats"
     if not variants_root.exists():
         return []
+
+    def _parse_float_or_none(raw) -> float | None:
+        if raw is None:
+            return None
+        txt = str(raw).strip()
+        if not txt:
+            return None
+        try:
+            return float(txt)
+        except Exception:
+            return None
+
+    def _load_brca_gene_means(sample_id_hint: str) -> dict:
+        """
+        Read per-sample gene coverage report and extract BRCA1/BRCA2 Mean values.
+        Supports both legacy and current filename separators:
+        - <sample>.gene-report.tsv
+        - <sample>.gene.report.tsv
+        """
+        if not stats_root.exists():
+            return {
+                "brca_gene_report_file": None,
+                "brca1_mean": None,
+                "brca2_mean": None,
+                "brca_gene_report_error": "Stats folder not found",
+            }
+        sample = (sample_id_hint or "").strip()
+        candidates = [
+            stats_root / f"{sample}.gene-report.tsv",
+            stats_root / f"{sample}.gene.report.tsv",
+        ]
+        rp = next((p for p in candidates if p.exists()), None)
+        if rp is None and sample:
+            # Backward-compatible fallback when naming includes extra suffixes.
+            try:
+                rp = next(
+                    (
+                        p
+                        for p in sorted(stats_root.glob("*.tsv"))
+                        if sample.lower() in p.name.lower()
+                        and ("gene-report.tsv" in p.name.lower() or "gene.report.tsv" in p.name.lower())
+                    ),
+                    None,
+                )
+            except Exception:
+                rp = None
+        if rp is None:
+            return {
+                "brca_gene_report_file": None,
+                "brca1_mean": None,
+                "brca2_mean": None,
+                "brca_gene_report_error": "Gene report file not found",
+            }
+        try:
+            brca1_mean = None
+            brca2_mean = None
+            with rp.open("r", encoding="utf-8-sig", newline="") as fh:
+                reader = csv.DictReader(fh, delimiter="\t")
+                for row in reader:
+                    gene = str(row.get("Gene") or row.get("gene") or "").strip().upper()
+                    if gene not in ("BRCA1", "BRCA2"):
+                        continue
+                    mean_val = _parse_float_or_none(row.get("Mean") or row.get("mean"))
+                    if gene == "BRCA1":
+                        brca1_mean = mean_val
+                    elif gene == "BRCA2":
+                        brca2_mean = mean_val
+            return {
+                "brca_gene_report_file": str(rp),
+                "brca1_mean": brca1_mean,
+                "brca2_mean": brca2_mean,
+                "brca_gene_report_error": None,
+            }
+        except Exception as exc:
+            return {
+                "brca_gene_report_file": str(rp),
+                "brca1_mean": None,
+                "brca2_mean": None,
+                "brca_gene_report_error": str(exc),
+            }
 
     out: list[dict] = []
     # Filter to BRCA blend tumour reports only (requested scope: *BRCA_Blend-T*).
@@ -88,6 +169,7 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
     for rp in report_files:
         try:
             match = match_brca_rows_for_report(db, pool_code=pool_code, report_file=rp)
+            gene_means = _load_brca_gene_means(match.sample_id_hint)
             rows = []
             matched_count = 0
             for r in match.rows:
@@ -119,6 +201,10 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
                     "rows": rows,
                     "rows_total": len(rows),
                     "rows_matched": matched_count,
+                    "brca_gene_report_file": gene_means.get("brca_gene_report_file"),
+                    "brca1_mean": gene_means.get("brca1_mean"),
+                    "brca2_mean": gene_means.get("brca2_mean"),
+                    "brca_gene_report_error": gene_means.get("brca_gene_report_error"),
                 }
             )
         except Exception as exc:
@@ -132,6 +218,10 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
                     "rows": [],
                     "rows_total": 0,
                     "rows_matched": 0,
+                    "brca_gene_report_file": None,
+                    "brca1_mean": None,
+                    "brca2_mean": None,
+                    "brca_gene_report_error": None,
                     "error": str(exc),
                 }
             )
@@ -831,9 +921,6 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
           COALESCE(q.qc_outcome::text, 'pass') AS qc_outcome,
           COALESCE(s.vpanel, s.target_bed) AS vpanel,
           s.vpanel_id,
-          s.coverage AS cov_threshold,
-          s.min_freq,
-          s.min_alt,
           s.updated_at
         FROM v_pool_samples s
         LEFT JOIN LATERAL (
@@ -936,7 +1023,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     except Exception:
         somatic_status = None
 
-    # Load active virtual panels for inline editing; map id -> allowed target bed bases.
+    # Active virtual panel options for inline pool-table editing.
     vp_rows = db.execute(
         text(
             "SELECT id, name, version, panel_base FROM mdx.vpanels WHERE active = TRUE ORDER BY name, version, panel_base"
@@ -1553,6 +1640,7 @@ def update_sample_thresholds(
     min_freq: str | None = Form(None),
     min_alt: str | None = Form(None),
     vpanel_id: int | None = Form(None),
+    return_to: str | None = Form(None),
     csrf_token: str | None = Form(None),
     db: Session = Depends(get_db),
     user = Depends(require_auth),
@@ -1633,7 +1721,7 @@ def update_sample_thresholds(
     # and automatic min_freq sync from vpanel VAF when min_freq is not
     # explicitly provided in the form.
     pool_status = db.execute(text("SELECT status::text FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).scalar()
-    allow_vpanel_edit = (str(pool_status or '').lower() == 'sequencing')
+    allow_vpanel_edit = (str(pool_status or '').lower() != 'processed')
     if allow_vpanel_edit and ((vp_id_new is None and cur.get("vpanel_id") is not None) or (vp_id_new is not None and vp_id_new != (cur.get("vpanel_id") or None))):
         # If setting a non-null virtual panel, validate it matches sample target_bed.
         selected_vpanel_vaf = None
@@ -1691,7 +1779,9 @@ def update_sample_thresholds(
         db.commit()
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=str(request.url_for("pool_detail", pool_id=pool_id)), status_code=303)
+    if (return_to or "").strip().lower() == "pool":
+        return RedirectResponse(url=str(request.url_for("pool_detail", pool_id=pool_id)), status_code=303)
+    return RedirectResponse(url=str(request.url_for("sample_detail", sample_id=sample_id)), status_code=303)
 
 
 @router.get("/samples/{sample_id}")

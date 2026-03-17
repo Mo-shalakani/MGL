@@ -455,6 +455,52 @@ body {
 .sample-qc-inline .md-input {
   margin: 0;
 }
+.sample-threshold-form {
+  margin-top: 2px;
+}
+.sample-threshold-form__row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sample-threshold-field {
+  display: grid;
+  gap: 4px;
+  min-width: 7.5rem;
+}
+.sample-threshold-field__label {
+  color: var(--md-on-surface-variant);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.sample-threshold-field .md-input {
+  margin: 0;
+  width: 7.5rem;
+  min-width: 7.5rem;
+  max-width: 7.5rem;
+  padding: 8px 10px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sample-threshold-actions {
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 1px;
+}
+
+@media (max-width: 720px) {
+  .sample-threshold-field {
+    min-width: 6.5rem;
+  }
+  .sample-threshold-field .md-input {
+    width: 6.5rem;
+    min-width: 6.5rem;
+    max-width: 6.5rem;
+  }
+}
 
 /* Opt-in density + striping so other pages can choose their own balance. */
 .table--compact { font-size: 13px; }
@@ -524,38 +570,40 @@ body {
 .t-num input { text-align: right; font-variant-numeric: tabular-nums; }
 .t-date { font-variant-numeric: tabular-nums; }
 
-/* Pool detail: grouped columns ("Panel" + "Thresholds") */
-.panel-cell select.input { min-width: 12rem; }
+/* Pool detail: panel helper text */
 .panel-cell__bed { margin-top: 4px; font-size: 12px; }
-
-.thresholds-cell { min-width: 20rem; }
-.threshold-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(5.25rem, 1fr)) auto;
-  align-items: center;
-  gap: 8px 10px;
+.pool-origin-form {
+  margin: 0;
 }
-.threshold-grid input.input {
-  width: 100%;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
+.pool-origin-select.md-input {
+  width: 8rem;
+  min-width: 8rem;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  border-bottom-width: 1px;
+  font-size: 12px;
 }
-.threshold-actions { display: flex; justify-content: flex-end; align-items: center; }
-.threshold-actions .btn { white-space: nowrap; }
-
-.thresholds-th { min-width: 20rem; }
-.threshold-head {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(5.25rem, 1fr)) auto;
-  gap: 8px 10px;
-  margin-top: 6px;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--md-on-surface-variant);
-  white-space: nowrap;
+.pool-origin-select.md-input:disabled {
+  opacity: 0.75;
+  cursor: not-allowed;
 }
-.threshold-head__spacer { visibility: hidden; }
+.pool-vpanel-form {
+  margin: 0;
+}
+.pool-vpanel-select.md-input {
+  width: 14rem;
+  min-width: 14rem;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  border-bottom-width: 1px;
+  font-size: 12px;
+}
+.pool-vpanel-select.md-input:disabled {
+  opacity: 0.75;
+  cursor: not-allowed;
+}
 
 /* Pool page: header actions should read as a "toolbar", not a second headline. */
 .md-card--pool .md-card__actions { gap: 8px; justify-content: flex-end; }
@@ -687,6 +735,21 @@ a:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 3px; bor
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+.procstat-head__actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.brca-vaf-copy-btn { white-space: nowrap; }
+.brca-vaf-copy-status {
+  min-width: 9rem;
+  font-size: 12px;
+}
+.brca-vaf-cell--selected {
+  background: color-mix(in srgb, var(--md-primary) 14%, transparent);
 }
 .procstat-table-wrap {
   margin-top: 0;
