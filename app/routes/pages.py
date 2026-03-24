@@ -14,6 +14,7 @@ from ..security.auth import require_auth
 from ..templates import templates
 from ..security.csrf import CSRF_COOKIE_NAME, ensure_csrf_cookie
 from ..services.brca_matcher import match_brca_rows_for_report
+from ..services.mcodes_resolver import apply_mcodes_tumourtype_overrides
 from ..vpanel_labels import (
     canonical_allowed_panel_label_versioned,
     parse_allowed_panel_label,
@@ -518,6 +519,14 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
     # Ensure CSRF for upload form on this page
     csrf_token = ensure_csrf_cookie(request)
     msg = request.query_params.get("msg")
+    mcodes_notice = None
+    try:
+        mcodes_failed = int(request.query_params.get("mcodes_failed") or "0")
+        mcodes_checked = int(request.query_params.get("mcodes_checked") or "0")
+        if msg == "uploaded" and mcodes_checked > 0 and mcodes_failed > 0:
+            mcodes_notice = f"{mcodes_failed}/{mcodes_checked} samples failed m-codes lookup and were set to 0|Any."
+    except Exception:
+        mcodes_notice = None
     resp = templates.TemplateResponse(request, "home.html", {
             "request": request,
             "user": user,
@@ -527,6 +536,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
             "vp_gene_query": (request.query_params.get("vp_genes") or ""),
             "csrf_token": csrf_token,
             "message": msg,
+            "mcodes_notice": mcodes_notice,
         },
     )
     resp.headers["Cache-Control"] = "no-store"
@@ -2430,6 +2440,8 @@ async def upload_samplesheet_root(
             if nk not in orig_map:
                 orig_map[nk] = k
         nr["__orig_headers"] = orig_map
+        # Preserve source line number for user-facing validation/import errors.
+        nr["__line_number"] = len(rows) + 2  # header is line 1
         rows.append(nr)
 
     # Normalize/override pool_id in each row to match effective pool code (canonical)
@@ -2526,6 +2538,22 @@ async def upload_samplesheet_root(
         # End the read-only transaction to avoid idle-in-transaction workers.
         db.rollback()
         return resp
+
+    # 1b) For Somatic/Germline uploads, resolve tumour_type via sample-mcodes API.
+    # If lookup fails for a row, fall back to 0|Any and continue import.
+    mcodes_summary = apply_mcodes_tumourtype_overrides(rows, db, pipeline_type)
+    mcodes_failed_lines: set[int] = set()
+    if mcodes_summary.errors:
+        for err in mcodes_summary.errors:
+            if int(err.line or 0) > 0:
+                mcodes_failed_lines.add(int(err.line))
+    for rr in rows:
+        try:
+            line_no = int(rr.get("__line_number") or 0)
+        except Exception:
+            line_no = 0
+        if line_no in mcodes_failed_lines:
+            rr["tumour_type"] = "0|Any"
 
     # Determine runs present
     run_names = sorted({r.get("run_id") for r in rows if r.get("run_id")})
@@ -2964,7 +2992,7 @@ async def upload_samplesheet_root(
             # Build metadata: capture all fields not mapped to typed columns; include empty values
             used_keys = {
                 "run_id","pool_id","proj_id","samp_id","samp_name","tumour_type","tumour_content",
-                "vpanel","target_bed","vpanel_id","lane"
+                "vpanel","target_bed","vpanel_id","lane","__line_number"
             }
             md: dict[str, object] = {}
             orig_map = r.get("__orig_headers") or {}
@@ -3220,4 +3248,7 @@ async def upload_samplesheet_root(
         )
 
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(url=f"{request.url_for('home')}?msg=uploaded", status_code=303)
+    redirect_url = f"{request.url_for('home')}?msg=uploaded"
+    if (mcodes_summary.checked or 0) > 0 and (mcodes_summary.failed or 0) > 0:
+        redirect_url += f"&mcodes_failed={int(mcodes_summary.failed)}&mcodes_checked={int(mcodes_summary.checked)}"
+    return RedirectResponse(url=redirect_url, status_code=303)

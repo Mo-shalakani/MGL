@@ -133,6 +133,11 @@ class Settings:
     # Number of allowed re-submissions after the initial MultiQC submit.
     # Example: 2 => at most 3 total submissions (1 initial + 2 retries).
     pipeline_watch_multiqc_max_resubmits: int = int(os.getenv("PIPELINE_WATCH_MULTIQC_MAX_RESUBMITS", "2"))
+    # Cooldown for repeated terminal watcher audit events (e.g. max retries reached)
+    # to prevent per-interval audit log spam.
+    pipeline_watch_exhausted_audit_repeat_seconds: int = int(
+        os.getenv("PIPELINE_WATCH_EXHAUSTED_AUDIT_REPEAT_SECONDS", "3600")
+    )
 
     # Sample completion watcher (SSH squeue)
     samples_watch_enabled: bool = os.getenv("SAMPLES_WATCH_ENABLED", "true").lower() == "true"
@@ -185,6 +190,11 @@ class Settings:
     # - This is distinct from EXTERNAL_API_DRY_RUN, which keeps the call local-only
     #   in our app and does not contact the external API at all.
     external_api_call_with_dry_run: bool = os.getenv("EXTERNAL_API_CALL_WITH_DRY_RUN", "false").lower() == "true"
+    # sample-mcodes lookup during samplesheet uploads (Somatic/Germline only).
+    # Uses the same Reporter API auth credentials as external imports.
+    mcodes_lookup_enabled: bool = os.getenv("MCODES_LOOKUP_ENABLED", "true").lower() == "true"
+    mcodes_endpoint_path: str = os.getenv("MCODES_ENDPOINT_PATH", "/sample-mcodes")
+    mcodes_timeout_seconds: int = int(os.getenv("MCODES_TIMEOUT_SECONDS", "10"))
     # Constant mappings required by the external API
     germline_import_pipeline_value: str = os.getenv("GERMLINE_IMPORT_PIPELINE_VALUE", "fullanalysis")
     somatic_import_pipeline_value: str = os.getenv("SOMATIC_IMPORT_PIPELINE_VALUE", "fullanalysis")
