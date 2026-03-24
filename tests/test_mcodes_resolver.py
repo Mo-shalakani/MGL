@@ -57,6 +57,7 @@ def _settings() -> SimpleNamespace:
 def test_normalize_mcodes_tumourtype_replaces_spaces_with_hyphen() -> None:
     assert mcodes_resolver.normalize_mcodes_tumourtype("Bone Marrow") == "Bone-Marrow"
     assert mcodes_resolver.normalize_mcodes_tumourtype(" Bone   Marrow ") == "Bone-Marrow"
+    assert mcodes_resolver.normalize_mcodes_tumourtype("Prostate, left lobe") == "Prostate-left-lobe"
 
 
 def test_should_skip_lookup_for_control_and_panel_tokens() -> None:
@@ -65,8 +66,14 @@ def test_should_skip_lookup_for_control_and_panel_tokens() -> None:
     assert mcodes_resolver.should_skip_mcodes_lookup("26SP-013M0005") is False
 
 
-def test_apply_mcodes_overrides_tumour_type_from_pcgrcode(monkeypatch) -> None:
-    rows = [{"samp_id": "26SP-013M0005", "tumour_type": "from-sheet", "__line_number": 2}]
+def test_format_mcodes_lookup_sample_id_handles_compact_and_suffixed_ids() -> None:
+    assert mcodes_resolver.format_mcodes_lookup_sample_id("25SP070M0180-510212755-T") == "25SP-070M0180"
+    assert mcodes_resolver.format_mcodes_lookup_sample_id("26SP-013M0005-T") == "26SP-013M0005"
+    assert mcodes_resolver.format_mcodes_lookup_sample_id("26SP-013M0005") == "26SP-013M0005"
+
+
+def test_skip_control_sample_canonicalizes_uploaded_any_tumour_type(monkeypatch) -> None:
+    rows = [{"samp_id": "Control-ABC-1", "tumour_type": "0| any tumour type"}]
     db = _FakeDB([
         {"specimen_source_description": "Bone-Marrow", "pcgrcode": "0|bm"},
     ])
@@ -74,7 +81,26 @@ def test_apply_mcodes_overrides_tumour_type_from_pcgrcode(monkeypatch) -> None:
     def _fake_post(*_args, **_kwargs):
         return _Resp(payload={"token": "abc"})
 
+    monkeypatch.setattr(mcodes_resolver.requests, "post", _fake_post)
+
+    summary = mcodes_resolver.apply_mcodes_tumourtype_overrides(rows, db, "Somatic", settings=_settings())
+    assert summary.skipped == 1
+    assert rows[0]["tumour_type"] == "0|Any"
+
+
+def test_apply_mcodes_overrides_tumour_type_from_pcgrcode(monkeypatch) -> None:
+    rows = [{"samp_id": "25SP070M0180-510212755-T", "tumour_type": "from-sheet", "__line_number": 2}]
+    db = _FakeDB([
+        {"specimen_source_description": "Bone-Marrow", "pcgrcode": "0|bm"},
+    ])
+
+    def _fake_post(*_args, **_kwargs):
+        return _Resp(payload={"token": "abc"})
+
+    seen_params = {}
+
     def _fake_get(*_args, **_kwargs):
+        seen_params.update(_kwargs.get("params") or {})
         return _Resp(payload=[{"tumourtype": "Bone Marrow"}])
 
     monkeypatch.setattr(mcodes_resolver.requests, "post", _fake_post)
@@ -85,6 +111,7 @@ def test_apply_mcodes_overrides_tumour_type_from_pcgrcode(monkeypatch) -> None:
     assert summary.failed == 0
     assert summary.mapped == 1
     assert rows[0]["tumour_type"] == "0|bm"
+    assert seen_params.get("molecular_sample_id") == "25SP-070M0180"
 
 
 def test_apply_mcodes_fails_when_sample_missing(monkeypatch) -> None:

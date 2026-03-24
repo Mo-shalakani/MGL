@@ -133,6 +133,11 @@ class Settings:
     # Number of allowed re-submissions after the initial MultiQC submit.
     # Example: 2 => at most 3 total submissions (1 initial + 2 retries).
     pipeline_watch_multiqc_max_resubmits: int = int(os.getenv("PIPELINE_WATCH_MULTIQC_MAX_RESUBMITS", "2"))
+    # Cooldown for repeated terminal watcher audit events (e.g. max retries reached)
+    # to prevent per-interval audit log spam.
+    pipeline_watch_exhausted_audit_repeat_seconds: int = int(
+        os.getenv("PIPELINE_WATCH_EXHAUSTED_AUDIT_REPEAT_SECONDS", "3600")
+    )
 
     # Sample completion watcher (SSH squeue)
     samples_watch_enabled: bool = os.getenv("SAMPLES_WATCH_ENABLED", "true").lower() == "true"

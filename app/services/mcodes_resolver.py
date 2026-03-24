@@ -47,6 +47,35 @@ def should_skip_mcodes_lookup(sample_id: str) -> bool:
     return any(tok in sid for tok in _SKIP_SAMPLE_KEYWORDS)
 
 
+def format_mcodes_lookup_sample_id(sample_id: str) -> str:
+    """Normalize local sample IDs into Reporter sample-mcodes lookup IDs.
+
+    Rules:
+    - If first token is a compact ID (e.g. 25SP070M0180), insert '-' after first 4 chars:
+      25SP070M0180 -> 25SP-070M0180
+    - If already split as 2 tokens before optional suffixes (e.g. 26SP-013M0005-T),
+      keep first two tokens: 26SP-013M0005
+    - Otherwise, return best-effort original tokenized form.
+    """
+    raw = (sample_id or "").strip()
+    if not raw:
+        return ""
+    parts = [p for p in raw.split("-") if p != ""]
+    if not parts:
+        return raw
+
+    first = parts[0].strip()
+    if len(first) > 4:
+        return f"{first[:4]}-{first[4:]}"
+
+    if len(first) == 4 and len(parts) >= 2:
+        second = parts[1].strip()
+        if second:
+            return f"{first}-{second}"
+
+    return first
+
+
 def normalize_mcodes_tumourtype(value: str) -> str:
     """Normalize API tumourtype to match local specimen source style.
 
@@ -54,9 +83,25 @@ def normalize_mcodes_tumourtype(value: str) -> str:
     - collapse repeated spaces
     - replace spaces with '-' for lookup
     """
-    txt = re.sub(r"\s+", " ", (value or "").strip())
-    txt = txt.replace(" ", "-")
-    txt = re.sub(r"-+", "-", txt)
+    txt = (value or "").strip()
+    # Treat commas and whitespace as separators and normalize to hyphen-delimited token form.
+    txt = re.sub(r"[\s,]+", "-", txt)
+    txt = re.sub(r"-+", "-", txt).strip("-")
+    return txt
+
+
+def normalize_uploaded_any_tumour_type(value: str) -> str:
+    """Canonicalize uploaded 'any tumour type' variants to 0|Any."""
+    txt = (value or "").strip()
+    if not txt:
+        return txt
+    norm = re.sub(r"[\s,_-]+", "", txt).lower()
+    # Accept common sheet variants like:
+    # - 0| any tumour type
+    # - 0|any tumour type
+    # - 0|anytumourtype
+    if norm in {"0|anytumourtype", "0|anytumortype"}:
+        return "0|Any"
     return txt
 
 
@@ -157,11 +202,13 @@ def apply_mcodes_tumourtype_overrides(
             summary.errors.append(McodesLookupError(line=line_no, sample_id="", reason="Missing sample id for mcodes lookup"))
             continue
         if should_skip_mcodes_lookup(sample_id):
+            row["tumour_type"] = normalize_uploaded_any_tumour_type(str(row.get("tumour_type") or ""))
             summary.skipped += 1
             continue
 
+        lookup_sample_id = format_mcodes_lookup_sample_id(sample_id)
         summary.checked += 1
-        cached = cache.get(sample_id)
+        cached = cache.get(lookup_sample_id)
         if cached is not None:
             ok_cached, val_cached = cached
             if ok_cached:
@@ -176,19 +223,19 @@ def apply_mcodes_tumourtype_overrides(
             resp = requests.get(
                 endpoint,
                 headers=headers,
-                params={"molecular_sample_id": sample_id},
+                params={"molecular_sample_id": lookup_sample_id},
                 timeout=timeout_s,
             )
         except Exception as exc:
             msg = f"sample-mcodes API request failed: {exc}"
-            cache[sample_id] = (False, msg)
+            cache[lookup_sample_id] = (False, msg)
             summary.failed += 1
             summary.errors.append(McodesLookupError(line=line_no, sample_id=sample_id, reason=msg))
             continue
 
         if resp.status_code != 200:
             msg = f"sample-mcodes API returned HTTP {resp.status_code}"
-            cache[sample_id] = (False, msg)
+            cache[lookup_sample_id] = (False, msg)
             summary.failed += 1
             summary.errors.append(McodesLookupError(line=line_no, sample_id=sample_id, reason=msg))
             continue
@@ -197,14 +244,14 @@ def apply_mcodes_tumourtype_overrides(
             payload = resp.json()
         except Exception:
             msg = "sample-mcodes API returned non-JSON payload"
-            cache[sample_id] = (False, msg)
+            cache[lookup_sample_id] = (False, msg)
             summary.failed += 1
             summary.errors.append(McodesLookupError(line=line_no, sample_id=sample_id, reason=msg))
             continue
 
         if not isinstance(payload, list) or not payload:
             msg = "Sample not present in mcodes"
-            cache[sample_id] = (False, msg)
+            cache[lookup_sample_id] = (False, msg)
             summary.failed += 1
             summary.errors.append(McodesLookupError(line=line_no, sample_id=sample_id, reason=msg))
             continue
@@ -213,7 +260,7 @@ def apply_mcodes_tumourtype_overrides(
         raw_tumourtype = str(first.get("tumourtype") or "").strip()
         if not raw_tumourtype:
             msg = "sample-mcodes response missing tumourtype"
-            cache[sample_id] = (False, msg)
+            cache[lookup_sample_id] = (False, msg)
             summary.failed += 1
             summary.errors.append(McodesLookupError(line=line_no, sample_id=sample_id, reason=msg))
             continue
@@ -222,7 +269,7 @@ def apply_mcodes_tumourtype_overrides(
         mapped = specimen_source_map.get(lookup_key)
         if not mapped:
             msg = f"No EpicSpecimenSource mapping for tumourtype '{normalize_mcodes_tumourtype(raw_tumourtype)}'"
-            cache[sample_id] = (False, msg)
+            cache[lookup_sample_id] = (False, msg)
             summary.failed += 1
             summary.errors.append(McodesLookupError(line=line_no, sample_id=sample_id, reason=msg))
             continue
@@ -230,7 +277,7 @@ def apply_mcodes_tumourtype_overrides(
         pcgrcode, specimen_desc = mapped
         row["tumour_type"] = pcgrcode
         row["specimensourcedescription"] = specimen_desc
-        cache[sample_id] = (True, pcgrcode)
+        cache[lookup_sample_id] = (True, pcgrcode)
         summary.mapped += 1
 
     return summary

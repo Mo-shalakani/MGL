@@ -12,6 +12,9 @@
   {% call mdui.md_card(title="Pools", subtitle="Select a pool to view its samples, or upload a samplesheet.", classes="md-card--hero") %}
       {% if message == 'uploaded' %}
         {{ mdui.md_notice("Samplesheet uploaded and imported.", kind="success") }}
+        {% if mcodes_notice %}
+          {{ mdui.md_notice(mcodes_notice, kind="warning") }}
+        {% endif %}
       {% endif %}
       {% if message == 'pool_generated' %}
         {{ mdui.md_notice("Generated Pool_ID " ~ (request.query_params.get('pool_code') or '') ~ ".", kind="success") }}

@@ -16,7 +16,7 @@ Teaching note:
 import asyncio
 import logging
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import text
 
@@ -31,6 +31,47 @@ from ..routes.api_import import (
 
 
 log = logging.getLogger(__name__)
+
+
+def _compact_status_update_payload(payload: Any) -> Any:
+    if not isinstance(payload, dict):
+        return payload
+    out: dict[str, Any] = {}
+    for k in ("ok", "pool_code", "status", "error", "error_type", "error_detail"):
+        if payload.get(k) is not None:
+            out[k] = payload.get(k)
+    rs = payload.get("remote_submission")
+    if isinstance(rs, dict):
+        rs_out: dict[str, Any] = {}
+        for k in (
+            "ok",
+            "job_id",
+            "skipped",
+            "reason",
+            "error",
+            "code",
+            "stdout_len",
+            "stderr_len",
+            "stdout_artifact_path",
+            "stderr_artifact_path",
+            "artifact_error",
+        ):
+            if rs.get(k) is not None:
+                rs_out[k] = rs.get(k)
+        out["remote_submission"] = rs_out
+    return out
+
+
+def _compact_interop_result(payload: Any) -> Any:
+    if not isinstance(payload, dict):
+        return payload
+    out: dict[str, Any] = {}
+    for k in ("ok", "run_folder", "lanes_detected", "summary_rows", "lane_rows", "lanes_upserted"):
+        if payload.get(k) is not None:
+            out[k] = payload.get(k)
+    if "status_update" in payload:
+        out["status_update"] = _compact_status_update_payload(payload.get("status_update"))
+    return out
 
 
 async def start_runs_watcher(app) -> None:
@@ -148,8 +189,8 @@ def _scan_once(root: Path) -> None:
                 det = {
                     "by": "watcher",
                     "run_folder": run_folder,
-                    "interop_lanes": lanes_res,
-                    "interop_summary": summary_res,
+                    "interop_lanes": _compact_interop_result(lanes_res),
+                    "interop_summary": _compact_interop_result(summary_res),
                 }
                 pid_row = db.execute(
                     text("SELECT id FROM mdx.pools WHERE pool_code=:c"),

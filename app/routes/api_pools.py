@@ -5,13 +5,12 @@ from pydantic import BaseModel
 from typing import Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from datetime import datetime, timezone
 
 from ..db import get_db
 from ..config import get_settings
 from ..services.remote_runner import submit_pool_script, remote_exec, RemoteSubmitError
-from ..config import get_settings
 from pathlib import Path
-import os
 
 
 router = APIRouter(prefix="/api/pools", tags=["pools"])
@@ -37,6 +36,68 @@ class PoolStatusUpdate(BaseModel):
     status: str
     reason: Optional[str] = None
     force: bool = False
+
+
+def _write_pipeline_submit_stream_artifacts(pool_code: str, rs: dict) -> dict:
+    """Persist remote submission stdout/stderr and return compact metadata."""
+    stdout = str(rs.get("stdout") or "")
+    stderr = str(rs.get("stderr") or "")
+    out: dict[str, object] = {
+        "stdout_len": len(stdout),
+        "stderr_len": len(stderr),
+    }
+    if not stdout and not stderr:
+        return out
+
+    settings = get_settings()
+    base = (
+        Path(settings.report_formatter_root.rstrip("/"))
+        / "001.reports"
+        / str(pool_code)
+        / "logs"
+        / "pipeline_submit"
+    )
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%SZ")
+    safe_pool = str(pool_code).replace("/", "_").replace("\\", "_")
+    prefix = f"{ts}__{safe_pool}"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        if stdout:
+            stdout_path = base / f"{prefix}.stdout.log"
+            stdout_path.write_text(stdout, encoding="utf-8")
+            out["stdout_artifact_path"] = str(stdout_path)
+        if stderr:
+            stderr_path = base / f"{prefix}.stderr.log"
+            stderr_path.write_text(stderr, encoding="utf-8")
+            out["stderr_artifact_path"] = str(stderr_path)
+    except Exception as e:
+        out["artifact_error"] = str(e)
+    return out
+
+
+def _compact_remote_submission(pool_code: str, rs: dict | None) -> dict | None:
+    if rs is None:
+        return None
+    raw = rs or {}
+    compact: dict[str, object] = {
+        "ok": bool(raw.get("ok")),
+    }
+    for key in ("job_id", "skipped", "reason", "error", "code"):
+        if raw.get(key) is not None:
+            compact[key] = raw.get(key)
+
+    stream_meta = _write_pipeline_submit_stream_artifacts(pool_code, raw)
+    compact.update(stream_meta)
+
+    # Keep short tails for quick triage while moving full payload to artifacts.
+    if not bool(raw.get("ok")):
+        out = str(raw.get("stdout") or "")
+        err = str(raw.get("stderr") or "")
+        if out:
+            compact["stdout_tail"] = out[-512:]
+        if err:
+            compact["stderr_tail"] = err[-512:]
+    return compact
 
 
 @router.patch("/{pool_code}/status")
@@ -75,6 +136,7 @@ def update_pool_status(
     current = (row["status"] or "").lower()
 
     remote_submission: dict | None = None
+    remote_submission_raw: dict | None = None
     if new_status != current:
         allowed = ALLOWED_TRANSITIONS.get(current, set())
         if not body.force and new_status not in allowed:
@@ -97,11 +159,13 @@ def update_pool_status(
                 # submitted the job but crashed/restarted before status/audit commit.
                 queue = remote_exec("squeue -h -o %j")
                 if queue.get("ok") and pool_code and (pool_code in (queue.get("stdout") or "")):
-                    remote_submission = {"ok": True, "skipped": True, "reason": "job_already_running"}
+                    remote_submission_raw = {"ok": True, "skipped": True, "reason": "job_already_running"}
                 else:
-                    remote_submission = submit_pool_script(pool_code, pipeline_type=pipeline_type)
+                    remote_submission_raw = submit_pool_script(pool_code, pipeline_type=pipeline_type)
             except RemoteSubmitError as e:
-                remote_submission = {"ok": False, "error": str(e)}
+                remote_submission_raw = {"ok": False, "error": str(e)}
+
+            remote_submission = _compact_remote_submission(pool_code, remote_submission_raw)
 
             # Generate genelist files for ALL samples in this pool under analysis_root
             try:
@@ -222,21 +286,21 @@ def update_pool_status(
             try:
                 if remote_submission is not None:
                     rs = remote_submission or {}
-                    stdout = (rs.get("stdout") or "")
-                    stderr = (rs.get("stderr") or "")
-                    ok = bool(rs.get("ok"))
-                    debug_payload = {
-                        "stdout_len": len(stdout),
-                        "stderr_len": len(stderr),
-                    }
-                    if not ok:
-                        debug_payload["stdout_tail"] = stdout[-512:] if stdout else ""
-                        debug_payload["stderr_tail"] = stderr[-512:] if stderr else ""
                     det = _json_dumps({
                         "action": "pipeline_submit",
-                        "ok": ok,
+                        "ok": bool(rs.get("ok")),
                         "job_id": rs.get("job_id"),
-                        **debug_payload,
+                        "skipped": bool(rs.get("skipped")) if rs.get("skipped") is not None else None,
+                        "reason": rs.get("reason"),
+                        "error": rs.get("error"),
+                        "code": rs.get("code"),
+                        "stdout_len": rs.get("stdout_len"),
+                        "stderr_len": rs.get("stderr_len"),
+                        "stdout_artifact_path": rs.get("stdout_artifact_path"),
+                        "stderr_artifact_path": rs.get("stderr_artifact_path"),
+                        "artifact_error": rs.get("artifact_error"),
+                        "stdout_tail": rs.get("stdout_tail"),
+                        "stderr_tail": rs.get("stderr_tail"),
                     })
                     db.execute(
                         text(

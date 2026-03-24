@@ -96,6 +96,46 @@ def _audit_multiqc_watch(db, pool_id: int, details: dict) -> None:
     )
 
 
+def _last_multiqc_watch_event(db, pool_id: int, event: str):
+    return db.execute(
+        text(
+            """
+            SELECT created_at
+            FROM mdx.audit_logs
+            WHERE entity_type='pool'
+              AND action='multiqc_watch'
+              AND entity_id=:pid
+              AND details->>'event'=:event
+            ORDER BY created_at DESC
+            LIMIT 1
+            """
+        ),
+        {"pid": pool_id, "event": event},
+    ).mappings().first()
+
+
+def _audit_multiqc_watch_throttled(
+    db,
+    pool_id: int,
+    details: dict,
+    repeat_seconds: int,
+) -> bool:
+    """Insert multiqc_watch audit only if cooldown elapsed for same event."""
+    event = str(details.get("event") or "").strip()
+    if not event:
+        _audit_multiqc_watch(db, pool_id, details)
+        return True
+    if int(repeat_seconds or 0) <= 0:
+        _audit_multiqc_watch(db, pool_id, details)
+        return True
+    last = _last_multiqc_watch_event(db, pool_id, event)
+    age_s = _utc_age_seconds(last.get("created_at") if last else None)
+    if age_s is not None and age_s < int(repeat_seconds):
+        return False
+    _audit_multiqc_watch(db, pool_id, details)
+    return True
+
+
 def _audit_multiqc_submit(db, pool_id: int, pool_code: str, cmd: str, res: dict, reason: str) -> None:
     out = (res.get("stdout") or "")
     err = (res.get("stderr") or "")
@@ -224,6 +264,10 @@ def _scan_once() -> None:
             max_resubmits = max(0, int(getattr(settings, "pipeline_watch_multiqc_max_resubmits", 2) or 2))
             max_total_submits = 1 + max_resubmits
             watch_s = max(60, int(getattr(settings, "pipeline_watch_multiqc_check_seconds", 300) or 300))
+            exhausted_audit_repeat_s = max(
+                60,
+                int(getattr(settings, "pipeline_watch_exhausted_audit_repeat_seconds", 1800) or 1800),
+            )
             pool_job_present = _pool_job_present(pool_code, jobs)
 
             # If any running job name matches the Pool_ID, keep waiting.
@@ -281,7 +325,7 @@ def _scan_once() -> None:
                                 continue
                             _submit_multiqc(db, settings, pid, pool_code, pipeline_type, "retry_after_import_failure")
                         else:
-                            _audit_multiqc_watch(
+                            emitted = _audit_multiqc_watch_throttled(
                                 db,
                                 pid,
                                 {
@@ -291,12 +335,14 @@ def _scan_once() -> None:
                                     "max_total_submits": max_total_submits,
                                     "error": str(e),
                                 },
+                                exhausted_audit_repeat_s,
                             )
-                            db.commit()
+                            if emitted:
+                                db.commit()
                 else:
                     # No output JSON. Submit initial or retry if budget allows.
                     if submit_attempts >= max_total_submits:
-                        _audit_multiqc_watch(
+                        emitted = _audit_multiqc_watch_throttled(
                             db,
                             pid,
                             {
@@ -305,8 +351,10 @@ def _scan_once() -> None:
                                 "submit_attempts": submit_attempts,
                                 "max_total_submits": max_total_submits,
                             },
+                            exhausted_audit_repeat_s,
                         )
-                        db.commit()
+                        if emitted:
+                            db.commit()
                         continue
                     # Pre-submit queue refresh to avoid duplicate submission races.
                     fresh = remote_exec("squeue -h -o %j")
