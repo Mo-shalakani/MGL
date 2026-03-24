@@ -636,6 +636,11 @@ a:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 3px; bor
 .badge--queued { background: color-mix(in srgb, var(--md-primary) 8%, transparent); color: color-mix(in srgb, var(--md-primary) 85%, var(--md-on-bg)); }
 .badge--sequencing { background: color-mix(in srgb, var(--md-primary) 8%, transparent); color: color-mix(in srgb, var(--md-primary) 85%, var(--md-on-bg)); }
 .badge--processing { background: color-mix(in srgb, var(--md-warn) 12%, transparent); color: color-mix(in srgb, var(--md-warn) 85%, var(--md-on-bg)); }
+.badge--ready {
+  background: color-mix(in srgb, #0b84b7 16%, transparent);
+  color: color-mix(in srgb, #0b84b7 96%, var(--md-on-bg));
+  border: 1px solid color-mix(in srgb, #0b84b7 34%, transparent);
+}
 .badge--complete { background: color-mix(in srgb, var(--md-success) 10%, transparent); color: color-mix(in srgb, var(--md-success) 85%, var(--md-on-bg)); }
 .badge--failed { background: color-mix(in srgb, var(--md-danger) 8%, transparent); color: color-mix(in srgb, var(--md-danger) 90%, var(--md-on-bg)); }
 .badge--query { background: color-mix(in srgb, var(--md-warn) 12%, transparent); color: color-mix(in srgb, var(--md-warn) 85%, var(--md-on-bg)); }

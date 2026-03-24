@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "_ui.html" as mdui %}
+{% from "_macros.html" import status_badge %}
 {% block title %}Pools · MarsGenLab{% endblock %}
 {% block body %}
   {% set active_tab = select_tab or request.query_params.get("select_tab") or "list" %}
@@ -47,7 +48,7 @@
             <tr>
               <td><a href="{{ request.url_for('pool_detail', pool_id=p.id) }}">{{ p.pool_code }}</a></td>
               <td>{{ p.name or '-' }}</td>
-              <td>{% from "_macros.html" import status_badge %}{{ status_badge(p.status) }}</td>
+              <td>{{ status_badge(p.status) }}</td>
               <td>{{ p.pipeline or '-' }}</td>
               <td class="mono" {% if p.run_folder_id %}title="{{ p.run_folder_id }}"{% endif %}>
                 <span class="table-truncate">{{ p.run_folder_id or '-' }}</span>

@@ -5,7 +5,7 @@
 {% block body %}
   <p><a href="{{ request.url_for('home') }}">← Back to Pools</a></p>
 
-  {% set pool_title = "Pool " ~ pool.pool_code ~ (" — " ~ pool.name if pool.name else "") %}
+  {% set pool_title = pool.pool_code %}
   {% set pool_sub = "Recent samples in this pool." %}
   {#
     Teaching note:
@@ -230,7 +230,6 @@
             <th class="t-num"><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=tumour_content&dir={{ 'asc' if sort_key!='tumour_content' or sort_dir=='desc' else 'desc' }}">% Content</a></th>
             <th><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=vpanel&dir={{ 'asc' if sort_key!='vpanel' or sort_dir=='desc' else 'desc' }}">Panel</a></th>
             <th class="t-date"><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=updated_at&dir={{ 'asc' if sort_key!='updated_at' or sort_dir=='desc' else 'desc' }}">Updated</a></th>
-            <th><a href="{{ request.url_for('pool_detail', pool_id=pool.id) }}?sort=qc_outcome&dir={{ 'asc' if sort_key!='qc_outcome' or sort_dir=='desc' else 'desc' }}">QC</a></th>
           </tr>
         </thead>
         <tbody>
@@ -295,7 +294,6 @@
               <div class="muted panel-cell__bed">{{ s.target_bed or '—' }}</div>
             </td>
             <td class="t-date mono muted">{{ s.updated_at | fmt_dt }}</td>
-            <td>{{ ui.qc_badge(s.qc_outcome) }}</td>
           </tr>
           {% endfor %}
         </tbody>
