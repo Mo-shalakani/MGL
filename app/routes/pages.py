@@ -16,6 +16,7 @@ from ..templates import templates
 from ..security.csrf import CSRF_COOKIE_NAME, ensure_csrf_cookie
 from ..services.brca_matcher import match_brca_rows_for_report
 from ..services.mcodes_resolver import apply_mcodes_tumourtype_overrides
+from ..services.sample_classification import is_technical_sample
 from ..services.vpanel_genelist_export import export_pool_vpanel_genelists
 from ..vpanel_labels import (
     canonical_allowed_panel_label_versioned,
@@ -3040,24 +3041,11 @@ async def upload_samplesheet_root(
                 continue
             msid = r.get("samp_id")
             ngs = r.get("samp_name") or msid
-            # External logic (parity with API): mark external (technical origin)
-            # if the 2nd hyphen-delimited chunk starts with 25LM/25S/26LM/26S.
-            # We also retain the legacy substring check for '-25LM-'/'-25S'.
-            is_external = False
-            for sname in (msid, ngs):
-                if not sname:
-                    continue
-                # Legacy quick check
-                if ("-25LM-" in sname) or ("-25S" in sname):
-                    is_external = True
-                    break
-                # Structured check on the second chunk
-                parts = sname.split('-')
-                if len(parts) >= 2:
-                    second = parts[1].strip().upper()
-                    if second.startswith(('25LM', '25S', '26LM', '26S')):
-                        is_external = True
-                        break
+            # Keep pages import parity with API import for technical classification.
+            # This central helper enforces the 26LETTER rule, legacy 25S/25LM/26LM
+            # compatibility, and GOSH/BARTS vpanel overrides consistently.
+            vpanel_raw = (r.get("vpanel") or "").strip()
+            is_external = is_technical_sample((msid, ngs), vpanel=vpanel_raw)
             tumour_type = r.get("tumour_type") or None
             # tumour_content is optional numeric
             tc = None
@@ -3071,7 +3059,6 @@ async def upload_samplesheet_root(
             if exists:
                 continue
             # Resolve vpanel_id from provided vpanel string using target_bed panel context.
-            vpanel_raw = (r.get("vpanel") or "").strip()
             vpanel_id_val = None
             vpanel_vaf_val = None
             if vpanel_raw:
