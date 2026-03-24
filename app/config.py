@@ -185,6 +185,11 @@ class Settings:
     # - This is distinct from EXTERNAL_API_DRY_RUN, which keeps the call local-only
     #   in our app and does not contact the external API at all.
     external_api_call_with_dry_run: bool = os.getenv("EXTERNAL_API_CALL_WITH_DRY_RUN", "false").lower() == "true"
+    # sample-mcodes lookup during samplesheet uploads (Somatic/Germline only).
+    # Uses the same Reporter API auth credentials as external imports.
+    mcodes_lookup_enabled: bool = os.getenv("MCODES_LOOKUP_ENABLED", "true").lower() == "true"
+    mcodes_endpoint_path: str = os.getenv("MCODES_ENDPOINT_PATH", "/sample-mcodes")
+    mcodes_timeout_seconds: int = int(os.getenv("MCODES_TIMEOUT_SECONDS", "10"))
     # Constant mappings required by the external API
     germline_import_pipeline_value: str = os.getenv("GERMLINE_IMPORT_PIPELINE_VALUE", "fullanalysis")
     somatic_import_pipeline_value: str = os.getenv("SOMATIC_IMPORT_PIPELINE_VALUE", "fullanalysis")

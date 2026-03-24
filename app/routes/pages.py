@@ -14,6 +14,7 @@ from ..security.auth import require_auth
 from ..templates import templates
 from ..security.csrf import CSRF_COOKIE_NAME, ensure_csrf_cookie
 from ..services.brca_matcher import match_brca_rows_for_report
+from ..services.mcodes_resolver import apply_mcodes_tumourtype_overrides
 from ..vpanel_labels import (
     canonical_allowed_panel_label_versioned,
     parse_allowed_panel_label,
@@ -2430,6 +2431,8 @@ async def upload_samplesheet_root(
             if nk not in orig_map:
                 orig_map[nk] = k
         nr["__orig_headers"] = orig_map
+        # Preserve source line number for user-facing validation/import errors.
+        nr["__line_number"] = len(rows) + 2  # header is line 1
         rows.append(nr)
 
     # Normalize/override pool_id in each row to match effective pool code (canonical)
@@ -2524,6 +2527,42 @@ async def upload_samplesheet_root(
         from ..security.csrf import CSRF_COOKIE_NAME as _CN
         resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
         # End the read-only transaction to avoid idle-in-transaction workers.
+        db.rollback()
+        return resp
+
+    # 1b) For Somatic/Germline uploads, resolve tumour_type via sample-mcodes API.
+    # Failing rows block import with a user-facing warning, as requested by ops.
+    mcodes_summary = apply_mcodes_tumourtype_overrides(rows, db, pipeline_type)
+    if mcodes_summary.failed > 0 and mcodes_summary.errors:
+        mcodes_errors = [
+            f"Line {e.line} ({e.sample_id or 'unknown sample'}): {e.reason}"
+            for e in mcodes_summary.errors
+        ]
+        sql = (
+            """
+            SELECT p.id, p.pool_code, p.name, p.status, p.pipeline, p.run_folder_id,
+                   COALESCE(v.sample_count, 0) AS sample_count, v.last_run_at
+            FROM mdx.pools p
+            LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
+            ORDER BY p.pool_code
+            LIMIT 50
+            """
+        )
+        p_rows = db.execute(text(sql))
+        pools = [dict(r._mapping) for r in p_rows]
+        csrf = ensure_csrf_cookie(request)
+        resp = templates.TemplateResponse(request, "home.html", {
+                "request": request,
+                "user": user,
+                "pools": pools,
+                "csrf_token": csrf,
+                "message": None,
+                "error_popup": "sample-mcodes validation failed. Import aborted.\n" + "\n".join(mcodes_errors),
+                "select_tab": "upload",
+            },
+        )
+        from ..security.csrf import CSRF_COOKIE_NAME as _CN
+        resp.set_cookie(_CN, csrf, httponly=False, samesite="Lax")
         db.rollback()
         return resp
 
@@ -2964,7 +3003,7 @@ async def upload_samplesheet_root(
             # Build metadata: capture all fields not mapped to typed columns; include empty values
             used_keys = {
                 "run_id","pool_id","proj_id","samp_id","samp_name","tumour_type","tumour_content",
-                "vpanel","target_bed","vpanel_id","lane"
+                "vpanel","target_bed","vpanel_id","lane","__line_number"
             }
             md: dict[str, object] = {}
             orig_map = r.get("__orig_headers") or {}
