@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..config import get_settings
+from ..services.sample_classification import is_technical_sample
 from ..vpanel_labels import canonical_target_bed_base, resolve_vpanel_reference, version_lookup_candidates
 from .api_multiqc import (
     json_dumps,
@@ -459,22 +460,11 @@ def import_samplesheet(
             continue
         msid = r.get("samp_id")
         ngs = r.get("samp_name") or msid
-        # External logic: mark as external (technical origin) if the second
-        # hyphen-delimited chunk starts with 25LM/25S/26LM/26S. Retain legacy
-        # quick check for '-25LM-'/'-25S' substrings as a fallback.
-        is_external = False
-        for s in (msid, ngs):
-            if not s:
-                continue
-            if ("-25LM-" in s) or ("-25S" in s):
-                is_external = True
-                break
-            parts = s.split('-')
-            if len(parts) >= 2:
-                second = parts[1].strip().upper()
-                if second.startswith(('25LM', '25S', '26LM', '26S')):
-                    is_external = True
-                    break
+        vpanel_raw = (r.get("vpanel") or "").strip()
+        # The technical-report marker now uses 26LETTER for the 26-series flow.
+        # We keep the 25S/25LM/26LM legacy checks so older imports continue to
+        # classify correctly, and we also treat GOSH/BARTS vpanels as technical.
+        is_external = is_technical_sample((msid, ngs), vpanel=vpanel_raw)
         tumour_type = r.get("tumour_type") or None
         tc = None
         try:
@@ -507,7 +497,6 @@ def import_samplesheet(
 
         # Resolve virtual panel VAF using target_bed panel context so legacy
         # samplesheet imports stay aligned with mdx.vpanels thresholds.
-        vpanel_raw = (r.get("vpanel") or "").strip()
         vpanel_vaf_val = None
         vpanel_id_val = None
         if vpanel_raw:
