@@ -110,19 +110,24 @@ def _load_brca_gene_report_means(report_path: Path | None) -> dict:
         brca2_mean = None
         brca_blend_mean_depth = None
         brca_blend_label = "GermPosCtrl"
+        all_gene_means: list[float] = []
         with report_path.open("r", encoding="utf-8-sig", newline="") as fh:
             reader = csv.DictReader(fh, delimiter="\t")
             for row in reader:
                 gene_raw = str(row.get("Gene") or row.get("gene") or row.get("Gene Name") or "").strip()
                 gene_key = re.sub(r"[\s_-]+", "", gene_raw).upper()
                 mean_val = _parse_float_or_none(row.get("Mean Depth") or row.get("Mean") or row.get("mean"))
+                if mean_val is not None:
+                    all_gene_means.append(mean_val)
                 if gene_key == "BRCA1":
                     brca1_mean = mean_val
                 elif gene_key == "BRCA2":
                     brca2_mean = mean_val
                 elif gene_key in {"BRCABLEND", "GERMPOSCTRL"}:
-                    brca_blend_mean_depth = mean_val
                     brca_blend_label = _normalize_brca_display_label(gene_raw) or "GermPosCtrl"
+        # Whole-sample control mean uses all genes from this report.
+        if all_gene_means:
+            brca_blend_mean_depth = sum(all_gene_means) / len(all_gene_means)
         return {
             "brca_gene_report_file": str(report_path),
             "brca1_mean": brca1_mean,
