@@ -85,7 +85,11 @@ def _normalize_brca_display_label(raw: str | None) -> str:
     return re.sub(r"(?i)\bbrca[_\s-]*blend\b", "GermPosCtrl", txt)
 
 
-def _load_brca_gene_report_means(report_path: Path | None) -> dict:
+def _load_brca_gene_report_means(
+    report_path: Path | None,
+    *,
+    preferred_control_label: str = "GermPosCtrl",
+) -> dict:
     """Parse the gene report file and extract BRCA1/BRCA2/control means."""
     if report_path is None:
         return {
@@ -93,7 +97,7 @@ def _load_brca_gene_report_means(report_path: Path | None) -> dict:
             "brca1_mean": None,
             "brca2_mean": None,
             "brca_blend_mean_depth": None,
-            "brca_blend_label": "GermPosCtrl",
+            "brca_blend_label": preferred_control_label,
             "brca_gene_report_error": "Gene report file not found",
         }
     if not report_path.exists():
@@ -102,14 +106,14 @@ def _load_brca_gene_report_means(report_path: Path | None) -> dict:
             "brca1_mean": None,
             "brca2_mean": None,
             "brca_blend_mean_depth": None,
-            "brca_blend_label": "GermPosCtrl",
+            "brca_blend_label": preferred_control_label,
             "brca_gene_report_error": "Gene report file not found",
         }
     try:
         brca1_mean = None
         brca2_mean = None
         brca_blend_mean_depth = None
-        brca_blend_label = "GermPosCtrl"
+        brca_blend_label = preferred_control_label
         all_gene_means: list[float] = []
         with report_path.open("r", encoding="utf-8-sig", newline="") as fh:
             reader = csv.DictReader(fh, delimiter="\t")
@@ -124,7 +128,11 @@ def _load_brca_gene_report_means(report_path: Path | None) -> dict:
                 elif gene_key == "BRCA2":
                     brca2_mean = mean_val
                 elif gene_key in {"BRCABLEND", "GERMPOSCTRL"}:
-                    brca_blend_label = _normalize_brca_display_label(gene_raw) or "GermPosCtrl"
+                    # Preserve source-specific control naming for display.
+                    if gene_key == "BRCABLEND":
+                        brca_blend_label = "BRCA_Blend"
+                    elif gene_key == "GERMPOSCTRL":
+                        brca_blend_label = "GermPosCtrl"
         # Whole-sample control mean uses all genes from this report.
         if all_gene_means:
             brca_blend_mean_depth = sum(all_gene_means) / len(all_gene_means)
@@ -142,7 +150,7 @@ def _load_brca_gene_report_means(report_path: Path | None) -> dict:
             "brca1_mean": None,
             "brca2_mean": None,
             "brca_blend_mean_depth": None,
-            "brca_blend_label": "GermPosCtrl",
+            "brca_blend_label": preferred_control_label,
             "brca_gene_report_error": str(exc),
         }
 
@@ -210,14 +218,22 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
     if not variants_root.exists():
         return []
 
-    def _load_brca_gene_means(sample_id_hint: str) -> dict:
+    def _preferred_control_label(report_file: Path, sample_id_hint: str) -> str:
+        merged = f"{report_file.name} {sample_id_hint}".lower()
+        if "brca_blend" in merged or "brcablend" in merged:
+            return "BRCA_Blend"
+        if "germposctrl" in merged:
+            return "GermPosCtrl"
+        return "GermPosCtrl"
+
+    def _load_brca_gene_means(sample_id_hint: str, *, preferred_control_label: str) -> dict:
         if not stats_root.exists():
             return {
                 "brca_gene_report_file": None,
                 "brca1_mean": None,
                 "brca2_mean": None,
                 "brca_blend_mean_depth": None,
-                "brca_blend_label": "GermPosCtrl",
+                "brca_blend_label": preferred_control_label,
                 "brca_gene_report_error": "Gene report file not found",
             }
         rp = _find_brca_gene_report_file(stats_root, sample_id_hint)
@@ -227,10 +243,13 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
                 "brca1_mean": None,
                 "brca2_mean": None,
                 "brca_blend_mean_depth": None,
-                "brca_blend_label": "GermPosCtrl",
+                "brca_blend_label": preferred_control_label,
                 "brca_gene_report_error": "Gene report file not found",
             }
-        return _load_brca_gene_report_means(rp)
+        return _load_brca_gene_report_means(
+            rp,
+            preferred_control_label=preferred_control_label,
+        )
 
     out: list[dict] = []
     # Filter to BRCA blend tumour reports only.
@@ -253,7 +272,11 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
     for rp in report_files:
         try:
             match = match_brca_rows_for_report(db, pool_code=pool_code, report_file=rp)
-            gene_means = _load_brca_gene_means(match.sample_id_hint)
+            preferred_label = _preferred_control_label(rp, match.sample_id_hint)
+            gene_means = _load_brca_gene_means(
+                match.sample_id_hint,
+                preferred_control_label=preferred_label,
+            )
             rows = []
             matched_count = 0
             for r in match.rows:
@@ -289,7 +312,7 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
                     "brca1_mean": gene_means.get("brca1_mean"),
                     "brca2_mean": gene_means.get("brca2_mean"),
                     "brca_blend_mean_depth": gene_means.get("brca_blend_mean_depth"),
-                    "brca_blend_label": gene_means.get("brca_blend_label") or "GermPosCtrl",
+                    "brca_blend_label": gene_means.get("brca_blend_label") or preferred_label,
                     "display_sample_id_hint": _normalize_brca_display_label(match.sample_id_hint) or match.sample_id_hint,
                     "brca_gene_report_error": gene_means.get("brca_gene_report_error"),
                 }
@@ -309,7 +332,7 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
                     "brca1_mean": None,
                     "brca2_mean": None,
                     "brca_blend_mean_depth": None,
-                    "brca_blend_label": "GermPosCtrl",
+                    "brca_blend_label": _preferred_control_label(rp, rp.name),
                     "brca_gene_report_error": None,
                     "display_sample_id_hint": _normalize_brca_display_label(rp.name.replace(".vcf.vaf.report", "")) or rp.name.replace(".vcf.vaf.report", ""),
                     "error": str(exc),

@@ -165,6 +165,28 @@ def test_load_brca_gene_report_means_preserves_germposctrl_label_when_present(tm
     assert result["brca_blend_label"] == "GermPosCtrl"
 
 
+def test_load_brca_gene_report_means_uses_preferred_control_label_when_row_absent(tmp_path: Path) -> None:
+    report_path = tmp_path / "sample.gene-report.tsv"
+    report_path.write_text(
+        "\n".join(
+            [
+                "Gene\tMean",
+                "BRCA1\t100",
+                "BRCA2\t200",
+                "TP53\t300",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    result = pages._load_brca_gene_report_means(
+        report_path,
+        preferred_control_label="BRCA_Blend",
+    )
+    assert result["brca_blend_mean_depth"] == 200.0
+    assert result["brca_blend_label"] == "BRCA_Blend"
+
+
 def test_download_pool_tracker_xlsx_generates_missing_file_on_demand(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         pages,
