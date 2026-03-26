@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from app.routes import pages
+from starlette.datastructures import URLPath
+
+
+class _MappingsResult:
+    def __init__(self, row: dict | None, rows: list[dict] | None = None):
+        self._row = row
+        self._rows = rows
+
+    def mappings(self) -> "_MappingsResult":
+        return self
+
+    def first(self) -> dict | None:
+        return self._row
+
+    def all(self) -> list[dict]:
+        if self._rows is not None:
+            return self._rows
+        if self._row is None:
+            return []
+        return [self._row]
+
+    def scalar(self):
+        if self._row is None:
+            return None
+        if isinstance(self._row, dict) and "status" in self._row:
+            return self._row["status"]
+        return self._row
+
+
+class _DummyResult:
+    pass
+
+
+class FakePagesDB:
+    def __init__(self, *, pool_row: dict | None, sample_rows: list[dict] | None = None):
+        self.pool_row = pool_row
+        self.sample_rows = sample_rows or []
+        self.commit_calls = 0
+        self.sql_calls: list[str] = []
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        self.sql_calls.append(sql)
+
+        if "SELECT pool_code, status::text AS status FROM mdx.pools WHERE id=:pid" in sql:
+            return _MappingsResult(self.pool_row)
+        if "SELECT id, pool_code, status, pipeline FROM mdx.pools WHERE id = :pid" in sql:
+            return _MappingsResult(self.pool_row)
+        if "SELECT id, pool_id, coverage, min_freq, min_alt, vpanel, vpanel_id, target_bed FROM mdx.samples WHERE id=:sid AND pool_id=:pid" in sql:
+            return _MappingsResult({"id": 1, "pool_id": 1, "coverage": None, "min_freq": None, "min_alt": None, "vpanel": None, "vpanel_id": None, "target_bed": None})
+        if "SELECT status::text FROM mdx.pools WHERE id=:pid" in sql:
+            return _MappingsResult({"status": self.pool_row.get("status") if self.pool_row else None})
+        if "FROM mdx.samples s" in sql and "JOIN mdx.pools p" in sql:
+            return _MappingsResult(None, self.sample_rows)
+        if "FROM mdx.samples s" in sql and "LEFT JOIN mdx.vpanels" in sql:
+            return _MappingsResult(None, self.sample_rows)
+        if "INSERT INTO mdx.audit_logs" in sql:
+            return _DummyResult()
+        if "UPDATE mdx.pools SET status = 'processed'::mdx.pool_status WHERE id = :pid" in sql:
+            return _DummyResult()
+        if "UPDATE mdx.pools SET status = :s WHERE id = :pid" in sql:
+            return _DummyResult()
+        if "UPDATE mdx.pools SET status = CAST(:s AS mdx.pool_status) WHERE id=:pid" in sql:
+            return _DummyResult()
+        if "UPDATE mdx.samples SET" in sql:
+            return _DummyResult()
+
+        raise AssertionError(f"Unexpected SQL in test double: {sql}")
+
+    def commit(self) -> None:
+        self.commit_calls += 1
+
+    def rollback(self) -> None:
+        pass
+
+
+class FakeBackgroundTasks:
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def add_task(self, func, *args, **kwargs):
+        self.calls.append(getattr(func, "__name__", repr(func)))
+
+
+def _make_request(*, csrf_token: str) -> object:
+    from starlette.requests import Request
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "path": "/unit-test",
+        "raw_path": b"/unit-test",
+        "query_string": b"",
+        "scheme": "http",
+        "server": ("testserver", 80),
+        "client": ("127.0.0.1", 12345),
+        "headers": [
+            (b"cookie", f"{pages.CSRF_COOKIE_NAME}={csrf_token}".encode("latin-1")),
+            (b"x-csrf-token", csrf_token.encode("latin-1")),
+        ],
+        "app": SimpleNamespace(url_path_for=lambda name, **params: URLPath(f"/pools/{params.get('pool_id')}")),
+        "router": SimpleNamespace(url_path_for=lambda name, **params: URLPath(f"/pools/{params.get('pool_id')}")),
+    }
+    return Request(scope)
+
+
+def test_normalize_vpanel_gene_query_enforces_and_semantics() -> None:
+    genes = pages._normalize_vpanel_gene_query("brca1, tp53, BRCA1")
+    assert genes == ["BRCA1", "TP53"]
+
+    filters, params = pages._build_vpanel_gene_filters("brca1, tp53")
+    assert len(filters) == 2
+    assert filters[0].startswith("EXISTS (SELECT 1 FROM unnest")
+    assert params == {"gene_0": "BRCA1", "gene_1": "TP53"}
+
+
+def test_load_brca_gene_report_means_uses_whole_report_mean_depth(tmp_path: Path) -> None:
+    report_path = tmp_path / "sample.gene-report.tsv"
+    report_path.write_text(
+        "\n".join(
+            [
+                "Gene\tMean",
+                "BRCA1\t101.25",
+                "BRCA2\t202.5",
+                "TP53\t303.75",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    result = pages._load_brca_gene_report_means(report_path)
+    assert result["brca1_mean"] == 101.25
+    assert result["brca2_mean"] == 202.5
+    assert result["brca_blend_mean_depth"] == 202.5
+    assert result["brca_blend_label"] == "GermPosCtrl"
+    assert result["brca_gene_report_error"] is None
+
+
+def test_load_brca_gene_report_means_preserves_germposctrl_label_when_present(tmp_path: Path) -> None:
+    report_path = tmp_path / "sample.gene-report.tsv"
+    report_path.write_text(
+        "\n".join(
+            [
+                "Gene\tMean",
+                "BRCA1\t100",
+                "BRCA2\t200",
+                "GermPosCtrl\t300",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    result = pages._load_brca_gene_report_means(report_path)
+    assert result["brca_blend_mean_depth"] == 200.0
+    assert result["brca_blend_label"] == "GermPosCtrl"
+
+
+def test_load_brca_gene_report_means_uses_preferred_control_label_when_row_absent(tmp_path: Path) -> None:
+    report_path = tmp_path / "sample.gene-report.tsv"
+    report_path.write_text(
+        "\n".join(
+            [
+                "Gene\tMean",
+                "BRCA1\t100",
+                "BRCA2\t200",
+                "TP53\t300",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    result = pages._load_brca_gene_report_means(
+        report_path,
+        preferred_control_label="BRCA_Blend",
+    )
+    assert result["brca_blend_mean_depth"] == 200.0
+    assert result["brca_blend_label"] == "BRCA_Blend"
+
+
+def test_download_pool_tracker_xlsx_generates_missing_file_on_demand(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        pages,
+        "get_settings",
+        lambda: SimpleNamespace(
+            report_formatter_root=str(tmp_path / "reports"),
+            resources_root=str(Path(__file__).resolve().parents[1] / "7.resources"),
+        ),
+    )
+    db = FakePagesDB(
+        pool_row={"pool_code": "Pool_42", "status": "completed"},
+        sample_rows=[
+            {
+                "id": 1,
+                "molecular_sample_id": "MS1",
+                "ngs_sample_name": "NGS1",
+                "vpanel_text": "Legacy Panel",
+                "vp_name": "Legacy Panel",
+                "vp_version": "1.0",
+                "vp_genes": ["BRCA1", "TP53"],
+            }
+        ],
+    )
+
+    response = pages.download_pool_tracker_xlsx(pool_id=1, user={"id": 7}, db=db)
+
+    tracker_path = tmp_path / "reports" / "001.reports" / "Pool_42" / "Pool_42.tracker.xlsx"
+    assert tracker_path.exists()
+    assert response.path == str(tracker_path)
+    assert db.commit_calls == 0
+
+
+def test_process_pool_exports_genelist_before_background_reports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        pages,
+        "get_settings",
+        lambda: SimpleNamespace(
+            report_formatter_root=str(tmp_path / "reports"),
+            analysis_root=str(tmp_path / "analysis"),
+            somatic_import_enabled=False,
+            germline_import_enabled=False,
+            cfdna_import_enabled=False,
+            mixed_import_enabled=False,
+            remote_webserver_host="",
+            remote_host="",
+            remote_webserver_port=22,
+            remote_port=22,
+            remote_webserver_user="",
+            remote_user="",
+            remote_webserver_password="",
+            remote_password="",
+            remote_webserver_python_cmd="python3",
+            remote_python_cmd="python3",
+            remote_webserver_tech_reports_script="/tmp/tech.py",
+            remote_tech_reports_script="/tmp/tech.py",
+            database_url="postgresql://example",
+        ),
+    )
+
+    call_log: list[str] = []
+
+    def _fake_export(db, pool_id, pool_code):
+        call_log.append("genelist_export")
+        return SimpleNamespace(
+            analysis_output_dir=tmp_path / "analysis" / pool_code / "vPanels",
+            report_output_dir=tmp_path / "reports" / "001.reports" / pool_code / "vPanels",
+            count=1,
+            files_written=1,
+            failed_count=0,
+            failures=[],
+        )
+
+    def _fake_tracker_export(db, pool_id, pool_code):
+        call_log.append("tracker_export")
+        return tmp_path / "reports" / "001.reports" / pool_code / f"{pool_code}.tracker.xlsx"
+
+    monkeypatch.setattr(pages, "export_pool_vpanel_genelists", _fake_export)
+    monkeypatch.setattr(pages, "_generate_pool_tracker_xlsx", _fake_tracker_export)
+
+    db = FakePagesDB(pool_row={"id": 1, "pool_code": "Pool_1", "status": "completed", "pipeline": "somatic"})
+    bg = FakeBackgroundTasks()
+    request = _make_request(csrf_token="csrf-token")
+
+    response = pages.process_pool(
+        pool_id=1,
+        request=request,
+        confirm_text="Confirm",
+        csrf_token="csrf-token",
+        db=db,
+        user={"id": 99, "email": "unit@example.com"},
+        background_tasks=bg,
+    )
+
+    assert response.status_code == 303
+    assert call_log[:2] == ["genelist_export", "tracker_export"]
+    assert bg.calls and bg.calls[0] == "_run_generate_tech_reports"
+    assert db.commit_calls == 2

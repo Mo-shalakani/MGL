@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from pathlib import Path
 from datetime import datetime
 import csv
+import re
 
 from ..db import get_db
 from ..config import get_settings
@@ -15,6 +16,8 @@ from ..templates import templates
 from ..security.csrf import CSRF_COOKIE_NAME, ensure_csrf_cookie
 from ..services.brca_matcher import match_brca_rows_for_report
 from ..services.mcodes_resolver import apply_mcodes_tumourtype_overrides
+from ..services.sample_classification import is_technical_sample
+from ..services.vpanel_genelist_export import export_pool_vpanel_genelists
 from ..vpanel_labels import (
     canonical_allowed_panel_label_versioned,
     parse_allowed_panel_label,
@@ -50,6 +53,147 @@ _TRACKER_FALLBACK_HEADERS = [
 ]
 
 
+def _parse_float_or_none(raw) -> float | None:
+    if raw is None:
+        return None
+    txt = str(raw).strip()
+    if not txt:
+        return None
+    try:
+        return float(txt)
+    except Exception:
+        return None
+
+
+def _normalize_vpanel_gene_query(raw: str | None) -> list[str]:
+    """Parse the comma-separated vPanel gene search box into unique symbols."""
+    if not raw:
+        return []
+    terms: list[str] = []
+    for token in re.split(r"[\s,]+", raw.strip()):
+        gene = token.strip().upper()
+        if gene and gene not in terms:
+            terms.append(gene)
+    return terms
+
+
+def _normalize_brca_display_label(raw: str | None) -> str:
+    """Map legacy BRCA_Blend labels to the current GermPosCtrl wording."""
+    txt = (raw or "").strip()
+    if not txt:
+        return ""
+    return re.sub(r"(?i)\bbrca[_\s-]*blend\b", "GermPosCtrl", txt)
+
+
+def _load_brca_gene_report_means(
+    report_path: Path | None,
+    *,
+    preferred_control_label: str = "GermPosCtrl",
+) -> dict:
+    """Parse the gene report file and extract BRCA1/BRCA2/control means."""
+    if report_path is None:
+        return {
+            "brca_gene_report_file": None,
+            "brca1_mean": None,
+            "brca2_mean": None,
+            "brca_blend_mean_depth": None,
+            "brca_blend_label": preferred_control_label,
+            "brca_gene_report_error": "Gene report file not found",
+        }
+    if not report_path.exists():
+        return {
+            "brca_gene_report_file": str(report_path),
+            "brca1_mean": None,
+            "brca2_mean": None,
+            "brca_blend_mean_depth": None,
+            "brca_blend_label": preferred_control_label,
+            "brca_gene_report_error": "Gene report file not found",
+        }
+    try:
+        brca1_mean = None
+        brca2_mean = None
+        brca_blend_mean_depth = None
+        brca_blend_label = preferred_control_label
+        all_gene_means: list[float] = []
+        with report_path.open("r", encoding="utf-8-sig", newline="") as fh:
+            reader = csv.DictReader(fh, delimiter="\t")
+            for row in reader:
+                gene_raw = str(row.get("Gene") or row.get("gene") or row.get("Gene Name") or "").strip()
+                gene_key = re.sub(r"[\s_-]+", "", gene_raw).upper()
+                mean_val = _parse_float_or_none(row.get("Mean Depth") or row.get("Mean") or row.get("mean"))
+                if mean_val is not None:
+                    all_gene_means.append(mean_val)
+                if gene_key == "BRCA1":
+                    brca1_mean = mean_val
+                elif gene_key == "BRCA2":
+                    brca2_mean = mean_val
+                elif gene_key in {"BRCABLEND", "GERMPOSCTRL"}:
+                    # Preserve source-specific control naming for display.
+                    if gene_key == "BRCABLEND":
+                        brca_blend_label = "BRCA_Blend"
+                    elif gene_key == "GERMPOSCTRL":
+                        brca_blend_label = "GermPosCtrl"
+        # Whole-sample control mean uses all genes from this report.
+        if all_gene_means:
+            brca_blend_mean_depth = sum(all_gene_means) / len(all_gene_means)
+        return {
+            "brca_gene_report_file": str(report_path),
+            "brca1_mean": brca1_mean,
+            "brca2_mean": brca2_mean,
+            "brca_blend_mean_depth": brca_blend_mean_depth,
+            "brca_blend_label": brca_blend_label,
+            "brca_gene_report_error": None,
+        }
+    except Exception as exc:
+        return {
+            "brca_gene_report_file": str(report_path),
+            "brca1_mean": None,
+            "brca2_mean": None,
+            "brca_blend_mean_depth": None,
+            "brca_blend_label": preferred_control_label,
+            "brca_gene_report_error": str(exc),
+        }
+
+
+def _find_brca_gene_report_file(stats_root: Path, sample_id_hint: str) -> Path | None:
+    """Locate the per-sample gene report, tolerating legacy filename variants."""
+    sample = (sample_id_hint or "").strip()
+    candidates = [
+        stats_root / f"{sample}.gene-report.tsv",
+        stats_root / f"{sample}.gene.report.tsv",
+    ]
+    rp = next((p for p in candidates if p.exists()), None)
+    if rp is None and sample:
+        # Keep a backward-compatible fallback for files with extra suffixes.
+        try:
+            rp = next(
+                (
+                    p
+                    for p in sorted(stats_root.glob("*.tsv"))
+                    if sample.lower() in p.name.lower()
+                    and ("gene-report.tsv" in p.name.lower() or "gene.report.tsv" in p.name.lower())
+                ),
+                None,
+            )
+        except Exception:
+            rp = None
+    return rp
+
+
+def _build_vpanel_gene_filters(raw: str | None) -> tuple[list[str], dict[str, str]]:
+    """Build SQL filter fragments for an AND-based vPanel gene search."""
+    genes = _normalize_vpanel_gene_query(raw)
+    filters: list[str] = []
+    params: dict[str, str] = {}
+    for idx, gene in enumerate(genes):
+        key = f"gene_{idx}"
+        filters.append(
+            f"EXISTS (SELECT 1 FROM unnest(COALESCE(v.genes, ARRAY[]::text[])) AS g WHERE upper(g) = :{key})"
+        )
+        params[key] = gene
+    return filters, params
+
+
 def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
     """Load BRCA blend checks for a pool from 001.reports files.
 
@@ -74,103 +218,65 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
     if not variants_root.exists():
         return []
 
-    def _parse_float_or_none(raw) -> float | None:
-        if raw is None:
-            return None
-        txt = str(raw).strip()
-        if not txt:
-            return None
-        try:
-            return float(txt)
-        except Exception:
-            return None
+    def _preferred_control_label(report_file: Path, sample_id_hint: str) -> str:
+        merged = f"{report_file.name} {sample_id_hint}".lower()
+        if "brca_blend" in merged or "brcablend" in merged:
+            return "BRCA_Blend"
+        if "germposctrl" in merged:
+            return "GermPosCtrl"
+        return "GermPosCtrl"
 
-    def _load_brca_gene_means(sample_id_hint: str) -> dict:
-        """
-        Read per-sample gene coverage report and extract BRCA1/BRCA2 Mean values.
-        Supports both legacy and current filename separators:
-        - <sample>.gene-report.tsv
-        - <sample>.gene.report.tsv
-        """
+    def _load_brca_gene_means(sample_id_hint: str, *, preferred_control_label: str) -> dict:
         if not stats_root.exists():
             return {
                 "brca_gene_report_file": None,
                 "brca1_mean": None,
                 "brca2_mean": None,
-                "brca_gene_report_error": "Stats folder not found",
+                "brca_blend_mean_depth": None,
+                "brca_blend_label": preferred_control_label,
+                "brca_gene_report_error": "Gene report file not found",
             }
-        sample = (sample_id_hint or "").strip()
-        candidates = [
-            stats_root / f"{sample}.gene-report.tsv",
-            stats_root / f"{sample}.gene.report.tsv",
-        ]
-        rp = next((p for p in candidates if p.exists()), None)
-        if rp is None and sample:
-            # Backward-compatible fallback when naming includes extra suffixes.
-            try:
-                rp = next(
-                    (
-                        p
-                        for p in sorted(stats_root.glob("*.tsv"))
-                        if sample.lower() in p.name.lower()
-                        and ("gene-report.tsv" in p.name.lower() or "gene.report.tsv" in p.name.lower())
-                    ),
-                    None,
-                )
-            except Exception:
-                rp = None
+        rp = _find_brca_gene_report_file(stats_root, sample_id_hint)
         if rp is None:
             return {
                 "brca_gene_report_file": None,
                 "brca1_mean": None,
                 "brca2_mean": None,
+                "brca_blend_mean_depth": None,
+                "brca_blend_label": preferred_control_label,
                 "brca_gene_report_error": "Gene report file not found",
             }
-        try:
-            brca1_mean = None
-            brca2_mean = None
-            with rp.open("r", encoding="utf-8-sig", newline="") as fh:
-                reader = csv.DictReader(fh, delimiter="\t")
-                for row in reader:
-                    gene = str(row.get("Gene") or row.get("gene") or "").strip().upper()
-                    if gene not in ("BRCA1", "BRCA2"):
-                        continue
-                    mean_val = _parse_float_or_none(row.get("Mean") or row.get("mean"))
-                    if gene == "BRCA1":
-                        brca1_mean = mean_val
-                    elif gene == "BRCA2":
-                        brca2_mean = mean_val
-            return {
-                "brca_gene_report_file": str(rp),
-                "brca1_mean": brca1_mean,
-                "brca2_mean": brca2_mean,
-                "brca_gene_report_error": None,
-            }
-        except Exception as exc:
-            return {
-                "brca_gene_report_file": str(rp),
-                "brca1_mean": None,
-                "brca2_mean": None,
-                "brca_gene_report_error": str(exc),
-            }
+        return _load_brca_gene_report_means(
+            rp,
+            preferred_control_label=preferred_control_label,
+        )
 
     out: list[dict] = []
-    # Filter to BRCA blend tumour reports only (requested scope: *BRCA_Blend-T*).
+    # Filter to BRCA blend tumour reports only.
+    # We accept both the legacy BRCA_Blend naming and the newer GermPosCtrl label.
     # Prefer the known folder layout first (<Variants>/<sample>/<sample>.vcf.vaf.report)
     # to avoid expensive deep recursion on large/shared filesystems.
     direct_children = [
-        p for p in variants_root.glob("*/*.vcf.vaf.report") if "brca_blend-t" in p.name.lower()
+        p
+        for p in variants_root.glob("*/*.vcf.vaf.report")
+        if ("brca_blend-t" in p.name.lower()) or ("germposctrl" in p.name.lower())
     ]
     report_files = sorted(direct_children)
     if not report_files:
         # Backward-compatible fallback for legacy deeper trees.
         report_files = sorted(
-            p for p in variants_root.rglob("*.vcf.vaf.report") if "brca_blend-t" in p.name.lower()
+            p
+            for p in variants_root.rglob("*.vcf.vaf.report")
+            if ("brca_blend-t" in p.name.lower()) or ("germposctrl" in p.name.lower())
         )
     for rp in report_files:
         try:
             match = match_brca_rows_for_report(db, pool_code=pool_code, report_file=rp)
-            gene_means = _load_brca_gene_means(match.sample_id_hint)
+            preferred_label = _preferred_control_label(rp, match.sample_id_hint)
+            gene_means = _load_brca_gene_means(
+                match.sample_id_hint,
+                preferred_control_label=preferred_label,
+            )
             rows = []
             matched_count = 0
             for r in match.rows:
@@ -205,6 +311,9 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
                     "brca_gene_report_file": gene_means.get("brca_gene_report_file"),
                     "brca1_mean": gene_means.get("brca1_mean"),
                     "brca2_mean": gene_means.get("brca2_mean"),
+                    "brca_blend_mean_depth": gene_means.get("brca_blend_mean_depth"),
+                    "brca_blend_label": gene_means.get("brca_blend_label") or preferred_label,
+                    "display_sample_id_hint": _normalize_brca_display_label(match.sample_id_hint) or match.sample_id_hint,
                     "brca_gene_report_error": gene_means.get("brca_gene_report_error"),
                 }
             )
@@ -222,7 +331,10 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
                     "brca_gene_report_file": None,
                     "brca1_mean": None,
                     "brca2_mean": None,
+                    "brca_blend_mean_depth": None,
+                    "brca_blend_label": _preferred_control_label(rp, rp.name),
                     "brca_gene_report_error": None,
+                    "display_sample_id_hint": _normalize_brca_display_label(rp.name.replace(".vcf.vaf.report", "")) or rp.name.replace(".vcf.vaf.report", ""),
                     "error": str(exc),
                 }
             )
@@ -450,19 +562,17 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
 
     # Load Virtual Panels (vpanels) for management tab
     try:
-        # Variant panel search: filter by exact gene symbols (comma-separated)
+        # Variant panel search: filter by exact gene symbols using AND semantics.
+        # Teaching note:
+        # - If the user types "BRCA1,TP53", the result should contain both genes.
+        # - We normalize tokens once and then add one EXISTS clause per gene.
         vp_gene_query = (request.query_params.get("vp_genes") or "").strip()
         filters = []
         params: dict[str, object] = {}
         if vp_gene_query:
-            # Normalize to uppercase gene symbols, split by comma or whitespace, dedupe
-            parts = [p.strip().upper() for p in vp_gene_query.replace("\n", ",").split(",")]
-            gene_list = [p for p in parts if p]
-            if gene_list:
-                filters.append(
-                    "EXISTS (SELECT 1 FROM unnest(v.genes) AS g WHERE g = ANY(CAST(:glist AS text[])))"
-                )
-                params["glist"] = gene_list
+            gene_filters, gene_params = _build_vpanel_gene_filters(vp_gene_query)
+            filters.extend(gene_filters)
+            params.update(gene_params)
         where_sql = (" WHERE " + " AND ".join(filters)) if filters else ""
         vp_rows = db.execute(
             text(
@@ -1173,10 +1283,11 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     try:
         settings = get_settings()
         pool_code = str(pool_row.get("pool_code") or "")
-        if pool_code:
-            tracker_path = Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / pool_code / f"{pool_code}.tracker.xlsx"
-            if tracker_path.exists():
-                tracker_xlsx_url = str(request.url_for("download_pool_tracker_xlsx", pool_id=pool_id))
+        pool_status = str(pool_row.get("status") or "").strip().lower()
+        if pool_code and pool_status in {"completed", "processed"}:
+            # The download route will generate a missing tracker on demand so
+            # operators can export it before or after the pool is marked processed.
+            tracker_xlsx_url = str(request.url_for("download_pool_tracker_xlsx", pool_id=pool_id))
     except Exception:
         tracker_xlsx_url = None
 
@@ -1262,17 +1373,29 @@ def pool_multiqc_report(pool_id: int, user = Depends(require_auth), db: Session 
 
 @router.get("/pools/{pool_id}/tracker-xlsx")
 def download_pool_tracker_xlsx(pool_id: int, user = Depends(require_auth), db: Session = Depends(get_db)):
-    row = db.execute(text("SELECT pool_code FROM mdx.pools WHERE id=:pid"), {"pid": pool_id}).mappings().first()
+    row = db.execute(
+        text("SELECT pool_code, status::text AS status FROM mdx.pools WHERE id=:pid"),
+        {"pid": pool_id},
+    ).mappings().first()
     if not row:
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Pool not found")
 
     pool_code = str(row["pool_code"])
+    status = str(row.get("status") or "").strip().lower()
+    if status not in {"completed", "processed"}:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail="Tracker export is available after the pool is completed")
+
     settings = get_settings()
     xlsx_path = Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / pool_code / f"{pool_code}.tracker.xlsx"
     if not xlsx_path.exists():
+        # Allow a just-completed pool to export its tracker without a separate
+        # process step. The generator is idempotent, so it is safe to call here.
+        _generate_pool_tracker_xlsx(db, pool_id, pool_code)
+    if not xlsx_path.exists():
         from fastapi import HTTPException
-        raise HTTPException(status_code=404, detail="Tracker Excel file not found for this pool")
+        raise HTTPException(status_code=500, detail="Tracker Excel file could not be generated")
 
     from fastapi.responses import FileResponse
     return FileResponse(
@@ -1485,6 +1608,52 @@ def process_pool(
             tdb.commit()
         finally:
             tdb.close()
+
+    # Export vPanel genelist files before any downstream technical report work.
+    # This keeps the panel definition used by the report generator in sync with
+    # the latest sample-level vpanel assignments.
+    try:
+        genelist_export = export_pool_vpanel_genelists(db, pool_id, pool_code)
+        det = _json.dumps(
+            {
+                "action": "genelist_export",
+                "pool_code": pool_code,
+                "context": "process_pool",
+                "output_dir": str(genelist_export.analysis_output_dir),
+                "mirror_output_dir": str(genelist_export.report_output_dir),
+                "count": genelist_export.count,
+                "files_written": genelist_export.files_written,
+                "failed_count": genelist_export.failed_count,
+                "failures": genelist_export.failures[:20],
+            }
+        )
+        db.execute(
+            text(
+                "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                "VALUES (:uid, 'pool', :pid, 'genelist_export', CAST(:det AS jsonb))"
+            ),
+            {"uid": user.get("id"), "pid": pool_id, "det": det},
+        )
+    except Exception as e:
+        try:
+            det = _json.dumps(
+                {
+                    "action": "genelist_export",
+                    "pool_code": pool_code,
+                    "context": "process_pool",
+                    "ok": False,
+                    "error": str(e),
+                }
+            )
+            db.execute(
+                text(
+                    "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                    "VALUES (:uid, 'pool', :pid, 'genelist_export', CAST(:det AS jsonb))"
+                ),
+                {"uid": user.get("id"), "pid": pool_id, "det": det},
+            )
+        except Exception:
+            pass
 
     # Kick off background task based on pipeline
     tracker_xlsx_ok = False
@@ -2900,24 +3069,11 @@ async def upload_samplesheet_root(
                 continue
             msid = r.get("samp_id")
             ngs = r.get("samp_name") or msid
-            # External logic (parity with API): mark external (technical origin)
-            # if the 2nd hyphen-delimited chunk starts with 25LM/25S/26LM/26S.
-            # We also retain the legacy substring check for '-25LM-'/'-25S'.
-            is_external = False
-            for sname in (msid, ngs):
-                if not sname:
-                    continue
-                # Legacy quick check
-                if ("-25LM-" in sname) or ("-25S" in sname):
-                    is_external = True
-                    break
-                # Structured check on the second chunk
-                parts = sname.split('-')
-                if len(parts) >= 2:
-                    second = parts[1].strip().upper()
-                    if second.startswith(('25LM', '25S', '26LM', '26S')):
-                        is_external = True
-                        break
+            # Keep pages import parity with API import for technical classification.
+            # This central helper enforces the 26LETTER rule, legacy 25S/25LM/26LM
+            # compatibility, and GOSH/BARTS vpanel overrides consistently.
+            vpanel_raw = (r.get("vpanel") or "").strip()
+            is_external = is_technical_sample((msid, ngs), vpanel=vpanel_raw)
             tumour_type = r.get("tumour_type") or None
             # tumour_content is optional numeric
             tc = None
@@ -2931,7 +3087,6 @@ async def upload_samplesheet_root(
             if exists:
                 continue
             # Resolve vpanel_id from provided vpanel string using target_bed panel context.
-            vpanel_raw = (r.get("vpanel") or "").strip()
             vpanel_id_val = None
             vpanel_vaf_val = None
             if vpanel_raw:

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from ..db import get_db
 from ..config import get_settings
+from ..services.vpanel_genelist_export import export_pool_vpanel_genelists
 from ..services.remote_runner import submit_pool_script, remote_exec, RemoteSubmitError
 from pathlib import Path
 
@@ -167,92 +168,24 @@ def update_pool_status(
 
             remote_submission = _compact_remote_submission(pool_code, remote_submission_raw)
 
-            # Generate genelist files for ALL samples in this pool under analysis_root
+            # Generate genelist files for the pool before the downstream import
+            # step starts. This mirrors the UI-triggered processing flow and keeps
+            # the analysis/report copies in sync.
             try:
-                settings = get_settings()
-                analysis_root = Path(settings.analysis_root)
-                vp_dir = analysis_root / str(pool_code) / "vPanels"
-                vp_dir.mkdir(parents=True, exist_ok=True)
-                # Mirror output under 001.reports/<Pool_ID>/vPanels for downstream tools
-                rep_root = Path(settings.report_formatter_root.rstrip("/")) / "001.reports"
-                rep_dir = rep_root / str(pool_code) / "vPanels"
-                rep_dir.mkdir(parents=True, exist_ok=True)
-                # Collect samples + vpanel genes
-                rows = db.execute(
-                    text(
-                        """
-                        SELECT s.id, s.molecular_sample_id, s.ngs_sample_name,
-                               s.vpanel AS vpanel_text,
-                               vp.name AS vp_name, vp.version AS vp_version, vp.genes AS vp_genes
-                        FROM mdx.samples s
-                        LEFT JOIN mdx.vpanels vp ON vp.id = s.vpanel_id
-                        WHERE s.pool_id = :pid
-                        ORDER BY s.id
-                        """
-                    ),
-                    {"pid": pool_id},
-                ).mappings().all()
-                results: list[dict] = []
-                for r in rows:
-                    sid = (
-                        (r.get("molecular_sample_id") or "").strip()
-                        or (r.get("ngs_sample_name") or "").strip()
-                        or str(r.get("id"))
-                    )
-                    genes = r.get("vp_genes") or []
-                    # Build vpanel label with version when available, as a single joined token (no spaces)
-                    import re as _re
-                    name = (r.get("vp_name") or "").strip()
-                    ver = (r.get("vp_version") or "").strip()
-                    txt = (r.get("vpanel_text") or "").strip()
-                    if name and ver:
-                        vlabel = f"{name}v{ver}"
-                    elif _re.search(r"(?i)\bv\d", txt):
-                        vlabel = txt
-                    else:
-                        vlabel = txt or "vpanel"
-                    vlabel = _re.sub(r"\s+", "", vlabel)
-                    # Always create file; write genes if present
-                    out_fp = vp_dir / f"{sid}.{vlabel}.genelist"
-                    rep_fp = rep_dir / f"{sid}.{vlabel}.genelist"
-                    ok = True
-                    err_msgs: list[str] = []
-                    try:
-                        with out_fp.open("w", encoding="utf-8") as fh:
-                            for g in genes:
-                                if g:
-                                    fh.write(str(g).strip() + "\n")
-                    except Exception as e:
-                        ok = False
-                        err_msgs.append(f"analysis:{e}")
-                    try:
-                        with rep_fp.open("w", encoding="utf-8") as fh:
-                            for g in genes:
-                                if g:
-                                    fh.write(str(g).strip() + "\n")
-                    except Exception as e:
-                        ok = False
-                        err_msgs.append(f"reports:{e}")
-                    results.append({
-                        "sample": sid,
-                        "ok": ok,
-                        **({"error": "; ".join(err_msgs)} if err_msgs else {}),
-                    })
-                # Audit compact summary: counts and failed items
-                failures = [
-                    {"sample": x.get("sample"), "error": x.get("error")}
-                    for x in results if not x.get("ok")
-                ]
-                det = _json_dumps({
-                    "action": "genelist_export",
-                    "pool_code": pool_code,
-                    "output_dir": str(vp_dir),
-                    "mirror_output_dir": str(rep_dir),
-                    "count": len(results),
-                    "files_written": sum(1 for x in results if x.get("ok")),
-                    "failed_count": len(failures),
-                    "failures": failures[:20],  # cap to keep entry compact
-                })
+                genelist_export = export_pool_vpanel_genelists(db, pool_id, pool_code)
+                det = _json_dumps(
+                    {
+                        "action": "genelist_export",
+                        "pool_code": pool_code,
+                        "context": "status_transition",
+                        "output_dir": str(genelist_export.analysis_output_dir),
+                        "mirror_output_dir": str(genelist_export.report_output_dir),
+                        "count": genelist_export.count,
+                        "files_written": genelist_export.files_written,
+                        "failed_count": genelist_export.failed_count,
+                        "failures": genelist_export.failures[:20],
+                    }
+                )
                 db.execute(
                     text(
                         "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
@@ -263,12 +196,15 @@ def update_pool_status(
             except Exception as _e:
                 # Don't fail status update on IO errors; write a failure audit
                 try:
-                    det = _json_dumps({
-                        "action": "genelist_export",
-                        "pool_code": pool_code,
-                        "ok": False,
-                        "error": str(_e),
-                    })
+                    det = _json_dumps(
+                        {
+                            "action": "genelist_export",
+                            "pool_code": pool_code,
+                            "context": "status_transition",
+                            "ok": False,
+                            "error": str(_e),
+                        }
+                    )
                     db.execute(
                         text(
                             "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "

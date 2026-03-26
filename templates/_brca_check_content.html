@@ -2,7 +2,7 @@
   {% for bc in brca_checks %}
     <section class="procstat-section">
       <div class="procstat-head">
-        <h4 class="procstat-title">BRCA Blend Check · {{ bc.sample_id_hint }}</h4>
+        <h4 class="procstat-title">BRCA Blend Check · {{ bc.display_sample_id_hint or bc.sample_id_hint }}</h4>
         <div class="procstat-head__actions">
           <p class="procstat-summary">
             {% if bc.rows_total > 0 and bc.rows_matched == bc.rows_total %}
@@ -24,10 +24,13 @@
       <p class="muted mono" style="margin:4px 0 8px;">
         {% set brca1_mean_txt = (('%.2f'|format(bc.brca1_mean)).rstrip('0').rstrip('.')) if bc.brca1_mean is not none else '—' %}
         {% set brca2_mean_txt = (('%.2f'|format(bc.brca2_mean)).rstrip('0').rstrip('.')) if bc.brca2_mean is not none else '—' %}
-        Mean coverage (gene report): BRCA1
+        {% set brca_blend_mean_txt = (('%.2f'|format(bc.brca_blend_mean_depth)).rstrip('0').rstrip('.')) if bc.brca_blend_mean_depth is not none else '—' %}
+        Mean depth (gene report): BRCA1
         <strong>{{ brca1_mean_txt }}</strong>
         · BRCA2
         <strong>{{ brca2_mean_txt }}</strong>
+        · {{ bc.brca_blend_label or 'GermPosCtrl' }}
+        <strong>{{ brca_blend_mean_txt }}</strong>
       </p>
       {% if bc.brca_gene_report_error %}
         <p class="muted mono" style="margin:4px 0 8px;">Gene report note: {{ bc.brca_gene_report_error }}</p>
