@@ -243,6 +243,50 @@ def main():
             return f"{name}v{ver}".lower() if ver else name.lower()
         return v.lower()
 
+    def _parse_rmh_haemonc_label(raw):
+        """Parse RMH200Solid/Haemonc labels into (base, version_token).
+
+        Examples:
+        - RMH200Solidv3.0 -> ("RMH200Solid", "3.0")
+        - Haemoncv3 -> ("Haemonc", "3")
+        - Other panels -> (None, None)
+        """
+        txt = re.sub(r"\s+", "", (raw or "").strip())
+        if not txt:
+            return None, None
+        m = re.match(r"(?i)^(rmh200solid|rmh200|haemonc)(?:v([0-9]+(?:\.[0-9]+)?))?$", txt)
+        if not m:
+            return None, None
+        raw_base = (m.group(1) or "").lower()
+        base = "RMH200Solid" if raw_base in ("rmh200solid", "rmh200") else "Haemonc"
+        ver = (m.group(2) or "").strip() or None
+        return base, ver
+
+    def _compact_version_token(ver):
+        """Convert x.0 style versions to x (e.g. 3.0 -> 3)."""
+        if not ver:
+            return None
+        v = str(ver).strip()
+        if re.fullmatch(r"[0-9]+(?:\.0+)", v):
+            return v.split(".", 1)[0]
+        return v
+
+    def _normalize_panel_vpanel_pair(panel, vpanel):
+        """Normalize only same-base RMH/Haemonc panel-vpanel pairs.
+
+        Teaching note:
+        - We intentionally scope normalization to same-base pairs so unrelated
+          panel/vpanel combinations keep their original tokens.
+        - For these pairs we compact trailing '.0' versions (v3.0 -> v3).
+        """
+        p_base, p_ver = _parse_rmh_haemonc_label(panel)
+        v_base, v_ver = _parse_rmh_haemonc_label(vpanel)
+        if not p_base or not v_base or p_base != v_base:
+            return panel, vpanel
+        p_out = f"{p_base}v{_compact_version_token(p_ver)}" if p_ver else p_base
+        v_out = f"{v_base}v{_compact_version_token(v_ver)}" if v_ver else v_base
+        return p_out, v_out
+
     def vaf_filter_value(r):
         # Teaching note: vaf is stored as NUMERIC in PostgreSQL and may come back
         # as Decimal; convert to a plain decimal string for CLI argument passing.
@@ -270,6 +314,7 @@ def main():
         sid = choose_sid(r)
         panel = (r.get("target_bed") or "").strip()
         vpanel = vpanel_label(r)
+        panel, vpanel = _normalize_panel_vpanel_pair(panel, vpanel)
         vaf_filter = vaf_filter_value(r)
         if vaf_filter is None:
             fail += 1
