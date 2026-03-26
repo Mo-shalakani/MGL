@@ -85,6 +85,32 @@ def _somatic_panel_v3(value: str) -> Optional[str]:
     return "RMH200Solidv3" if base == "rmh200solid" else "Haemoncv3"
 
 
+def _normalize_germline_galeas_vpanel(target_bed: str, vpanel: str) -> tuple[str, str]:
+    """Normalize GaleasHereditary vpanel token for germline external imports.
+
+    Rule requested by operations:
+    - Only when target_bed and vpanel refer to the same GaleasHereditary base,
+      convert vpanel token GaleasHereditaryv1.0 (or v1) to GaleasHereditary.
+    - Leave target_bed unchanged.
+    """
+    import re
+
+    def _parse(raw: str) -> tuple[Optional[str], Optional[str]]:
+        txt = re.sub(r"\s+", "", (raw or "").strip())
+        if not txt:
+            return None, None
+        m = re.match(r"(?i)^(galeashereditary)(?:v([0-9]+(?:\.[0-9]+)?))?$", txt)
+        if not m:
+            return None, None
+        return "GaleasHereditary", (m.group(2) or "").strip() or None
+
+    bed_base, _ = _parse(target_bed)
+    vp_base, vp_ver = _parse(vpanel)
+    if bed_base and vp_base and bed_base == vp_base and vp_ver and re.fullmatch(r"1(?:\.0+)?", vp_ver):
+        return target_bed, "GaleasHereditary"
+    return target_bed, vpanel
+
+
 def _panel_vaf_maps(db) -> tuple[dict[str, float], dict[str, float]]:
     """Return VAF lookups for supported panel families.
 
@@ -193,6 +219,7 @@ def _import_pool_for_external(
 
     with SessionLocal() as db:
         is_somatic_import = action_prefix == "somatic"
+        is_germline_import = action_prefix == "germline"
         server_dry_run = bool(getattr(settings, "external_api_call_with_dry_run", False))
         # Load run (most recent for this pool)
         run = db.execute(
@@ -268,6 +295,8 @@ def _import_pool_for_external(
                 elif forced_bed and not vlabel:
                     # No explicit vpanel selected; align vpanel token with normalized target_bed.
                     vlabel = forced_bed
+            if is_germline_import:
+                target_bed, vlabel = _normalize_germline_galeas_vpanel(target_bed, vlabel)
             if not vlabel and target_bed:
                 # Fallback label for rows with empty samples.vpanel.
                 vlabel = (target_bed or "").replace(" ", "")
