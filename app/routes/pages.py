@@ -1534,7 +1534,7 @@ def rerun_sample_report(
                    p.pool_code,
                    p.status::text AS pool_status,
                    s.id AS sample_pk,
-                   s.sample_id,
+                   s.id AS sample_id,
                    s.molecular_sample_id,
                    s.ngs_sample_name,
                    s.external
@@ -1605,7 +1605,7 @@ def download_latest_sample_report(
             """
             SELECT p.pool_code,
                    s.id AS sample_pk,
-                   s.sample_id,
+                   s.id AS sample_id,
                    s.molecular_sample_id,
                    s.ngs_sample_name
             FROM mdx.pools p
