@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -40,9 +41,16 @@ class _DummyResult:
 
 
 class FakePagesDB:
-    def __init__(self, *, pool_row: dict | None, sample_rows: list[dict] | None = None):
+    def __init__(
+        self,
+        *,
+        pool_row: dict | None,
+        sample_rows: list[dict] | None = None,
+        rerun_row: dict | None = None,
+    ):
         self.pool_row = pool_row
         self.sample_rows = sample_rows or []
+        self.rerun_row = rerun_row
         self.commit_calls = 0
         self.sql_calls: list[str] = []
 
@@ -54,6 +62,8 @@ class FakePagesDB:
             return _MappingsResult(self.pool_row)
         if "SELECT id, pool_code, status, pipeline FROM mdx.pools WHERE id = :pid" in sql:
             return _MappingsResult(self.pool_row)
+        if "FROM mdx.pools p" in sql and "JOIN mdx.samples s ON s.pool_id = p.id" in sql and "s.id = :sid" in sql:
+            return _MappingsResult(self.rerun_row)
         if "SELECT id, pool_id, coverage, min_freq, min_alt, vpanel, vpanel_id, target_bed FROM mdx.samples WHERE id=:sid AND pool_id=:pid" in sql:
             return _MappingsResult({"id": 1, "pool_id": 1, "coverage": None, "min_freq": None, "min_alt": None, "vpanel": None, "vpanel_id": None, "target_bed": None})
         if "SELECT status::text FROM mdx.pools WHERE id=:pid" in sql:
@@ -284,3 +294,81 @@ def test_process_pool_exports_genelist_before_background_reports(tmp_path: Path,
     assert call_log[:2] == ["genelist_export", "tracker_export"]
     assert bg.calls and bg.calls[0] == "_run_generate_tech_reports"
     assert db.commit_calls == 2
+
+
+def test_pick_sample_display_id_prefers_molecular_then_ngs_then_db_id() -> None:
+    assert pages._pick_sample_display_id({"molecular_sample_id": "MS11", "ngs_sample_name": "NGS11", "sample_id": 5}) == "MS11"
+    assert pages._pick_sample_display_id({"molecular_sample_id": "", "ngs_sample_name": "NGS11", "sample_id": 5}) == "NGS11"
+    assert pages._pick_sample_display_id({"molecular_sample_id": "", "ngs_sample_name": "", "sample_id": 5}) == "5"
+
+
+def test_find_latest_sample_report_file_picks_newest_matching_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "reports" / "001.reports" / "Pool_20260001" / "Variants" / "MS11"
+    root.mkdir(parents=True, exist_ok=True)
+    older = root / "MS11.vcf.vaf.report.pass"
+    newer = root / "MS11.vcf.vaf.report"
+    older.write_text("old", encoding="utf-8")
+    newer.write_text("new", encoding="utf-8")
+    os.utime(older, (1000, 1000))
+    os.utime(newer, (2000, 2000))
+
+    monkeypatch.setattr(
+        pages,
+        "get_settings",
+        lambda: SimpleNamespace(report_formatter_root=str(tmp_path / "reports")),
+    )
+    chosen = pages._find_latest_sample_report_file("Pool_20260001", "MS11")
+    assert chosen is not None
+    assert chosen.name == "MS11.vcf.vaf.report"
+
+
+def test_rerun_sample_report_queues_background_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        pages,
+        "get_settings",
+        lambda: SimpleNamespace(
+            remote_webserver_host="",
+            remote_host="",
+            remote_webserver_port=22,
+            remote_port=22,
+            remote_webserver_user="",
+            remote_user="",
+            remote_webserver_password="",
+            remote_password="",
+            remote_webserver_python_cmd="python3",
+            remote_python_cmd="python3",
+            remote_webserver_tech_reports_script="/tmp/tech.py",
+            remote_tech_reports_script="/tmp/tech.py",
+            database_url="postgresql://example",
+        ),
+    )
+    db = FakePagesDB(
+        pool_row={"id": 1, "pool_code": "Pool_20260001", "status": "processed", "pipeline": "somatic"},
+        rerun_row={
+            "pool_id": 1,
+            "pool_code": "Pool_20260001",
+            "pool_status": "processed",
+            "sample_pk": 10,
+            "sample_id": 10,
+            "molecular_sample_id": "MS11",
+            "ngs_sample_name": "NGS11",
+            "external": True,
+        },
+    )
+    bg = FakeBackgroundTasks()
+    request = _make_request(csrf_token="csrf-token")
+
+    resp = pages.rerun_sample_report(
+        pool_id=1,
+        sample_id=10,
+        request=request,
+        csrf_token="csrf-token",
+        db=db,
+        user={"id": 7, "email": "unit@example.com"},
+        background_tasks=bg,
+    )
+
+    assert resp.status_code == 303
+    assert "msg=report_rerun_submitted" in str(resp.headers.get("location"))
+    assert bg.calls and bg.calls[0] == "_run_generate_tech_reports_task"
+    assert db.commit_calls == 1

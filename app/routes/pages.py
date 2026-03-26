@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, Form
+from fastapi import APIRouter, Depends, Request, Form, BackgroundTasks
 from fastapi import UploadFile, File
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -51,6 +51,76 @@ _TRACKER_FALLBACK_HEADERS = [
     "PanCancer Run ID (if applicable)",
     "Comment",
 ]
+
+
+def _pick_sample_display_id(sample_row: dict) -> str:
+    """Return the same sample label convention used by report status/audit payloads."""
+    return (
+        (sample_row.get("molecular_sample_id") or "").strip()
+        or (sample_row.get("ngs_sample_name") or "").strip()
+        or str(sample_row.get("sample_id") or sample_row.get("id") or "").strip()
+    )
+
+
+def _find_latest_sample_report_file(pool_code: str, sample_id_hint: str) -> Path | None:
+    """Find the latest per-sample report artifact under 001.reports/<pool>.
+
+    Teaching note:
+    - We prefer explicit file selection over hard-coding a single extension
+      because technical report outputs can drift across pipeline versions.
+    - Selection rule is intentionally conservative: filename must include both
+      sample token and 'report'. Among matches, pick most recent mtime.
+    """
+    sample_token = (sample_id_hint or "").strip().lower()
+    if not pool_code or not sample_token:
+        return None
+
+    settings = get_settings()
+    pool_root = Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / str(pool_code)
+    if not pool_root.exists():
+        return None
+
+    safe_suffixes = {
+        ".report",
+        ".pass",
+        ".txt",
+        ".tsv",
+        ".csv",
+        ".json",
+        ".html",
+        ".pdf",
+        ".xlsx",
+        ".vcf",
+    }
+    excluded_dir_tokens = {"imports", "multiqc", "vpanels"}
+    matches: list[tuple[int, float, Path]] = []
+
+    try:
+        for fp in pool_root.rglob("*"):
+            if not fp.is_file():
+                continue
+            name_l = fp.name.lower()
+            if sample_token not in name_l:
+                continue
+            if "report" not in name_l:
+                continue
+            if fp.suffix and fp.suffix.lower() not in safe_suffixes:
+                continue
+            parent_l = str(fp.parent).lower()
+            if any(tok in parent_l for tok in excluded_dir_tokens):
+                continue
+            try:
+                priority = 1 if ".vcf.vaf.report" in name_l else 0
+                matches.append((priority, fp.stat().st_mtime, fp))
+            except Exception:
+                continue
+    except Exception:
+        return None
+
+    if not matches:
+        return None
+    matches.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return matches[0][2]
 
 
 def _parse_float_or_none(raw) -> float | None:
@@ -1079,6 +1149,41 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     except Exception:
         proc_status = {}
 
+    # Enrich processing status rows with sample ids and action URLs so the
+    # Processing Status modal can re-run or download from the same table.
+    try:
+        sample_by_label = {}
+        for s in samples:
+            lbl = _pick_sample_display_id(s)
+            if lbl:
+                sample_by_label[str(lbl)] = s
+        for sid, st in proc_status.items():
+            srow = sample_by_label.get(str(sid))
+            if not srow:
+                continue
+            st["sample_pk"] = srow.get("sample_id")
+            st["sample_hint"] = sid
+            try:
+                st["rerun_url"] = str(
+                    request.url_for(
+                        "rerun_sample_report",
+                        pool_id=pool_id,
+                        sample_id=int(srow.get("sample_id")),
+                    )
+                )
+                st["download_url"] = str(
+                    request.url_for(
+                        "download_latest_sample_report",
+                        pool_id=pool_id,
+                        sample_id=int(srow.get("sample_id")),
+                    )
+                )
+            except Exception:
+                st["rerun_url"] = None
+                st["download_url"] = None
+    except Exception:
+        pass
+
     # Load latest germline import status (plan/result/failed/summary)
     germline_status: dict | None = None
     try:
@@ -1405,6 +1510,148 @@ def download_pool_tracker_xlsx(pool_id: int, user = Depends(require_auth), db: S
     )
 
 
+@router.post("/pools/{pool_id}/samples/{sample_id}/rerun-report")
+def rerun_sample_report(
+    pool_id: int,
+    sample_id: int,
+    request: Request,
+    csrf_token: str | None = Form(None),
+    db: Session = Depends(get_db),
+    user = Depends(require_auth),
+    background_tasks: BackgroundTasks = None,
+):
+    cookie_token = request.cookies.get(CSRF_COOKIE_NAME)
+    header_token = request.headers.get("X-CSRF-Token")
+    candidate = header_token or csrf_token
+    if not cookie_token or not candidate or cookie_token != candidate:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403, detail="CSRF validation failed")
+
+    row = db.execute(
+        text(
+            """
+            SELECT p.id AS pool_id,
+                   p.pool_code,
+                   p.status::text AS pool_status,
+                   s.id AS sample_pk,
+                   s.sample_id,
+                   s.molecular_sample_id,
+                   s.ngs_sample_name,
+                   s.external
+            FROM mdx.pools p
+            JOIN mdx.samples s ON s.pool_id = p.id
+            WHERE p.id = :pid AND s.id = :sid
+            """
+        ),
+        {"pid": pool_id, "sid": sample_id},
+    ).mappings().first()
+    if not row:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Sample not found in this pool")
+
+    pool_status = str(row.get("pool_status") or "").strip().lower()
+    if pool_status not in {"completed", "processed"}:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail="Rerun is available after pool completion")
+
+    if not bool(row.get("external")):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=409, detail="Only technical samples can be rerun")
+
+    sample_hint = _pick_sample_display_id(dict(row))
+    det = _json.dumps(
+        {
+            "action": "tech_reports_rerun_submit",
+            "pool_code": row.get("pool_code"),
+            "sample_id": sample_id,
+            "sample_id_hint": sample_hint,
+            "by": user.get("email") or "user",
+        }
+    )
+    db.execute(
+        text(
+            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+            "VALUES (:uid, 'sample', :sid, 'tech_reports_rerun_submit', CAST(:det AS jsonb))"
+        ),
+        {"uid": user.get("id"), "sid": sample_id, "det": det},
+    )
+    db.commit()
+
+    if background_tasks is not None:
+        background_tasks.add_task(
+            _run_generate_tech_reports_task,
+            pool_id=pool_id,
+            pool_code=str(row.get("pool_code") or ""),
+            user_id=user.get("id"),
+            sample_id_hint=sample_hint,
+        )
+
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(
+        url=f"{request.url_for('pool_detail', pool_id=pool_id)}?msg=report_rerun_submitted",
+        status_code=303,
+    )
+
+
+@router.get("/pools/{pool_id}/samples/{sample_id}/report-latest")
+def download_latest_sample_report(
+    pool_id: int,
+    sample_id: int,
+    user = Depends(require_auth),
+    db: Session = Depends(get_db),
+):
+    row = db.execute(
+        text(
+            """
+            SELECT p.pool_code,
+                   s.id AS sample_pk,
+                   s.sample_id,
+                   s.molecular_sample_id,
+                   s.ngs_sample_name
+            FROM mdx.pools p
+            JOIN mdx.samples s ON s.pool_id = p.id
+            WHERE p.id = :pid AND s.id = :sid
+            """
+        ),
+        {"pid": pool_id, "sid": sample_id},
+    ).mappings().first()
+    if not row:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Sample not found in this pool")
+
+    sample_hint = _pick_sample_display_id(dict(row))
+    pool_code = str(row.get("pool_code") or "")
+    report_fp = _find_latest_sample_report_file(pool_code=pool_code, sample_id_hint=sample_hint)
+    if report_fp is None or not report_fp.exists():
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="No report file found for this sample")
+
+    det = _json.dumps(
+        {
+            "action": "tech_report_download",
+            "pool_code": pool_code,
+            "sample_id": sample_id,
+            "sample_id_hint": sample_hint,
+            "path": str(report_fp),
+        }
+    )
+    db.execute(
+        text(
+            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+            "VALUES (:uid, 'sample', :sid, 'tech_report_download', CAST(:det AS jsonb))"
+        ),
+        {"uid": user.get("id"), "sid": sample_id, "det": det},
+    )
+    db.commit()
+
+    from fastapi.responses import FileResponse
+    return FileResponse(
+        str(report_fp),
+        media_type="application/octet-stream",
+        filename=report_fp.name,
+    )
+
+
 @router.post("/pools/{pool_id}/samples/{sample_id}/origin")
 def update_sample_origin(
     pool_id: int,
@@ -1451,8 +1698,118 @@ def update_sample_origin(
     return RedirectResponse(url=str(request.url_for("pool_detail", pool_id=pool_id)), status_code=303)
 
 
-from fastapi import BackgroundTasks
 from ..services.remote_runner import remote_exec, remote_exec_on, RemoteSubmitError
+
+
+def _run_generate_tech_reports_task(
+    *,
+    pool_id: int,
+    pool_code: str,
+    user_id: int | None,
+    sample_id_hint: str | None = None,
+) -> None:
+    """Run the remote technical-report script and write start/stdout audit rows."""
+    from ..db import SessionLocal
+    import shlex as _sh
+
+    settings = get_settings()
+    tdb = SessionLocal()
+    try:
+        use_web = bool((settings.remote_webserver_host or "").strip())
+        host = settings.remote_webserver_host if use_web else settings.remote_host
+        port = settings.remote_webserver_port if use_web else settings.remote_port
+        user = settings.remote_webserver_user if use_web else settings.remote_user
+        pwd = settings.remote_webserver_password if use_web else settings.remote_password
+        py = (settings.remote_webserver_python_cmd if use_web else settings.remote_python_cmd) or "python3"
+        script_path = (
+            settings.remote_webserver_tech_reports_script
+            if (use_web and settings.remote_webserver_tech_reports_script)
+            else settings.remote_tech_reports_script
+        )
+
+        args = [str(pool_code)]
+        if sample_id_hint:
+            args.extend(["--sample-id", str(sample_id_hint)])
+        start_action = "tech_reports_rerun_start" if sample_id_hint else "tech_reports_start"
+        done_action = "tech_reports_rerun_stdout" if sample_id_hint else "tech_reports_stdout"
+
+        start_det = _json.dumps(
+            {
+                "action": start_action,
+                "pool_code": pool_code,
+                "script": script_path,
+                "args": args,
+                "sample_id_hint": sample_id_hint,
+                "only_external": True,
+                "remote": True,
+                "host": host,
+            }
+        )
+        tdb.execute(
+            text(
+                "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                "VALUES (:uid, 'pool', :pid, :action, CAST(:det AS jsonb))"
+            ),
+            {"uid": user_id, "pid": pool_id, "action": start_action, "det": start_det},
+        )
+        tdb.commit()
+
+        env_export = "export DATABASE_URL={}".format(_sh.quote(settings.database_url))
+        cmd_args = " ".join(_sh.quote(str(a)) for a in args)
+        cmd = "{} && {} {} {}".format(
+            env_export,
+            _sh.quote(py),
+            _sh.quote(script_path),
+            cmd_args,
+        )
+
+        rc = None
+        out = ""
+        err = ""
+        try:
+            if use_web:
+                res = remote_exec_on(host, port, user, pwd, cmd)
+            else:
+                res = remote_exec(cmd)
+            if not res.get("ok"):
+                rc = 1
+                err = f"remote_unavailable: {res.get('reason','unknown')}"
+            else:
+                rc = int(res.get("code", 0))
+                out = (res.get("stdout") or "")[-8000:]
+                err = (res.get("stderr") or "")[-8000:]
+        except RemoteSubmitError as e:
+            rc = 1
+            err = f"ssh_error: {e}"
+        except Exception as e:
+            rc = 1
+            err = f"exception: {e}"
+
+        done_det = _json.dumps(
+            {
+                "action": done_action,
+                "pool_code": pool_code,
+                "script": script_path,
+                "args": args,
+                "sample_id_hint": sample_id_hint,
+                "only_external": True,
+                "remote": True,
+                "host": host,
+                "returncode": rc,
+                "stdout": out,
+                "stderr": err,
+            }
+        )
+        tdb.execute(
+            text(
+                "INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) "
+                "VALUES ('pool', :pid, :action, CAST(:det AS jsonb))"
+            ),
+            {"pid": pool_id, "action": done_action, "det": done_det},
+        )
+        tdb.commit()
+    finally:
+        tdb.close()
 
 
 @router.post("/pools/{pool_id}/process")
@@ -1514,100 +1871,11 @@ def process_pool(
     # filter to ONLY technical samples (samples.external = TRUE).
 
     def _run_generate_tech_reports(pool_id: int, pool_code: str, user_id: int | None) -> None:
-        from ..db import SessionLocal
-        settings = get_settings()
-
-        # Short-lived DB session to write audit logs from the background task
-        tdb = SessionLocal()
-        try:
-            # Choose webserver host if configured
-            use_web = bool((settings.remote_webserver_host or "").strip())
-            host = settings.remote_webserver_host if use_web else settings.remote_host
-            port = settings.remote_webserver_port if use_web else settings.remote_port
-            user = settings.remote_webserver_user if use_web else settings.remote_user
-            pwd = settings.remote_webserver_password if use_web else settings.remote_password
-            py = (settings.remote_webserver_python_cmd if use_web else settings.remote_python_cmd) or "python3"
-            script_path = (settings.remote_webserver_tech_reports_script if (use_web and settings.remote_webserver_tech_reports_script) else settings.remote_tech_reports_script)
-
-            start_det = _json.dumps(
-                {
-                    "action": "tech_reports_start",
-                    "pool_code": pool_code,
-                    "script": script_path,
-                    "args": [str(pool_code)],
-                    "only_external": True,
-                    "remote": True,
-                    "host": host,
-                }
-            )
-            tdb.execute(
-                text(
-                    "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
-                    "VALUES (:uid, 'pool', :pid, 'tech_reports_start', CAST(:det AS jsonb))"
-                ),
-                {"uid": user_id, "pid": pool_id, "det": start_det},
-            )
-            tdb.commit()
-
-            # Build remote command: export DB URL so script can connect; then run python on chosen host
-            import shlex as _sh
-            env_export = "export DATABASE_URL={}".format(_sh.quote(settings.database_url))
-            cmd = "{} && {} {} {}".format(
-                env_export,
-                _sh.quote(py),
-                _sh.quote(script_path),
-                _sh.quote(str(pool_code)),
-            )
-
-            rc = None
-            out = ""
-            err = ""
-            try:
-                if use_web:
-                    res = remote_exec_on(host, port, user, pwd, cmd)
-                else:
-                    res = remote_exec(cmd)
-                if not res.get("ok"):
-                    rc = 1
-                    out = ""
-                    err = f"remote_unavailable: {res.get('reason','unknown')}"
-                else:
-                    rc = int(res.get("code", 0))
-                    out = (res.get("stdout") or "")[-8000:]
-                    err = (res.get("stderr") or "")[-8000:]
-            except RemoteSubmitError as e:
-                rc = 1
-                err = f"ssh_error: {e}"
-            except Exception as e:
-                rc = 1
-                err = f"exception: {e}"
-
-            done_det = _json.dumps(
-                {
-                    "action": "tech_reports_stdout",
-                    "pool_code": pool_code,
-                    "script": script_path,
-                    "args": [str(pool_code)],
-                    "only_external": True,
-                    "remote": True,
-                    "host": host,
-                    "returncode": rc,
-                    "stdout": out,
-                    "stderr": err,
-                }
-            )
-            # Teaching note: use a distinct action name so we don't clobber
-            # the script's per-sample 'format_reports' audit that the UI reads.
-            tdb.execute(
-                text(
-                    "INSERT INTO mdx.audit_logs (entity_type, entity_id, action, details) "
-                    "VALUES ('pool', :pid, 'tech_reports_stdout', CAST(:det AS jsonb))"
-                ),
-                {"pid": pool_id, "det": done_det},
-            )
-            tdb.commit()
-        finally:
-            tdb.close()
+        _run_generate_tech_reports_task(
+            pool_id=pool_id,
+            pool_code=pool_code,
+            user_id=user_id,
+        )
 
     # Export vPanel genelist files before any downstream technical report work.
     # This keeps the panel definition used by the report generator in sync with

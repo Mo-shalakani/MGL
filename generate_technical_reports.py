@@ -5,7 +5,7 @@ container that runs the R renderer. Intended to be executed on the server
 that has Apptainer/Singularity installed.
 
 Usage:
-  ./generate_technical_reports.py POOL_ID [--genome grch38]
+  ./generate_technical_reports.py POOL_ID [--genome grch38] [--sample-id SAMPLE]
 
 Behavior:
 - Connects to the MarsGenLab database using DATABASE_URL.
@@ -64,6 +64,11 @@ def _parse_args(argv: list[str] | None = None):
         default="grch38",
         help="Genome build passed to render_report.R (default: grch38)",
     )
+    parser.add_argument(
+        "--sample-id",
+        default="",
+        help="Optional sample identifier to process only one technical sample",
+    )
     return parser.parse_args(argv)
 
 
@@ -71,6 +76,7 @@ def main():
     args = _parse_args()
     pool = args.pool_id.strip()
     genome = (args.genome or "").strip() or "grch38"
+    sample_filter = (args.sample_id or "").strip()
     if not pool:
         print("POOL_ID is required", file=sys.stderr)
         return 64
@@ -191,6 +197,16 @@ def main():
             or (r.get("ngs_sample_name") or "").strip()
             or str(r.get("id"))
         )
+
+    if sample_filter:
+        wanted = sample_filter.lower()
+        rows = [r for r in rows if choose_sid(r).strip().lower() == wanted]
+        if not rows:
+            print(
+                "No technical sample matched '{}' in {}".format(sample_filter, pool),
+                file=sys.stderr,
+            )
+            return 1
 
     def vpanel_label(r):
         name = (r.get("vp_name") or "").strip()
@@ -424,6 +440,7 @@ def main():
             "action": "tech_reports",
             "pool_code": pool,
             "genome": genome,
+            "sample_filter": sample_filter or None,
             "only_external": True,
             "results": results,
             "summary": {"ok": ok, "fail": fail, "total": ok + fail},
