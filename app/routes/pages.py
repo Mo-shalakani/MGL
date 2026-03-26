@@ -63,16 +63,15 @@ def _pick_sample_display_id(sample_row: dict) -> str:
 
 
 def _find_latest_sample_report_file(pool_code: str, sample_id_hint: str) -> Path | None:
-    """Find the latest per-sample report artifact under 001.reports/<pool>.
+    """Resolve the strict technical-report PDF path for one sample.
 
-    Teaching note:
-    - We prefer explicit file selection over hard-coding a single extension
-      because technical report outputs can drift across pipeline versions.
-    - Selection rule is intentionally conservative: filename must include both
-      sample token and 'report'. Among matches, pick most recent mtime.
+    Expected layout:
+    001.reports/<POOL>/Reports/<SAMPLE_ID>/<SAMPLE_ID>.pdf
     """
-    sample_token = (sample_id_hint or "").strip().lower()
+    sample_token = (sample_id_hint or "").strip()
     if not pool_code or not sample_token:
+        return None
+    if "/" in sample_token or "\\" in sample_token or ".." in sample_token:
         return None
 
     settings = get_settings()
@@ -80,47 +79,8 @@ def _find_latest_sample_report_file(pool_code: str, sample_id_hint: str) -> Path
     if not pool_root.exists():
         return None
 
-    safe_suffixes = {
-        ".report",
-        ".pass",
-        ".txt",
-        ".tsv",
-        ".csv",
-        ".json",
-        ".html",
-        ".pdf",
-        ".xlsx",
-        ".vcf",
-    }
-    excluded_dir_tokens = {"imports", "multiqc", "vpanels"}
-    matches: list[tuple[int, float, Path]] = []
-
-    try:
-        for fp in pool_root.rglob("*"):
-            if not fp.is_file():
-                continue
-            name_l = fp.name.lower()
-            if sample_token not in name_l:
-                continue
-            if "report" not in name_l:
-                continue
-            if fp.suffix and fp.suffix.lower() not in safe_suffixes:
-                continue
-            parent_l = str(fp.parent).lower()
-            if any(tok in parent_l for tok in excluded_dir_tokens):
-                continue
-            try:
-                priority = 1 if ".vcf.vaf.report" in name_l else 0
-                matches.append((priority, fp.stat().st_mtime, fp))
-            except Exception:
-                continue
-    except Exception:
-        return None
-
-    if not matches:
-        return None
-    matches.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    return matches[0][2]
+    report_pdf = pool_root / "Reports" / sample_token / f"{sample_token}.pdf"
+    return report_pdf if report_pdf.exists() else None
 
 
 def _parse_float_or_none(raw) -> float | None:
