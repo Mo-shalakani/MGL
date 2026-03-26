@@ -330,6 +330,11 @@
                 {% endif %}
                 <span class="muted">files OK</span>
               </p>
+              {% if ok_reports_zip_url %}
+                <p style="margin-top:8px;">
+                  <a class="md-btn md-btn--outlined md-btn--sm" href="{{ ok_reports_zip_url }}">Download all OK reports (.zip)</a>
+                </p>
+              {% endif %}
             </div>
             <div class="table-scroll procstat-table-wrap" role="region" aria-label="Technical report status">
               <table class="table table--compact table--sticky">

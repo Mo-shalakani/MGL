@@ -391,3 +391,25 @@ def test_build_proc_status_from_audits_keeps_latest_per_sample() -> None:
     out = pages._build_proc_status_from_audits(audits)
     assert out["MS_A"]["report_ok"] is False
     assert out["MS_B"]["report_ok"] is True
+
+
+def test_load_proc_status_for_pool_merges_multiple_audits() -> None:
+    class _DB:
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            if "FROM mdx.audit_logs" in sql and "action='format_reports'" in sql:
+                class _Res:
+                    def scalars(self):
+                        class _Scalars:
+                            def all(self):
+                                return [
+                                    {"results": [{"sample": "MS11", "genelist_ok": True, "returncode": 0}]},
+                                    {"results": [{"sample": "MS22", "genelist_ok": True, "returncode": 1}]},
+                                ]
+                        return _Scalars()
+                return _Res()
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+    out = pages._load_proc_status_for_pool(_DB(), 1)
+    assert out["MS11"]["report_ok"] is True
+    assert out["MS22"]["report_ok"] is False

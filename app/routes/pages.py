@@ -6,8 +6,10 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from pathlib import Path
 from datetime import datetime
+from io import BytesIO
 import csv
 import re
+import zipfile
 
 from ..db import get_db
 from ..config import get_settings
@@ -117,6 +119,34 @@ def _build_proc_status_from_audits(audit_payloads: list[dict]) -> dict[str, dict
                 "report_ok": (item.get("returncode") == 0),
             }
     return out
+
+
+def _load_proc_status_for_pool(db: Session, pool_id: int) -> dict[str, dict]:
+    """Load merged technical-report processing status for a pool."""
+    try:
+        audit_rows = db.execute(
+            text(
+                "SELECT details FROM mdx.audit_logs "
+                "WHERE entity_type='pool' AND entity_id=:pid AND action='format_reports' "
+                "ORDER BY created_at DESC LIMIT 200"
+            ),
+            {"pid": pool_id},
+        ).scalars().all()
+        parsed_audits: list[dict] = []
+        for audit in audit_rows or []:
+            if not audit:
+                continue
+            if not isinstance(audit, dict):
+                import json as _j
+                try:
+                    audit = _j.loads(audit)
+                except Exception:
+                    continue
+            if isinstance(audit, dict):
+                parsed_audits.append(audit)
+        return _build_proc_status_from_audits(parsed_audits)
+    except Exception:
+        return {}
 
 
 def _parse_float_or_none(raw) -> float | None:
@@ -1126,31 +1156,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     # Load processing audits for this pool to annotate genelist/report status.
     # We merge across multiple runs so a single-sample rerun does not hide
     # statuses from previously processed samples.
-    proc_status: dict[str, dict] = {}
-    try:
-        audit_rows = db.execute(
-            text(
-                "SELECT details FROM mdx.audit_logs "
-                "WHERE entity_type='pool' AND entity_id=:pid AND action='format_reports' "
-                "ORDER BY created_at DESC LIMIT 200"
-            ),
-            {"pid": pool_id},
-        ).scalars().all()
-        parsed_audits: list[dict] = []
-        for audit in audit_rows or []:
-            if not audit:
-                continue
-            if not isinstance(audit, dict):
-                import json as _j
-                try:
-                    audit = _j.loads(audit)
-                except Exception:
-                    continue
-            if isinstance(audit, dict):
-                parsed_audits.append(audit)
-        proc_status = _build_proc_status_from_audits(parsed_audits)
-    except Exception:
-        proc_status = {}
+    proc_status = _load_proc_status_for_pool(db, pool_id)
 
     # Enrich processing status rows with sample ids and action URLs so the
     # Processing Status modal can re-run or download from the same table.
@@ -1399,6 +1405,13 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     except Exception:
         tracker_xlsx_url = None
 
+    ok_reports_zip_url: str | None = None
+    try:
+        if proc_status:
+            ok_reports_zip_url = str(request.url_for("download_pool_ok_reports_zip", pool_id=pool_id))
+    except Exception:
+        ok_reports_zip_url = None
+
     # Keep pool detail responsive: BRCA file parsing is loaded on-demand from
     # a dedicated endpoint when the modal is opened.
     brca_checks_enabled = str(pool_row.get("status") or "").strip().lower() in ("completed", "processed")
@@ -1420,6 +1433,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "multiqc_url": multiqc_url,
             "ext_multiqc_url": ext_multiqc_url,
             "tracker_xlsx_url": tracker_xlsx_url,
+            "ok_reports_zip_url": ok_reports_zip_url,
             "brca_checks_enabled": brca_checks_enabled,
             "brca_checks_url": str(request.url_for("pool_brca_check_content", pool_id=pool_id)),
             "sort_key": sort_key,
@@ -1511,6 +1525,81 @@ def download_pool_tracker_xlsx(pool_id: int, user = Depends(require_auth), db: S
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         filename=f"{pool_code}_tracker.xlsx",
     )
+
+
+@router.get("/pools/{pool_id}/reports-ok-zip")
+def download_pool_ok_reports_zip(pool_id: int, user = Depends(require_auth), db: Session = Depends(get_db)):
+    from fastapi import HTTPException
+    from fastapi.responses import StreamingResponse
+
+    pool_row = db.execute(
+        text("SELECT id, pool_code FROM mdx.pools WHERE id=:pid"),
+        {"pid": pool_id},
+    ).mappings().first()
+    if not pool_row:
+        raise HTTPException(status_code=404, detail="Pool not found")
+
+    pool_code = str(pool_row.get("pool_code") or "")
+    if not pool_code:
+        raise HTTPException(status_code=404, detail="Pool code not found")
+
+    proc_status = _load_proc_status_for_pool(db, pool_id)
+    if not proc_status:
+        raise HTTPException(status_code=404, detail="No processing status found for this pool")
+
+    sample_rows = db.execute(
+        text(
+            """
+            SELECT s.id, s.molecular_sample_id, s.ngs_sample_name
+            FROM mdx.samples s
+            WHERE s.pool_id = :pid
+            ORDER BY s.id
+            """
+        ),
+        {"pid": pool_id},
+    ).mappings().all()
+
+    files_to_zip: list[tuple[str, Path]] = []
+    for s in sample_rows:
+        sid_label = _pick_sample_display_id(dict(s))
+        st = proc_status.get(sid_label)
+        if not st or not st.get("report_ok"):
+            continue
+        fp = _find_latest_sample_report_file(pool_code, sid_label)
+        if not fp or not fp.exists():
+            continue
+        arcname = f"{sid_label}/{fp.name}"
+        files_to_zip.append((arcname, fp))
+
+    if not files_to_zip:
+        raise HTTPException(status_code=404, detail="No OK report PDFs found for this pool")
+
+    zip_buf = BytesIO()
+    with zipfile.ZipFile(zip_buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for arcname, fp in files_to_zip:
+            zf.write(fp, arcname=arcname)
+    zip_buf.seek(0)
+
+    det = _json.dumps(
+        {
+            "action": "tech_report_download_all_ok",
+            "pool_code": pool_code,
+            "count": len(files_to_zip),
+            "files": [arcname for arcname, _ in files_to_zip][:100],
+        }
+    )
+    db.execute(
+        text(
+            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+            "VALUES (:uid, 'pool', :pid, 'tech_report_download_all_ok', CAST(:det AS jsonb))"
+        ),
+        {"uid": user.get("id"), "pid": pool_id, "det": det},
+    )
+    db.commit()
+
+    filename = f"{pool_code}_ok_reports.zip"
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    return StreamingResponse(zip_buf, media_type="application/zip", headers=headers)
 
 
 @router.post("/pools/{pool_id}/samples/{sample_id}/rerun-report")
