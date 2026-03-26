@@ -372,3 +372,22 @@ def test_rerun_sample_report_queues_background_task(tmp_path: Path, monkeypatch:
     assert "msg=report_rerun_submitted" in str(resp.headers.get("location"))
     assert bg.calls and bg.calls[0] == "_run_generate_tech_reports_task"
     assert db.commit_calls == 1
+
+
+def test_build_proc_status_from_audits_keeps_latest_per_sample() -> None:
+    audits = [
+        {
+            "results": [
+                {"sample": "MS_A", "genelist_ok": True, "returncode": 0},
+            ]
+        },
+        {
+            "results": [
+                {"sample": "MS_A", "genelist_ok": True, "returncode": 1},
+                {"sample": "MS_B", "genelist_ok": True, "returncode": 0},
+            ]
+        },
+    ]
+    out = pages._build_proc_status_from_audits(audits)
+    assert out["MS_A"]["report_ok"] is False
+    assert out["MS_B"]["report_ok"] is True

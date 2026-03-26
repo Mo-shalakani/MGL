@@ -96,6 +96,29 @@ def _find_latest_sample_report_file(pool_code: str, sample_id_hint: str) -> Path
     return candidates[0]
 
 
+def _build_proc_status_from_audits(audit_payloads: list[dict]) -> dict[str, dict]:
+    """Build per-sample processing status from one or more format_reports audits.
+
+    Teaching note:
+    - We keep the latest seen result per sample by iterating payloads in
+      descending recency and writing each sample once.
+    - This preserves pool-wide visibility after targeted single-sample reruns.
+    """
+    out: dict[str, dict] = {}
+    for audit in audit_payloads:
+        if not isinstance(audit, dict):
+            continue
+        for item in (audit.get("results") or []):
+            sid = str(item.get("sample") or "").strip()
+            if not sid or sid in out:
+                continue
+            out[sid] = {
+                "genelist_ok": bool(item.get("genelist_ok")),
+                "report_ok": (item.get("returncode") == 0),
+            }
+    return out
+
+
 def _parse_float_or_none(raw) -> float | None:
     if raw is None:
         return None
@@ -1100,25 +1123,32 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     rows = db.execute(text(sql), {"pid": pool_id})
     samples = [dict(r._mapping) for r in rows]
 
-    # Load last processing audit for this pool to annotate genelist/report status
+    # Load processing audits for this pool to annotate genelist/report status.
+    # We merge across multiple runs so a single-sample rerun does not hide
+    # statuses from previously processed samples.
     proc_status: dict[str, dict] = {}
     try:
-        audit = db.execute(
-            text("SELECT details FROM mdx.audit_logs WHERE entity_type='pool' AND entity_id=:pid AND action='format_reports' ORDER BY created_at DESC LIMIT 1"),
+        audit_rows = db.execute(
+            text(
+                "SELECT details FROM mdx.audit_logs "
+                "WHERE entity_type='pool' AND entity_id=:pid AND action='format_reports' "
+                "ORDER BY created_at DESC LIMIT 200"
+            ),
             {"pid": pool_id},
-        ).scalar()
-        if audit:
+        ).scalars().all()
+        parsed_audits: list[dict] = []
+        for audit in audit_rows or []:
+            if not audit:
+                continue
             if not isinstance(audit, dict):
                 import json as _j
-                audit = _j.loads(audit)
-            for item in (audit.get('results') or []):
-                sid = str(item.get('sample') or '')
-                if not sid:
+                try:
+                    audit = _j.loads(audit)
+                except Exception:
                     continue
-                proc_status[sid] = {
-                    'genelist_ok': bool(item.get('genelist_ok')),
-                    'report_ok': (item.get('returncode') == 0),
-                }
+            if isinstance(audit, dict):
+                parsed_audits.append(audit)
+        proc_status = _build_proc_status_from_audits(parsed_audits)
     except Exception:
         proc_status = {}
 
