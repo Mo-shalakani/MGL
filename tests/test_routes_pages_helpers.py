@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -301,11 +302,15 @@ def test_pick_sample_display_id_prefers_molecular_then_ngs_then_db_id() -> None:
     assert pages._pick_sample_display_id({"molecular_sample_id": "", "ngs_sample_name": "", "sample_id": 5}) == "5"
 
 
-def test_find_latest_sample_report_file_uses_strict_reports_pdf_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_find_latest_sample_report_file_uses_strict_reports_pdf_glob(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "reports" / "001.reports" / "Pool_20260001" / "Reports" / "MS11"
     root.mkdir(parents=True, exist_ok=True)
-    pdf = root / "MS11.pdf"
-    pdf.write_text("pdf", encoding="utf-8")
+    older = root / "MS11.pdf"
+    newer = root / "MS11.extra.pdf"
+    older.write_text("pdf", encoding="utf-8")
+    newer.write_text("pdf", encoding="utf-8")
+    os.utime(older, (1000, 1000))
+    os.utime(newer, (2000, 2000))
 
     monkeypatch.setattr(
         pages,
@@ -314,7 +319,7 @@ def test_find_latest_sample_report_file_uses_strict_reports_pdf_path(tmp_path: P
     )
     chosen = pages._find_latest_sample_report_file("Pool_20260001", "MS11")
     assert chosen is not None
-    assert chosen.name == "MS11.pdf"
+    assert chosen.name == "MS11.extra.pdf"
 
 
 def test_rerun_sample_report_queues_background_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

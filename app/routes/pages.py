@@ -66,7 +66,7 @@ def _find_latest_sample_report_file(pool_code: str, sample_id_hint: str) -> Path
     """Resolve the strict technical-report PDF path for one sample.
 
     Expected layout:
-    001.reports/<POOL>/Reports/<SAMPLE_ID>/<SAMPLE_ID>.pdf
+    001.reports/<POOL>/Reports/<SAMPLE_ID>/<SAMPLE_ID>*.pdf
     """
     sample_token = (sample_id_hint or "").strip()
     if not pool_code or not sample_token:
@@ -79,8 +79,21 @@ def _find_latest_sample_report_file(pool_code: str, sample_id_hint: str) -> Path
     if not pool_root.exists():
         return None
 
-    report_pdf = pool_root / "Reports" / sample_token / f"{sample_token}.pdf"
-    return report_pdf if report_pdf.exists() else None
+    report_dir = pool_root / "Reports" / sample_token
+    if not report_dir.exists() or not report_dir.is_dir():
+        return None
+    try:
+        candidates = [
+            fp
+            for fp in report_dir.glob(f"{sample_token}*.pdf")
+            if fp.is_file()
+        ]
+    except Exception:
+        return None
+    if not candidates:
+        return None
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return candidates[0]
 
 
 def _parse_float_or_none(raw) -> float | None:
