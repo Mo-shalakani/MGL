@@ -39,12 +39,27 @@ if str(ROOT) not in sys.path:
 
 try:
     from app.config import normalize_db_url
+    from app.services.sample_classification import is_technical_sample
 except Exception:
     # Fallback: local implementation if app package isn't importable
     def normalize_db_url(url: str) -> str:
         if url.startswith("postgresql://"):
             return "postgresql+psycopg://" + url[len("postgresql://") :]
         return url
+
+    def is_technical_sample(sample_ids=None, *, vpanel: str | None = None) -> bool:
+        # Keep script functional in constrained environments where app imports fail.
+        if sample_ids is None:
+            return False
+        if isinstance(sample_ids, str):
+            values = [sample_ids]
+        else:
+            values = list(sample_ids)
+        for s in values:
+            txt = (s or "").upper()
+            if "-25LM-" in txt or "-25S" in txt:
+                return True
+        return False
 
 
 SCHEMA_SQL = r"""
@@ -1410,11 +1425,7 @@ def main() -> None:
                         tc = None
                     msid_val = r.get("samp_id")
                     ngs_val = r.get("samp_name") or msid_val
-                    is_external = False
-                    for s in (msid_val, ngs_val):
-                        if s and ("-25LM-" in s or "-25S" in s):
-                            is_external = True
-                            break
+                    is_external = is_technical_sample((msid_val, ngs_val), vpanel=r.get("vpanel"))
                     conn.execute(
                         text(
                             """

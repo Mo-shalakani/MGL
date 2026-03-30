@@ -49,6 +49,9 @@
       {% if message == 'processed' %}
         {{ mdui.md_notice("Pool processed.", kind="success") }}
       {% endif %}
+      {% if message == 'report_rerun_submitted' %}
+        {{ mdui.md_notice("Technical report re-run submitted for sample.", kind="success") }}
+      {% endif %}
 
       {# Collapsible InterOp Run Summary #}
       <div style="margin-bottom: 12px;">
@@ -327,6 +330,11 @@
                 {% endif %}
                 <span class="muted">files OK</span>
               </p>
+              {% if ok_reports_zip_url %}
+                <p style="margin-top:8px;">
+                  <a class="md-btn md-btn--outlined md-btn--sm" href="{{ ok_reports_zip_url }}">Download all OK reports (.zip)</a>
+                </p>
+              {% endif %}
             </div>
             <div class="table-scroll procstat-table-wrap" role="region" aria-label="Technical report status">
               <table class="table table--compact table--sticky">
@@ -334,6 +342,7 @@
                   <tr>
                     <th>Sample</th>
                     <th>Status</th>
+                    <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -344,6 +353,19 @@
                     <tr>
                       <td class="mono">{{ sid_label }}</td>
                       <td>{% if st.get('report_ok') %}<span class="badge badge--ok">OK</span>{% else %}<span class="badge badge--failed">Error</span>{% endif %}</td>
+                      <td>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                          {% if st.get('download_url') %}
+                            <a class="md-btn md-btn--outlined md-btn--sm" href="{{ st.get('download_url') }}">Download latest</a>
+                          {% endif %}
+                          {% if st.get('rerun_url') %}
+                            <form method="post" action="{{ st.get('rerun_url') }}" data-confirm-rerun="1" style="display:inline;">
+                              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                              <button type="submit" class="md-btn md-btn--filled md-btn--sm">Re-run</button>
+                            </form>
+                          {% endif %}
+                        </div>
+                      </td>
                     </tr>
                     {% endif %}
                   {% endfor %}
@@ -486,6 +508,18 @@
             wrap.addEventListener('click', (e)=>{ if(e.target===wrap) close(); });
             card.querySelectorAll('.js-close').forEach(el => el.addEventListener('click', close));
             document.addEventListener('keydown', onKey);
+            card.querySelectorAll('form[data-confirm-rerun="1"]').forEach(function(formEl){
+              formEl.addEventListener('submit', function(evt){
+                const ok = window.confirm('Re-run technical report for this sample now?');
+                if (!ok) {
+                  evt.preventDefault();
+                  return;
+                }
+                evt.preventDefault();
+                window.alert('Technical report command submitted.');
+                formEl.submit();
+              });
+            });
             document.body.appendChild(wrap);
           });
         })();

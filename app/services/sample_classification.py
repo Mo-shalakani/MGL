@@ -10,11 +10,13 @@ Teaching note:
 """
 
 from collections.abc import Iterable
+import re
 
 
 _TECHNICAL_SAMPLE_PREFIXES = ("25LM", "25S", "26LM", "26LETTER")
 _LEGACY_TECHNICAL_MARKERS = ("-25LM-", "-25S", "-26LM-", "-26LETTER-")
 _TECHNICAL_VPANEL_MARKERS = ("GOSH", "BARTS")
+_TECHNICAL_26_LITERAL_RE = re.compile(r"^26[A-Z](?:$|[0-9])")
 
 
 def _normalize_text(value: str | None) -> str:
@@ -33,9 +35,14 @@ def sample_id_looks_technical(sample_id: str | None) -> bool:
         return True
 
     parts = [part.strip().upper() for part in raw.split("-") if part.strip()]
-    # Newer exports can place the marker in the first chunk (e.g. 26LETTER-...),
-    # while older ones keep it in the second chunk (e.g. SAMPLE-25S-...).
-    if any(part.startswith(_TECHNICAL_SAMPLE_PREFIXES) for part in parts):
+    # Newer exports can place the marker in the first chunk, while older ones
+    # keep it in a later chunk. We support:
+    # - Legacy explicit prefixes (25LM/25S/26LM/26LETTER)
+    # - 26 + literal letter technical token (e.g. 26E00004281, 26S)
+    if any(
+        part.startswith(_TECHNICAL_SAMPLE_PREFIXES) or _TECHNICAL_26_LITERAL_RE.match(part)
+        for part in parts
+    ):
         return True
 
     return False

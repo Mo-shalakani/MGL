@@ -25,6 +25,7 @@ import csv
 from typing import Iterable
 
 from sqlalchemy import create_engine, text
+from app.services.sample_classification import is_technical_sample
 
 
 def _load_env() -> None:
@@ -170,11 +171,7 @@ def main() -> None:
                 continue
             msid = r.get("samp_id")
             ngs = r.get("samp_name") or msid
-            is_external = False
-            for s in (msid, ngs):
-                if s and ("-25LM-" in s or "-25S" in s):
-                    is_external = True
-                    break
+            is_external = is_technical_sample((msid, ngs), vpanel=r.get("vpanel"))
             tumour_type = r.get("tumour_type") or None
             tc = None
             try:
