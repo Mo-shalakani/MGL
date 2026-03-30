@@ -8,17 +8,16 @@ from app.services.sample_classification import (
 
 
 def test_sample_id_looks_technical_uses_26letter_and_keeps_legacy_prefixes() -> None:
-    # 26LETTER is the new technical-report token. We keep 25S/25LM compatibility
-    # so older imports continue to classify as technical.
+    # Keep explicit legacy prefixes for compatibility.
     assert sample_id_looks_technical("26LETTER-013M0005") is True
     assert sample_id_looks_technical("25SP-013M0005") is True
     assert sample_id_looks_technical("26LM-013M0005") is True
 
 
-def test_sample_id_looks_technical_does_not_match_old_26s_token_by_itself() -> None:
-    # The new rule intentionally drops the legacy 26S shortcut in favor of the
-    # 26LETTER marker.
-    assert sample_id_looks_technical("26S-013M0005") is False
+def test_sample_id_looks_technical_accepts_26_plus_literal_letter_token() -> None:
+    # Operational rule: 26 + literal letter token should classify as technical.
+    assert sample_id_looks_technical("26S-013M0005") is True
+    assert sample_id_looks_technical("26SP065M0047-26E00004281-T") is True
 
 
 def test_vpanel_looks_technical_for_gosh_and_barts_labels() -> None:
