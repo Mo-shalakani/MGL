@@ -104,6 +104,54 @@ class SamplesheetValidator:
         def _has_whitespace(val: str) -> bool:
             return bool(re.search(r"\s", val or ""))
 
+        def _resolve_key(val: str) -> Optional[str]:
+            if val in self.vpanel_allowed_map:
+                return val
+            up = val.upper()
+            if up in self.vpanel_allowed_map:
+                return up
+            # Split optional version suffix (case-insensitive 'v')
+            m = re.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", val)
+            base = re.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", val).strip()
+            ver = m.group(1) if m else None
+            candidates: List[str] = []
+            if base:
+                if ver:
+                    # Strict version match: if uploader supplies a version,
+                    # do not fall back to base-only name.
+                    for vv in version_lookup_candidates(ver):
+                        candidates.extend([
+                            f"{base}v{vv}",
+                            f"{base}V{vv}",
+                            f"{base.upper()}v{vv}",
+                            f"{base.upper()}V{vv}",
+                        ])
+                else:
+                    candidates.extend([base, base.upper()])
+            for c in candidates:
+                if c in self.vpanel_allowed_map:
+                    return c
+            # Alias-aware fallback (e.g., ct_PAED_Diagnostic2 -> ct_PAED_Diagnosticv2.0)
+            ref = resolve_vpanel_reference(val)
+            if ref:
+                alias_candidates: List[str] = []
+                if ref.version:
+                    for vv in version_lookup_candidates(ref.version):
+                        alias_candidates.extend(
+                            [
+                                f"{ref.name}v{vv}",
+                                f"{ref.name}V{vv}",
+                                f"{ref.name.upper()}v{vv}",
+                                f"{ref.name.upper()}V{vv}",
+                            ]
+                        )
+                else:
+                    alias_candidates.extend([ref.name, ref.name.upper()])
+                for c in alias_candidates:
+                    if c in self.vpanel_allowed_map:
+                        return c
+            return None
+
         if not self.validate_pool_id(row.get("pool_id", "")):
             errors.append("pool_id")
         if not (row.get("samp_id", "").strip()):
@@ -136,54 +184,6 @@ class SamplesheetValidator:
             # If DB mapping provided, ensure vpanel exists
             # Exceptions: these vpannels are accepted without DB existence check
             special_vp = vpanel_val.lower() in ("rmh200", "rmh200solid", "haemonc", "wgs")
-            def _resolve_key(val: str) -> Optional[str]:
-                if val in self.vpanel_allowed_map:
-                    return val
-                up = val.upper()
-                if up in self.vpanel_allowed_map:
-                    return up
-                # Split optional version suffix (case-insensitive 'v')
-                m = re.search(r"(?i)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$", val)
-                base = re.sub(r"(?i)\s*v\s*[0-9]+(?:\.[0-9]+)?\s*$", "", val).strip()
-                ver = m.group(1) if m else None
-                candidates: List[str] = []
-                if base:
-                    if ver:
-                        # Strict version match: if uploader supplies a version,
-                        # do not fall back to base-only name.
-                        for vv in version_lookup_candidates(ver):
-                            candidates.extend([
-                                f"{base}v{vv}",
-                                f"{base}V{vv}",
-                                f"{base.upper()}v{vv}",
-                                f"{base.upper()}V{vv}",
-                            ])
-                    else:
-                        candidates.extend([base, base.upper()])
-                for c in candidates:
-                    if c in self.vpanel_allowed_map:
-                        return c
-                # Alias-aware fallback (e.g., ct_PAED_Diagnostic2 -> ct_PAED_Diagnosticv2.0)
-                ref = resolve_vpanel_reference(val)
-                if ref:
-                    alias_candidates: List[str] = []
-                    if ref.version:
-                        for vv in version_lookup_candidates(ref.version):
-                            alias_candidates.extend(
-                                [
-                                    f"{ref.name}v{vv}",
-                                    f"{ref.name}V{vv}",
-                                    f"{ref.name.upper()}v{vv}",
-                                    f"{ref.name.upper()}V{vv}",
-                                ]
-                            )
-                    else:
-                        alias_candidates.extend([ref.name, ref.name.upper()])
-                    for c in alias_candidates:
-                        if c in self.vpanel_allowed_map:
-                            return c
-                return None
-
             if self.vpanel_allowed_map and (not special_vp) and (_resolve_key(vpanel_val) is None):
                 errors.append("vpanel_not_found")
 

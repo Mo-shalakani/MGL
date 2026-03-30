@@ -3013,6 +3013,13 @@ async def upload_samplesheet_root(
         except Exception:
             return False
     validator = SamplesheetValidator(vp_allowed_map, pool_exists_fn=_pool_exists)
+    def _friendly_validator_error(err: str) -> str:
+        emap = {
+            "vpanel": "vpanel is required and cannot be blank",
+            "vpanel_not_found": "vpanel is not recognized in configured virtual panels",
+            "target_bed_not_allowed": "target_bed is not allowed for the selected vpanel",
+        }
+        return emap.get(err, err)
     # Somatic-specific bedfile guard:
     # if user selected Somatic pipeline on upload, each row must use one of
     # the two accepted bed labels in the sheet.
@@ -3035,7 +3042,7 @@ async def upload_samplesheet_root(
                 # Keep wording explicit for UI and operators triaging uploads.
                 error_lines.append(f"Not somatic bedfile row {i}")
         if errs:
-            error_lines.append(f"Line {i}: {', '.join(errs)}")
+            error_lines.append(f"Line {i}: {', '.join(_friendly_validator_error(e) for e in errs)}")
 
     if error_lines:
         # Re-render home with an error popup and keep Upload tab selected
