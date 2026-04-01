@@ -64,8 +64,8 @@ class Settings:
     secret_key: str = os.getenv("SECRET_KEY", "dev-insecure-change-me")
     # Whether to echo SQL in logs (useful during development)
     sql_echo: bool = os.getenv("SQL_ECHO", "false").lower() == "true"
-    # Simple API key for ingest endpoints
-    api_key: str = os.getenv("API_KEY", "dev-api-key")
+    # Simple API key for API endpoints (must be explicitly configured).
+    api_key: str = os.getenv("API_KEY", "")
     # Roots for file-based imports (server-side)
     multiqc_root: str = os.getenv("MULTIQC_ROOT", "MultiQC_data")
     qc_coverage_root: str = os.getenv("QC_COVERAGE_ROOT", "qc-coverage-data")

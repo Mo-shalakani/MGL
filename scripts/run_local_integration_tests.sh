@@ -148,13 +148,13 @@ else
   dc_test exec -T "$DB_SERVICE" psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS ${INTEGRATION_DB_NAME};"
   dc_test exec -T "$DB_SERVICE" psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${INTEGRATION_DB_NAME};"
   DATABASE_URL="postgresql+psycopg://${DB_USER}:${DB_PASS}@${DB_HOST}:${DB_PORT}/${INTEGRATION_DB_NAME}" \
-    python -m scripts.init_db --reset
+    python -m scripts.init_db
 fi
 
 SQLA_DATABASE_URL="postgresql+psycopg://${DB_USER}:${DB_PASS}@${DB_HOST}:${DB_PORT}/${INTEGRATION_DB_NAME}"
 export RUN_INTEGRATION=1
 export INTEGRATION_DATABASE_URL="$SQLA_DATABASE_URL"
-export API_KEY="${API_KEY:-dev-api-key}"
+export API_KEY="${API_KEY:-integration-test-api-key}"
 
 echo "Running integration tests against: $INTEGRATION_DATABASE_URL"
 pytest -m integration tests/integration "${PYTEST_ARGS[@]}"

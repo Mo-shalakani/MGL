@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..config import get_settings
+from ..security.api_key import require_api_key
 from ..services.sample_classification import is_technical_sample
 from ..vpanel_labels import canonical_target_bed_base, resolve_vpanel_reference, version_lookup_candidates
 from .api_multiqc import (
@@ -46,10 +47,7 @@ def _status_update_error_payload(e: Exception) -> dict:
 
 
 def _require_api_key(x_api_key: Optional[str]) -> None:
-    settings = get_settings()
-    expected = getattr(settings, "api_key", None) or "dev-api-key"
-    if x_api_key != expected:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+    require_api_key(x_api_key)
 
 
 def _to_num(val: Any) -> Any:

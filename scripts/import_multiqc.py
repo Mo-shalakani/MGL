@@ -8,7 +8,7 @@ Two modes:
 
 Usage examples:
   export API_URL=http://localhost:8000
-  export API_KEY=dev-api-key
+  export API_KEY=<strong-random-api-key>
   export MULTIQC_ROOT=MultiQC_data
   # Import a single pool
   python -m scripts.import_multiqc --pool Pool_3846
@@ -75,8 +75,10 @@ def main() -> None:
     p.add_argument("--root", default=os.getenv("MULTIQC_ROOT", "MultiQC_data"), help="Root directory containing pool-code subfolders")
     p.add_argument("--pool", nargs="*", help="One or more POOL CODEs to import; if omitted, import all subfolders")
     p.add_argument("--api", default=os.getenv("API_URL", "http://localhost:8000"), help="Base API URL")
-    p.add_argument("--key", default=os.getenv("API_KEY", "dev-api-key"), help="X-API-Key for ingest endpoint")
+    p.add_argument("--key", default=os.getenv("API_KEY"), help="X-API-Key for ingest endpoint")
     args = p.parse_args()
+    if not (args.key or "").strip():
+        raise SystemExit("API key required. Set API_KEY or pass --key.")
 
     if args.path:
         # Legacy single-path mode

@@ -6,17 +6,14 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..config import get_settings
+from ..security.api_key import require_api_key
 
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
 
 def _require_api_key(x_api_key: Optional[str]) -> None:
-    settings = get_settings()
-    expected = getattr(settings, "api_key", None) or "dev-api-key"
-    if x_api_key != expected:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+    require_api_key(x_api_key)
 
 
 @router.get("")
@@ -69,4 +66,3 @@ def get_run_id(
     if not row:
         raise HTTPException(status_code=404, detail="Run not found")
     return dict(row)
-

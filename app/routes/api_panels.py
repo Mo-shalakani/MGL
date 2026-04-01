@@ -9,15 +9,14 @@ from pathlib import Path
 
 from ..db import get_db
 from ..config import get_settings
+from ..security.api_key import require_api_key
 
 
 router = APIRouter(prefix="/api/panels", tags=["panels"])
 
 
 def _require_api_key(x_api_key: Optional[str]) -> None:
-    expected = get_settings().api_key
-    if x_api_key != expected:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+    require_api_key(x_api_key)
 
 
 class PanelCreate(BaseModel):
@@ -93,4 +92,3 @@ def create_panel(body: PanelCreate, db: Session = Depends(get_db), x_api_key: Op
     db.commit()
     row = db.execute(text("SELECT id, ngs_panel, COALESCE(name, ngs_panel) AS name, ngs_panel_full_name, version, ngs_bed_file FROM mdx.panels WHERE id=:id"), {"id": pid}).mappings().first()
     return dict(row)
-

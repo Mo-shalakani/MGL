@@ -66,7 +66,7 @@ def test_api_runs_list_returns_rows_from_real_database(integration_client, db_se
     try:
         resp = integration_client.get(
             "/api/runs",
-            headers={"X-API-Key": os.getenv("API_KEY", "dev-api-key")},
+            headers={"X-API-Key": os.getenv("API_KEY", "integration-test-api-key")},
             params={"q": run_name},
         )
         assert resp.status_code == 200

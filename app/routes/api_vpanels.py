@@ -8,8 +8,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from ..config import get_settings
 from ..db import get_db
+from ..security.api_key import require_api_key
 from ..vpanel_labels import (
     base_from_allowed_panel_label,
     canonical_allowed_panel_label_versioned,
@@ -38,10 +38,7 @@ def _parse_generic_versioned_label(raw: str | None) -> tuple[str, str, str] | No
 
 
 def _require_api_key(x_api_key: Optional[str]) -> None:
-    settings = get_settings()
-    expected = getattr(settings, "api_key", None) or "dev-api-key"
-    if x_api_key != expected:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+    require_api_key(x_api_key)
 
 
 class VirtualPanelCreate(BaseModel):

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from ..db import get_db
 from ..config import get_settings
+from ..security.api_key import require_api_key
 from ..services.vpanel_genelist_export import export_pool_vpanel_genelists
 from ..services.remote_runner import submit_pool_script, remote_exec, RemoteSubmitError
 from pathlib import Path
@@ -18,10 +19,7 @@ router = APIRouter(prefix="/api/pools", tags=["pools"])
 
 
 def _require_api_key(x_api_key: Optional[str]) -> None:
-    settings = get_settings()
-    expected = getattr(settings, "api_key", None) or "dev-api-key"
-    if x_api_key != expected:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API key")
+    require_api_key(x_api_key)
 
 
 ALLOWED_POOL_STATUSES = {"sequencing", "pipeline", "completed", "failed"}

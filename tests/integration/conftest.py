@@ -13,6 +13,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.staticfiles import StaticFiles
 
+# Keep integration API-key auth deterministic when env is not supplied externally.
+os.environ.setdefault("API_KEY", "integration-test-api-key")
+
 from app.routes import auth as auth_routes
 from app.routes import api_runs as api_runs_routes
 

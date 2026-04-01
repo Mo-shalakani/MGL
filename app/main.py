@@ -28,6 +28,7 @@ from .routes import api_panels
 from .services.runs_watcher import start_runs_watcher, stop_runs_watcher
 from .services.pipeline_watcher import start_pipeline_watcher, stop_pipeline_watcher
 from .services.sample_watcher import start_sample_watcher, stop_sample_watcher
+from .security.api_key import validate_api_key_settings_or_raise
 
 
 settings = get_settings()
@@ -77,6 +78,7 @@ async def _on_startup():
     # Teaching note: kick off background watchers and other async initializers here.
     # Log versions of key scientific libs to aid debugging binary compat issues
     log = logging.getLogger("marsgen.app")
+    validate_api_key_settings_or_raise(settings)
     try:
         import numpy as _np  # type: ignore
         log.info("numpy version: %s", getattr(_np, "__version__", "unknown"))

@@ -52,7 +52,7 @@ scripts/run_local_integration_tests.sh -- -k runs -x
 
 - `RUN_INTEGRATION=1` enables integration fixtures.
 - `INTEGRATION_DATABASE_URL` points tests to real Postgres.
-- `API_KEY` should match your expected API key for route tests (defaults to `dev-api-key`).
+- `API_KEY` should match your expected API key for route tests (no insecure default is used).
 
 The script sets these automatically.
 
@@ -108,7 +108,7 @@ scripts/run_local_integration_tests.sh -- -m "integration and live_contract" -k 
 When moving to CI later, reuse this same shape:
 
 1. Start a Postgres service container.
-2. Restore dump or run `scripts.init_db --reset`.
+2. Restore dump or create a fresh DB, then run `scripts.init_db`.
 3. Export `RUN_INTEGRATION=1` and `INTEGRATION_DATABASE_URL`.
 4. Run `pytest -m integration`.
 5. Make integration job required before deploy.

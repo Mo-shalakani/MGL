@@ -8,7 +8,7 @@ Design
 
 Usage
   export API_URL=http://localhost:8000
-  export API_KEY=dev-api-key
+  export API_KEY=<strong-random-api-key>
   export MULTIQC_ROOT=MultiQC_data
   export QC_COVERAGE_ROOT=qc-coverage-data
   python -m scripts.watch_imports --pool Pool_3846
@@ -92,8 +92,10 @@ def main() -> None:
     p.add_argument("--pool", nargs="*", help="Pool codes to watch; if omitted, watch all subfolders")
     p.add_argument("--poll", type=int, default=int(os.getenv("WATCH_POLL", "15")), help="Poll interval in seconds")
     p.add_argument("--api", default=os.getenv("API_URL", "http://localhost:8000"))
-    p.add_argument("--key", default=os.getenv("API_KEY", "dev-api-key"))
+    p.add_argument("--key", default=os.getenv("API_KEY"))
     args = p.parse_args()
+    if not (args.key or "").strip():
+        raise SystemExit("API key required. Set API_KEY or pass --key.")
 
     roots = Roots(mqc=Path(args.root_mqc), cov=Path(args.root_cov))
     if not roots.mqc.exists():
@@ -171,4 +173,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

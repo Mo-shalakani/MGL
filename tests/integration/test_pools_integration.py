@@ -11,7 +11,7 @@ pytestmark = pytest.mark.integration
 
 
 def _api_key() -> str:
-    return os.getenv("API_KEY", "dev-api-key")
+    return os.getenv("API_KEY", "integration-test-api-key")
 
 
 def test_pool_status_patch_updates_status_and_writes_audit(integration_client, db_session) -> None:

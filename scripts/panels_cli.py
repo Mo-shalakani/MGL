@@ -23,7 +23,10 @@ def api_url() -> str:
 
 
 def api_key() -> str:
-    return os.getenv("API_KEY", "dev-api-key")
+    key = (os.getenv("API_KEY") or "").strip()
+    if not key:
+        raise SystemExit("API key required. Set API_KEY in your environment.")
+    return key
 
 
 def cmd_list(args):
@@ -70,4 +73,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

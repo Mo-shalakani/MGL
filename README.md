@@ -20,9 +20,10 @@ docker compose -f docker-compose.local.yml up -d --build
 docker compose -f docker-compose.local.yml exec app python -m scripts.init_db
 ```
 
-- Reset database (destructive):
+- Schema reset via `scripts.init_db --reset` is disabled for production safety.
+- For destructive resets, recreate the database/container explicitly and then run:
 ```bash
-docker compose -f docker-compose.local.yml exec app python -m scripts.init_db --reset
+docker compose -f docker-compose.local.yml exec app python -m scripts.init_db
 ```
 
 ### Production Setup
@@ -42,10 +43,9 @@ docker compose -f docker-compose.prod.yml up -d --build
 ```
 - App URL (default compose mapping): `http://localhost:8000/login`
 
-- Initialize/reset DB in prod container:
+- Initialize DB in prod container:
 ```bash
 docker compose -f docker-compose.prod.yml exec app python -m scripts.init_db
-docker compose -f docker-compose.prod.yml exec app python -m scripts.init_db --reset
 ```
 
 ### Important Operational Note
@@ -85,7 +85,7 @@ Use these once per shell to keep commands short:
 ```bash
 # Local defaults
 export API_URL=http://localhost:8787
-export API_KEY=dev-api-key
+export API_KEY="$(openssl rand -hex 32)"
 
 # Prod example
 # export API_URL=http://localhost:8000
@@ -470,8 +470,8 @@ Requirements/checks:
 - MultiQC submitted once but never finished or never wrote output files.
 
 ### Database Reset/Seed Safety
-- `scripts/init_db.py --reset` drops and recreates schema `mdx`.
-- Use only when intended; it is destructive.
+- `scripts/init_db.py --reset` is disabled for production safety.
+- Use forward migrations (Alembic) and explicit DB restore/recreate workflows for destructive changes.
 - `--seed-samplesheet` is optional; without it you get schema + reference/admin seed only.
 
 ### Backups (simple container-level)
@@ -492,7 +492,7 @@ docker compose -f docker-compose.prod.yml exec db \
 ```
 
 ### Alembic Migration Workflow (Local)
-We keep `scripts/init_db.py` for bootstrap/reset and use Alembic for ordered forward migrations.
+We keep `scripts/init_db.py` for bootstrap and use Alembic for ordered forward migrations.
 
 1. Restore a safe DB snapshot (example dump from `7.resources/pg_dumpall_2026-02-27_0800.sql.gz`).
 2. Stamp baseline revision:

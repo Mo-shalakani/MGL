@@ -1304,9 +1304,7 @@ def main() -> None:
         "--reset",
         action="store_true",
         help=(
-            "Drop and recreate the mdx schema before seeding. "
-            "Note: dataset seeding is skipped on --reset unless explicitly provided via "
-            "--seed-samplesheet or SAMPLESHEET env var."
+            "DISABLED: destructive schema reset has been removed for production safety."
         ),
     )
     parser.add_argument(
@@ -1319,6 +1317,11 @@ def main() -> None:
         ),
     )
     args = parser.parse_args()
+    if args.reset:
+        raise SystemExit(
+            "Error: --reset is disabled for production safety. "
+            "Use forward migrations/Alembic for schema changes."
+        )
     load_env()
     db_url = os.getenv("DATABASE_URL", "postgresql:///mdx?host=/tmp")
     engine = create_engine(
@@ -1329,10 +1332,6 @@ def main() -> None:
 
     print("Connecting to:", db_url)
     with engine.begin() as conn:
-        # Optional reset to avoid duplicates
-        if args.reset:
-            # Teaching note: This is destructive for the mdx schema; keep data elsewhere if needed.
-            conn.exec_driver_sql("DROP SCHEMA IF EXISTS mdx CASCADE;")
         # Create schema and core objects
         conn.exec_driver_sql(SCHEMA_SQL)
 
@@ -1357,20 +1356,18 @@ def main() -> None:
         _seed_i_index_table(conn, "i7_index", "I7_index_sequence.csv", "i7_index")
         _seed_brca_reference(conn)
 
-        # Rebuild test dataset from a samplesheet if explicitly provided.
+        # Rebuild test dataset from a samplesheet input.
         # Teaching note:
-        # - Previously this script defaulted to ROOT/Pool_3846.hpc.csv, which could make it look like
-        #   --reset "didn't remove" Pool_3846 because it was immediately re-seeded. To be explicit and
-        #   safer, we now only seed when you pass --seed-samplesheet or set SAMPLESHEET env var.
-        # - For convenience (non-reset runs), we keep a best-effort default to ROOT/Pool_3846.hpc.csv
-        #   only if it exists locally.
+        # - Priority is explicit CLI (`--seed-samplesheet`), then `SAMPLESHEET` env var.
+        # - As a local-dev convenience fallback, we still use ROOT/Pool_3846.hpc.csv
+        #   when it exists.
         env_samplesheet = os.getenv("SAMPLESHEET")
         default_sheet = (ROOT / "Pool_3846.hpc.csv").resolve()
         if args.seed_samplesheet:
             samplesheet = args.seed_samplesheet
         elif env_samplesheet:
             samplesheet = env_samplesheet
-        elif not args.reset and default_sheet.exists():
+        elif default_sheet.exists():
             samplesheet = str(default_sheet)
         else:
             samplesheet = None
@@ -1448,11 +1445,7 @@ def main() -> None:
                     )
                 print(f"Seeded pool {pool_code} with {len(rows)} samples across {len(run_ids)} run(s) from samplesheet")
         else:
-            # Make the decision explicit so users understand why Pool_3846 may or may not appear post-reset
-            if args.reset and not samplesheet:
-                print("--reset detected and no samplesheet provided; skipping dataset seed.")
-            else:
-                print("Samplesheet not found or not provided (skipping dataset seed)", str(sp) if sp else "")
+            print("Samplesheet not found or not provided (skipping dataset seed)", str(sp) if sp else "")
 
         # No additional demo pools or auto-generated samples; dataset comes from samplesheet.
 
