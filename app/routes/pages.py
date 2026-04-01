@@ -1633,6 +1633,7 @@ def download_pool_ok_reports_zip(pool_id: int, user = Depends(require_auth), db:
     ).mappings().all()
 
     files_to_zip: list[tuple[str, Path]] = []
+    seen_arc_names: set[str] = set()
     for s in sample_rows:
         sid_label = _pick_sample_display_id(dict(s))
         st = proc_status.get(sid_label)
@@ -1641,7 +1642,22 @@ def download_pool_ok_reports_zip(pool_id: int, user = Depends(require_auth), db:
         fp = _find_latest_sample_report_file(pool_code, sid_label)
         if not fp or not fp.exists():
             continue
-        arcname = f"{sid_label}/{fp.name}"
+        # Keep all report PDFs in a single folder inside the archive:
+        # <POOL_CODE>/<report.pdf>
+        # If basenames collide, append a stable numeric suffix.
+        base_name = fp.name
+        arcname = f"{pool_code}/{base_name}"
+        if arcname in seen_arc_names:
+            stem = fp.stem
+            suffix = fp.suffix
+            n = 2
+            while True:
+                alt = f"{pool_code}/{stem}_{n}{suffix}"
+                if alt not in seen_arc_names:
+                    arcname = alt
+                    break
+                n += 1
+        seen_arc_names.add(arcname)
         files_to_zip.append((arcname, fp))
 
     if not files_to_zip:

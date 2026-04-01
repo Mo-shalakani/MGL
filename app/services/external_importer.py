@@ -111,6 +111,27 @@ def _normalize_germline_galeas_vpanel(target_bed: str, vpanel: str) -> tuple[str
     return target_bed, vpanel
 
 
+def _normalize_rmh200solidhrd_vpanel(vpanel: str) -> str:
+    """Normalize RMH200SolidHRD vpanel tokens for external imports.
+
+    Rule requested by operations:
+    - Convert RMH200SolidHRDv1 / RMH200SolidHRDv1.0 to RMH200SolidHRD.
+    - Keep other versions unchanged.
+    """
+    import re
+
+    txt = re.sub(r"\s+", "", (vpanel or "").strip())
+    if not txt:
+        return vpanel
+    m = re.match(r"(?i)^(rmh200solidhrd)(?:v([0-9]+(?:\.[0-9]+)?))?$", txt)
+    if not m:
+        return vpanel
+    ver = (m.group(2) or "").strip()
+    if ver and re.fullmatch(r"1(?:\.0+)?", ver):
+        return "RMH200SolidHRD"
+    return txt
+
+
 def _panel_vaf_maps(db) -> tuple[dict[str, float], dict[str, float]]:
     """Return VAF lookups for supported panel families.
 
@@ -300,6 +321,8 @@ def _import_pool_for_external(
             if not vlabel and target_bed:
                 # Fallback label for rows with empty samples.vpanel.
                 vlabel = (target_bed or "").replace(" ", "")
+            # Server contract quirk: RMH200SolidHRD does not accept a v1.0 suffix.
+            vlabel = _normalize_rmh200solidhrd_vpanel(vlabel or "")
             if vlabel:
                 samples_with_vpanel += 1
             plan_samples.append(
