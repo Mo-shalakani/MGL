@@ -13,8 +13,10 @@ from collections.abc import Iterable
 import re
 
 
-_TECHNICAL_SAMPLE_PREFIXES = ("25LM", "25S", "26LM", "26LETTER")
-_LEGACY_TECHNICAL_MARKERS = ("-25LM-", "-25S", "-26LM-", "-26LETTER-")
+_TECHNICAL_SAMPLE_PREFIXES = ("25LM", "26LM", "26LETTER")
+_SECONDARY_TECHNICAL_PREFIXES = ("25S",)
+_LEGACY_TECHNICAL_MARKERS = ("-25LM-", "-26LM-", "-26LETTER-")
+_SECONDARY_LEGACY_TECHNICAL_MARKERS = ("-25S",)
 _TECHNICAL_VPANEL_MARKERS = ("GOSH", "BARTS")
 _TECHNICAL_26_LITERAL_RE = re.compile(r"^26[A-Z](?:$|[0-9])")
 
@@ -23,8 +25,18 @@ def _normalize_text(value: str | None) -> str:
     return (value or "").strip().upper()
 
 
-def sample_id_looks_technical(sample_id: str | None) -> bool:
-    """Return True when a sample identifier matches a technical-report pattern."""
+def sample_id_looks_technical(
+    sample_id: str | None,
+    *,
+    allow_secondary_id_rules: bool = True,
+) -> bool:
+    """Return True when a sample identifier matches a technical-report pattern.
+
+    Teaching note:
+    - "25S/26S-like" heuristics belong to secondary identifiers (NGS/display id).
+    - Primary molecular ids should only use explicit technical markers unless a
+      caller opts into secondary-id rules.
+    """
     raw = _normalize_text(sample_id)
     if not raw:
         return False
@@ -33,16 +45,23 @@ def sample_id_looks_technical(sample_id: str | None) -> bool:
     # identifier, so we keep the substring fallback for backwards compatibility.
     if any(marker in raw for marker in _LEGACY_TECHNICAL_MARKERS):
         return True
+    if allow_secondary_id_rules and any(marker in raw for marker in _SECONDARY_LEGACY_TECHNICAL_MARKERS):
+        return True
 
     parts = [part.strip().upper() for part in raw.split("-") if part.strip()]
     # Newer exports can place the marker in the first chunk, while older ones
     # keep it in a later chunk. We support:
-    # - Legacy explicit prefixes (25LM/25S/26LM/26LETTER)
-    # - 26 + literal letter technical token (e.g. 26E00004281, 26S)
+    # - Legacy explicit prefixes (25LM/26LM/26LETTER)
+    # - Secondary-id only prefixes (25S)
+    # - Secondary-id only 26 + literal letter tokens (e.g. 26E00004281, 26S)
     if any(
-        part.startswith(_TECHNICAL_SAMPLE_PREFIXES) or _TECHNICAL_26_LITERAL_RE.match(part)
+        part.startswith(_TECHNICAL_SAMPLE_PREFIXES)
         for part in parts
     ):
+        return True
+    if allow_secondary_id_rules and any(part.startswith(_SECONDARY_TECHNICAL_PREFIXES) for part in parts):
+        return True
+    if allow_secondary_id_rules and any(_TECHNICAL_26_LITERAL_RE.match(part) for part in parts):
         return True
 
     return False
@@ -59,6 +78,8 @@ def vpanel_looks_technical(vpanel: str | None) -> bool:
 def is_technical_sample(
     sample_ids: Iterable[str | None] | str | None = None,
     *,
+    primary_sample_id: str | None = None,
+    secondary_sample_id: str | None = None,
     vpanel: str | None = None,
 ) -> bool:
     """Classify a sample as technical if either the sample id or vpanel matches.
@@ -68,6 +89,16 @@ def is_technical_sample(
     """
     if vpanel_looks_technical(vpanel):
         return True
+
+    # Preferred explicit mode for import flows:
+    # - primary_sample_id: molecular sample id
+    # - secondary_sample_id: display/NGS id
+    # 25S/26S rules are evaluated only on the secondary id.
+    if primary_sample_id is not None or secondary_sample_id is not None:
+        return (
+            sample_id_looks_technical(primary_sample_id, allow_secondary_id_rules=False)
+            or sample_id_looks_technical(secondary_sample_id, allow_secondary_id_rules=True)
+        )
 
     if sample_ids is None:
         return False

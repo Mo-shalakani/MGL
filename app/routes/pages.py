@@ -184,6 +184,7 @@ def _normalize_brca_display_label(raw: str | None) -> str:
 def _load_brca_gene_report_means(
     report_path: Path | None,
     *,
+    overall_mean_cov_path: Path | None = None,
     preferred_control_label: str = "GermPosCtrl",
 ) -> dict:
     """Parse the gene report file and extract BRCA1/BRCA2/control means."""
@@ -210,15 +211,12 @@ def _load_brca_gene_report_means(
         brca2_mean = None
         brca_blend_mean_depth = None
         brca_blend_label = preferred_control_label
-        all_gene_means: list[float] = []
         with report_path.open("r", encoding="utf-8-sig", newline="") as fh:
             reader = csv.DictReader(fh, delimiter="\t")
             for row in reader:
                 gene_raw = str(row.get("Gene") or row.get("gene") or row.get("Gene Name") or "").strip()
                 gene_key = re.sub(r"[\s_-]+", "", gene_raw).upper()
                 mean_val = _parse_float_or_none(row.get("Mean Depth") or row.get("Mean") or row.get("mean"))
-                if mean_val is not None:
-                    all_gene_means.append(mean_val)
                 if gene_key == "BRCA1":
                     brca1_mean = mean_val
                 elif gene_key == "BRCA2":
@@ -229,9 +227,21 @@ def _load_brca_gene_report_means(
                         brca_blend_label = "BRCA_Blend"
                     elif gene_key == "GERMPOSCTRL":
                         brca_blend_label = "GermPosCtrl"
-        # Whole-sample control mean uses all genes from this report.
-        if all_gene_means:
-            brca_blend_mean_depth = sum(all_gene_means) / len(all_gene_means)
+        if overall_mean_cov_path is not None and overall_mean_cov_path.exists():
+            with overall_mean_cov_path.open("r", encoding="utf-8-sig", newline="") as fh:
+                for raw_line in fh:
+                    line = (raw_line or "").strip()
+                    if not line:
+                        continue
+                    if "," in line:
+                        brca_blend_mean_depth = _parse_float_or_none(line.rsplit(",", 1)[1])
+                    if brca_blend_mean_depth is None:
+                        parts = [p.strip() for p in line.split(",")]
+                        for part in reversed(parts):
+                            brca_blend_mean_depth = _parse_float_or_none(part)
+                            if brca_blend_mean_depth is not None:
+                                break
+                    break
         return {
             "brca_gene_report_file": str(report_path),
             "brca1_mean": brca1_mean,
@@ -274,6 +284,68 @@ def _find_brca_gene_report_file(stats_root: Path, sample_id_hint: str) -> Path |
         except Exception:
             rp = None
     return rp
+
+
+def _normalize_brca_stats_sample_key(raw: str | None) -> str:
+    txt = (raw or "").strip().lower()
+    if not txt:
+        return ""
+    txt = re.sub(r"(?i)\bbrca[_\s-]*blend\b", "control", txt)
+    txt = re.sub(r"(?i)\bgerm[_\s-]*pos[_\s-]*ctrl\b", "control", txt)
+    txt = re.sub(r"[^a-z0-9]+", "", txt)
+    return txt
+
+
+def _find_brca_overall_mean_cov_file(stats_root: Path, sample_id_hint: str) -> Path | None:
+    """Locate the overall-coverage csv for BRCA control samples.
+
+    Teaching note:
+    - Somatic/germline file naming can differ in the sample token (e.g.
+      BRCA_Blend vs GermPosCtrl), so we normalize both labels to a common key.
+    """
+    sample = (sample_id_hint or "").strip()
+    if not stats_root.exists():
+        return None
+
+    explicit_variants = {
+        sample,
+        re.sub(r"(?i)\bbrca[_\s-]*blend\b", "GermPosCtrl", sample),
+        re.sub(r"(?i)\bgerm[_\s-]*pos[_\s-]*ctrl\b", "BRCA_Blend", sample),
+    }
+    for token in explicit_variants:
+        if not token:
+            continue
+        p = stats_root / f"{token}.qc-coverage-region-1_overall_mean_cov.csv"
+        if p.exists():
+            return p
+
+    target_key = _normalize_brca_stats_sample_key(sample)
+    try:
+        candidates = sorted(stats_root.glob("*.qc-coverage-region-1_overall_mean_cov.csv"))
+    except Exception:
+        candidates = []
+    if not candidates:
+        return None
+    if not target_key:
+        return candidates[0]
+
+    best_path: Path | None = None
+    best_score = -1
+    for p in candidates:
+        stem = p.name
+        stem = re.sub(r"(?i)\.qc-coverage-region-1_overall_mean_cov\.csv$", "", stem)
+        cand_key = _normalize_brca_stats_sample_key(stem)
+        if not cand_key:
+            continue
+        score = 0
+        if cand_key == target_key:
+            score = 1000
+        elif target_key in cand_key or cand_key in target_key:
+            score = 500 + min(len(target_key), len(cand_key))
+        if score > best_score:
+            best_score = score
+            best_path = p
+    return best_path
 
 
 def _build_vpanel_gene_filters(raw: str | None) -> tuple[list[str], dict[str, str]]:
@@ -344,6 +416,7 @@ def _load_pool_brca_checks(db: Session, pool_row: dict) -> list[dict]:
             }
         return _load_brca_gene_report_means(
             rp,
+            overall_mean_cov_path=_find_brca_overall_mean_cov_file(stats_root, sample_id_hint),
             preferred_control_label=preferred_control_label,
         )
 
@@ -3437,10 +3510,14 @@ async def upload_samplesheet_root(
             msid = r.get("samp_id")
             ngs = r.get("samp_name") or msid
             # Keep pages import parity with API import for technical classification.
-            # This central helper enforces the 26LETTER rule, legacy 25S/25LM/26LM
-            # compatibility, and GOSH/BARTS vpanel overrides consistently.
+            # Use explicit primary/secondary ids so 25S/26S checks only apply to
+            # the secondary (display/NGS) identifier.
             vpanel_raw = (r.get("vpanel") or "").strip()
-            is_external = is_technical_sample((msid, ngs), vpanel=vpanel_raw)
+            is_external = is_technical_sample(
+                primary_sample_id=msid,
+                secondary_sample_id=ngs,
+                vpanel=vpanel_raw,
+            )
             tumour_type = r.get("tumour_type") or None
             # tumour_content is optional numeric
             tc = None

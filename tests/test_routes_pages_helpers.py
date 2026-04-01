@@ -134,8 +134,9 @@ def test_normalize_vpanel_gene_query_enforces_and_semantics() -> None:
     assert params == {"gene_0": "BRCA1", "gene_1": "TP53"}
 
 
-def test_load_brca_gene_report_means_uses_whole_report_mean_depth(tmp_path: Path) -> None:
+def test_load_brca_gene_report_means_uses_overall_mean_cov_file_value(tmp_path: Path) -> None:
     report_path = tmp_path / "sample.gene-report.tsv"
+    overall_cov_path = tmp_path / "sample.qc-coverage-region-1_overall_mean_cov.csv"
     report_path.write_text(
         "\n".join(
             [
@@ -147,17 +148,22 @@ def test_load_brca_gene_report_means_uses_whole_report_mean_depth(tmp_path: Path
         ),
         encoding="utf-8",
     )
+    overall_cov_path.write_text(
+        "Average alignment coverage over /mnt/data/example.bed, 1321.55\n",
+        encoding="utf-8",
+    )
 
-    result = pages._load_brca_gene_report_means(report_path)
+    result = pages._load_brca_gene_report_means(report_path, overall_mean_cov_path=overall_cov_path)
     assert result["brca1_mean"] == 101.25
     assert result["brca2_mean"] == 202.5
-    assert result["brca_blend_mean_depth"] == 202.5
+    assert result["brca_blend_mean_depth"] == 1321.55
     assert result["brca_blend_label"] == "GermPosCtrl"
     assert result["brca_gene_report_error"] is None
 
 
 def test_load_brca_gene_report_means_preserves_germposctrl_label_when_present(tmp_path: Path) -> None:
     report_path = tmp_path / "sample.gene-report.tsv"
+    overall_cov_path = tmp_path / "sample.qc-coverage-region-1_overall_mean_cov.csv"
     report_path.write_text(
         "\n".join(
             [
@@ -169,9 +175,13 @@ def test_load_brca_gene_report_means_preserves_germposctrl_label_when_present(tm
         ),
         encoding="utf-8",
     )
+    overall_cov_path.write_text(
+        "Average alignment coverage over /mnt/data/example.bed, 999.0\n",
+        encoding="utf-8",
+    )
 
-    result = pages._load_brca_gene_report_means(report_path)
-    assert result["brca_blend_mean_depth"] == 200.0
+    result = pages._load_brca_gene_report_means(report_path, overall_mean_cov_path=overall_cov_path)
+    assert result["brca_blend_mean_depth"] == 999.0
     assert result["brca_blend_label"] == "GermPosCtrl"
 
 
@@ -193,8 +203,20 @@ def test_load_brca_gene_report_means_uses_preferred_control_label_when_row_absen
         report_path,
         preferred_control_label="BRCA_Blend",
     )
-    assert result["brca_blend_mean_depth"] == 200.0
+    assert result["brca_blend_mean_depth"] is None
     assert result["brca_blend_label"] == "BRCA_Blend"
+
+
+def test_find_brca_overall_mean_cov_file_matches_brca_blend_to_germposctrl_alias(tmp_path: Path) -> None:
+    stats_root = tmp_path
+    cov_file = stats_root / "RMH200Solidv3BRCA_Blend-T.qc-coverage-region-1_overall_mean_cov.csv"
+    cov_file.write_text("Average alignment coverage over /mnt/data/example.bed, 1234.5\n", encoding="utf-8")
+
+    found = pages._find_brca_overall_mean_cov_file(
+        stats_root,
+        "RMH200Solidv3GermPosCtrl-T",
+    )
+    assert found == cov_file
 
 
 def test_download_pool_tracker_xlsx_generates_missing_file_on_demand(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

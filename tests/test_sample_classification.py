@@ -31,3 +31,26 @@ def test_is_technical_sample_uses_vpanel_override_for_import_classification() ->
     # metadata can classify a sample even when the identifier itself is neutral.
     assert is_technical_sample(("NGS-0001", "NGS-0001"), vpanel="BARTS cohort") is True
     assert is_technical_sample(("NGS-0001", "NGS-0001"), vpanel="Clinical cohort") is False
+
+
+def test_is_technical_sample_primary_id_does_not_apply_25s_26s_rules() -> None:
+    # Operational rule: 25S/26S checks apply to secondary id only.
+    assert (
+        is_technical_sample(
+            primary_sample_id="25SP353M0028-510282145-T",
+            secondary_sample_id="510282145-T",
+            vpanel="Clinical cohort",
+        )
+        is False
+    )
+
+
+def test_is_technical_sample_secondary_id_applies_25s_26s_rules() -> None:
+    assert (
+        is_technical_sample(
+            primary_sample_id="510282145-T",
+            secondary_sample_id="25SP353M0028-510282145-T",
+            vpanel="Clinical cohort",
+        )
+        is True
+    )

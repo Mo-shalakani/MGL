@@ -25,11 +25,11 @@
         {% set brca1_mean_txt = (('%.2f'|format(bc.brca1_mean)).rstrip('0').rstrip('.')) if bc.brca1_mean is not none else '—' %}
         {% set brca2_mean_txt = (('%.2f'|format(bc.brca2_mean)).rstrip('0').rstrip('.')) if bc.brca2_mean is not none else '—' %}
         {% set brca_blend_mean_txt = (('%.2f'|format(bc.brca_blend_mean_depth)).rstrip('0').rstrip('.')) if bc.brca_blend_mean_depth is not none else '—' %}
-        Mean depth (gene report): BRCA1
+        Mean depth: BRCA1
         <strong>{{ brca1_mean_txt }}</strong>
         · BRCA2
         <strong>{{ brca2_mean_txt }}</strong>
-        · {{ bc.brca_blend_label or 'GermPosCtrl' }}
+        · {{ bc.brca_blend_label or 'GermPosCtrl' }} (overall coverage)
         <strong>{{ brca_blend_mean_txt }}</strong>
       </p>
       {% if bc.brca_gene_report_error %}

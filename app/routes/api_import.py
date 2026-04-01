@@ -461,10 +461,13 @@ def import_samplesheet(
         msid = r.get("samp_id")
         ngs = r.get("samp_name") or msid
         vpanel_raw = (r.get("vpanel") or "").strip()
-        # The technical-report marker now uses 26LETTER for the 26-series flow.
-        # We keep the 25S/25LM/26LM legacy checks so older imports continue to
-        # classify correctly, and we also treat GOSH/BARTS vpanels as technical.
-        is_external = is_technical_sample((msid, ngs), vpanel=vpanel_raw)
+        # Classify technical samples with explicit primary/secondary ids so
+        # 25S/26S rules apply only to the secondary (display/NGS) identifier.
+        is_external = is_technical_sample(
+            primary_sample_id=msid,
+            secondary_sample_id=ngs,
+            vpanel=vpanel_raw,
+        )
         tumour_type = r.get("tumour_type") or None
         tc = None
         try:
