@@ -1,9 +1,0 @@
-Instrument,Run setup,Standalone bcl2fastq or BSSH FASTQ Generation,Standalone BCL Convert
-MiSeq,"F (LRM, IEM)",F,F
-MiniSeq*,"F (LRM, Preptab, IEM)",RC,RC
-iSeq 100,"F (LRM, IEM)",RC,RC
-NextSeq 500/550,"F (LRM, Preptab, IEM)",RC,RC
-NextSeq 1000/2000,"F (local, BSSH Run Planning)",RC,F
-NovaSeq 6000 (v1.5 kits),"RC (local), F (BSSH Run Planning)",RC,RC
-NovaSeq X/X Plus,"F (local, BSSH Run Planning)",RC,F
-MiSeq i100 Series,"F (local, BSSH Run Planning)","F (index-first); RC (read-first)",F
