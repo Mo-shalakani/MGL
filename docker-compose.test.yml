@@ -1,14 +1,52 @@
 services:
   db:
-    image: postgres:16
+    # Reuse the same db service definition as base compose
+    build:
+      context: .
+      dockerfile: docker/db/Dockerfile
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: postgres
-    ports:
-      - "55432:5432"
+      POSTGRES_USER: mdx
+      POSTGRES_PASSWORD: mdx
+      POSTGRES_DB: mdx
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - ./docker/db/data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      test: ["CMD", "pg_isready", "-U", "mdx"]
       interval: 5s
       timeout: 5s
-      retries: 20
+      retries: 10
+    ports:
+      - "5432:5432"
+
+  app:
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile
+    user: "17656:17657"
+    env_file:
+      - docker/app.env.test
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - /mnt/sulley/0.samplesheets:/data/samplesheets
+      - /mnt/smb/RDS2/transgen-mdx/1.runs:/data/runs:ro
+      - /mnt/data/3.analysis:/data/3.analysis:rw
+      - ./7.resources:/app/7.resources:ro
+      # Mount only the reports output directory for immutability
+      - /mnt/sulley/001.reports:/data/001.reports:rw
+    ports:
+      - "8000:8000"
+    # Production-style server with gunicorn managing Uvicorn workers
+    command: [
+      "gunicorn",
+      "-k","uvicorn.workers.UvicornWorker",
+      "-b","0.0.0.0:8000",
+      "app.main:app",
+      "--access-logfile","-",
+      "--error-logfile","-",
+      "--workers","3",
+      "--timeout","360"
+    ]

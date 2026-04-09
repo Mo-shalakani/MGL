@@ -23,7 +23,7 @@ scripts/run_local_integration_tests.sh
 
 What it does:
 
-1. Boots `docker-compose.test.yml` (isolated PostgreSQL on `127.0.0.1:55432`).
+1. Boots `docker-compose.integration.yml` (isolated PostgreSQL on `127.0.0.1:55432`).
 2. Restores the default dump (`7.resources/pg_dumpall_2026-02-27_0800.sql.gz`).
 3. Runs `pytest -m integration tests/integration`.
 4. Tears down the container/volume when finished.

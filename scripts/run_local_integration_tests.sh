@@ -4,7 +4,7 @@ set -euo pipefail
 # Local integration test runner.
 #
 # What this script does:
-# 1) Boots an isolated Postgres instance from docker-compose.test.yml
+# 1) Boots an isolated Postgres instance from docker-compose.integration.yml
 # 2) Optionally restores a pg_dumpall SQL dump
 # 3) Runs pytest integration tests against that database
 #
@@ -15,7 +15,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-COMPOSE_FILE="docker-compose.test.yml"
+COMPOSE_FILE="docker-compose.integration.yml"
 COMPOSE_PROJECT_NAME_TEST="${COMPOSE_PROJECT_NAME_TEST:-marsgenbasic_test}"
 DB_SERVICE="db"
 DB_HOST="127.0.0.1"
