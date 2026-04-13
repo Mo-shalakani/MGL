@@ -40,6 +40,32 @@ def _normalize_base_url(raw: str) -> str:
     return raw.rstrip("/")
 
 
+def _load_env_file_fallback(path: Path) -> None:
+    """Minimal dotenv loader for operator scripts.
+
+    Teaching note:
+    - The server may not have `python-dotenv` installed even though the repo
+      declares it in `requirements.txt`.
+    - These docker env files are simple `KEY=value` pairs, so a tiny fallback
+      loader keeps the CLI usable without adding an operational dependency.
+    - Existing process env vars still win; we do not overwrite them.
+    """
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if not key:
+            continue
+        if value and len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
+
+
 def resolve_env_file(app_env: str | None, env_file: str | None) -> Path:
     if env_file:
         path = Path(env_file)
@@ -68,11 +94,11 @@ def load_runtime_config(*, app_env: str | None, env_file: str | None, api_url: s
 
     if not chosen_file.exists():
         raise SystemExit(f"Env file not found: {chosen_file}")
-    if load_dotenv is None:
-        raise SystemExit("python-dotenv is required to load docker env files")
-
-    # Do not override shell-exported values. This keeps manual overrides simple.
-    load_dotenv(chosen_file, override=False)
+    if load_dotenv is not None:
+        # Do not override shell-exported values. This keeps manual overrides simple.
+        load_dotenv(chosen_file, override=False)
+    else:
+        _load_env_file_fallback(chosen_file)
 
     resolved_url = (api_url or os.getenv("API_URL") or DEFAULT_API_URLS.get(chosen_env) or "").strip()
     resolved_key = (api_key or os.getenv("API_KEY") or "").strip()
