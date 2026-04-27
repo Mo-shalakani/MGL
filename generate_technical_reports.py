@@ -303,6 +303,22 @@ def main():
         v_out = f"{v_base}v{_compact_version_token(v_ver)}" if v_ver else v_base
         return p_out, v_out
 
+    def _normalize_tech_report_panel_token(raw):
+        """Apply renderer-specific token normalization for known panel aliases.
+
+        Teaching note:
+        - Keep this normalization local to the technical reporting script so we
+          do not silently change panel/vpanel conventions elsewhere in the app.
+        - Operations want Haemonc v3 and v3.1 to resolve to the same renderer
+          token: ``Haemoncv3``.
+        """
+        txt = re.sub(r"\s+", "", (raw or "").strip())
+        if not txt:
+            return txt
+        if re.fullmatch(r"(?i)haemoncv(?:3|3\.1)", txt):
+            return "Haemoncv3"
+        return txt
+
     def vaf_filter_value(r):
         # Teaching note: vaf is stored as NUMERIC in PostgreSQL and may come back
         # as Decimal; convert to a plain decimal string for CLI argument passing.
@@ -331,6 +347,8 @@ def main():
         panel = (r.get("target_bed") or "").strip()
         vpanel = vpanel_label(r)
         panel, vpanel = _normalize_panel_vpanel_pair(panel, vpanel)
+        panel = _normalize_tech_report_panel_token(panel)
+        vpanel = _normalize_tech_report_panel_token(vpanel)
         vaf_filter = vaf_filter_value(r)
         if vaf_filter is None:
             fail += 1
