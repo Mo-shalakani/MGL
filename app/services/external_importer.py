@@ -384,7 +384,7 @@ def _import_pool_for_external(
             "analysed": settings.external_analysed_value,
             # Default genome build for all external imports.
             # Keep explicit in payload so downstream API behavior is deterministic.
-            "genomes": "hg38",
+            "genomes": "GRCh38",
             "samples": body_samples,
         }
 
