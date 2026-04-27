@@ -79,3 +79,14 @@ def test_preferred_vpanel_export_label_uses_alias_label_when_known() -> None:
         == "ct_PAED_Diagnostic2"
     )
     assert preferred_vpanel_export_label("Other", "1.0", "fallback-token") == "fallback-token"
+
+
+def test_preferred_vpanel_export_label_keeps_full_haemonc_version() -> None:
+    assert (
+        preferred_vpanel_export_label(
+            name="Haemonc",
+            version="3.1",
+            fallback="Haemoncv3.1",
+        )
+        == "Haemoncv3.1"
+    )

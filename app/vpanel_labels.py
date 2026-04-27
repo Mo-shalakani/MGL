@@ -48,10 +48,12 @@ _SPECIAL_VPANEL_ALIASES = {
     },
     # Operational alias:
     # "Haemoncv3" should resolve to DB panel version 3.1.
+    # Keep the export label version-exact so downstream filenames reflect the
+    # canonical DB version rather than the shorthand upload token.
     "haemoncv3": {
         "name": "Haemonc",
         "version": "3.1",
-        "export_label": "Haemoncv3",
+        "export_label": "Haemoncv3.1",
         "panel_base": "Haemonc",
     },
 }
