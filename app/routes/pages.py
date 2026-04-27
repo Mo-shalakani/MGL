@@ -3180,6 +3180,46 @@ async def upload_samplesheet_root(
         if line_no in mcodes_failed_lines:
             rr["tumour_type"] = "0|Any"
 
+    def _rebuild_hpc_csv_bytes_from_rows(parsed_rows: list[dict]) -> bytes:
+        """Rebuild the persisted .hpc.csv from the post-processed row state.
+
+        Teaching note:
+        - We do this late in the request so persisted upload artifacts reflect
+          successful enrichment steps like sample-mcodes tumour_type overrides.
+        - We preserve the original normalized column order where possible and
+          append any newly introduced columns (for example
+          ``specimensourcedescription``) at the end.
+        """
+        if not parsed_rows:
+            return b""
+
+        first_orig_map = parsed_rows[0].get("__orig_headers") or {}
+        ordered_keys: list[str] = []
+        seen_keys: set[str] = set()
+        for norm_key in first_orig_map.keys():
+            if norm_key in {"__orig_headers", "__line_number"}:
+                continue
+            ordered_keys.append(norm_key)
+            seen_keys.add(norm_key)
+
+        for row in parsed_rows:
+            for key in row.keys():
+                if key in {"__orig_headers", "__line_number"} or key in seen_keys:
+                    continue
+                ordered_keys.append(key)
+                seen_keys.add(key)
+
+        out_buf = io.StringIO()
+        writer = csv.DictWriter(out_buf, fieldnames=ordered_keys, extrasaction="ignore")
+        writer.writeheader()
+        for row in parsed_rows:
+            out_row = {
+                key: ("" if row.get(key) is None else row.get(key))
+                for key in ordered_keys
+            }
+            writer.writerow(out_row)
+        return out_buf.getvalue().encode("utf-8")
+
     # Determine runs present
     run_names = sorted({r.get("run_id") for r in rows if r.get("run_id")})
     if not run_names:
@@ -3367,6 +3407,8 @@ async def upload_samplesheet_root(
     #   not from the incoming rows list.
     try:
         if 'pending_hpc_path' in locals() and pending_hpc_path is not None and pending_hpc_bytes is not None:
+            if str(pending_hpc_path).lower().endswith(".hpc.csv"):
+                pending_hpc_bytes = _rebuild_hpc_csv_bytes_from_rows(rows)
             pending_hpc_path.parent.mkdir(parents=True, exist_ok=True)
             with pending_hpc_path.open("wb") as fh:
                 fh.write(pending_hpc_bytes)
