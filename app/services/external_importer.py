@@ -72,6 +72,21 @@ def _vpanel_label(row: dict) -> str:
     return preferred_vpanel_export_label(name, ver, label)
 
 
+def _normalize_external_import_vpanel(value: str) -> str:
+    """Normalize known vpanel tokens to the external server contract.
+
+    Teaching note:
+    - Keep external-server naming quirks scoped to the importer so UI labels,
+      DB values, and other integrations do not silently drift.
+    """
+    txt = re.sub(r"\s+", "", (value or "").strip())
+    if not txt:
+        return txt
+    if txt == "GOSH_Cytopenia_MDS_BMF_AML_JMML_v1.2":
+        return "GOSH_Cytopenia_MDS_BMF_AML_JMMLv1.2"
+    return txt
+
+
 def _somatic_panel_v3(value: str) -> Optional[str]:
     """Return forced v3 panel token for somatic exports when recognized."""
     import re
@@ -299,6 +314,7 @@ def _import_pool_for_external(
         for r in rows:
             sid = _choose_sample_id(r)
             vlabel = _vpanel_label(r)
+            vlabel = _normalize_external_import_vpanel(vlabel)
             target_bed = (r.get("target_bed") or "").strip()
             panel_base = canonical_target_bed_base(target_bed)
             # Somatic-only normalization rule requested by operations:
