@@ -186,8 +186,6 @@
                     </div>
                   </div>
                 </form>
-                <p class="muted" style="margin-top:8px">Teaching note: virtual panels store genes as a single array. VAF is 0..1.</p>
-                <p class="muted">Tip: choose versioned associated panels to pin a reference build (e.g., hg19 vs hg38).</p>
                 <form method="post" action="{{ request.url_for('update_vpanel_vaf') }}" id="form-update-vpanel-vaf" style="margin-top:14px;">
                   <h4 style="margin-top:0">Update Virtual Panel VAF</h4>
                   <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
