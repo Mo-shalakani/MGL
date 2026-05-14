@@ -774,7 +774,9 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
                 """
                 SELECT name, version
                 FROM mdx.vpanels
-                WHERE lower(name) LIKE '%rmh200%' OR lower(name) LIKE '%haemonc%'
+                WHERE lower(name) LIKE '%rmh200%'
+                   OR lower(name) LIKE '%haemonc%'
+                   OR lower(name) LIKE '%galeashereditary%'
                 ORDER BY name, version
                 """
             )
