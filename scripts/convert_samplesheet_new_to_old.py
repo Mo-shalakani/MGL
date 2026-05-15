@@ -146,8 +146,8 @@ def main() -> None:
     # Column order (matching importer expectations + admin fields)
     fieldnames = [
         "proj_id","samp_id","samp_name","run_id","pool_id","index_id","index","index2",
-        "lane","seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
-        "trial_name","tumour_content","reservation","collaborator","gender","specimensourcedescription",
+        "seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
+        "trial_name","tumour_content","reservation","collaborator","gender","specimensourcedescription","lane",
     ]
 
     # Ensure fieldnames cover all keys (some may be missing); DictWriter will handle missing keys
