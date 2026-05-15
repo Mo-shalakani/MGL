@@ -25,12 +25,25 @@ import argparse
 import csv
 import os
 from pathlib import Path
+import re
 from typing import Dict, List
 
 
 def _norm(s: str) -> str:
     s0 = (s or "").strip()
     return s0
+
+
+def _norm_mrn(s: str | None) -> str:
+    """Normalize MRN-style identifiers by removing embedded whitespace.
+
+    Teaching note:
+    - The Epic export can contain accidental spaces inside MRN fields.
+    - We only apply this stricter cleanup to the MRN components used when
+      composing Samp_ID/GATK group identifiers, so unrelated free-text fields
+      keep their original spacing.
+    """
+    return re.sub(r"\s+", "", (s or "").strip())
 
 
 def _norm_key(k: str) -> str:
@@ -60,12 +73,12 @@ def convert_rows(
     for r in new_rows:
         # Source fields (normalized keys)
         g_spid = r.get("g_spid")
-        g_mrn = r.get("g_mrn")
+        g_mrn = _norm_mrn(r.get("g_mrn"))
         g_tag = r.get("g_tag")
         gatk_grp = _join_id(g_spid, g_mrn, g_tag, clean_first=True)
 
         # Compose sample id/name from Samp_ID,S_MRN,S_tag with cleaning
-        samp_id_comp = _join_id(r.get("samp_id"), r.get("s_mrn"), r.get("s_tag"), clean_first=True)
+        samp_id_comp = _join_id(r.get("samp_id"), _norm_mrn(r.get("s_mrn")), r.get("s_tag"), clean_first=True)
 
         # Output row with exact requested headers
         # Determine tag; if blank, optionally fill with default_tag (e.g., selected pipeline type)
