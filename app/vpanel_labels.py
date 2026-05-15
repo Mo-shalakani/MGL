@@ -13,7 +13,7 @@ from typing import Optional
 
 
 _LABEL_RE = re.compile(
-    r"(?i)^(rmh200solid|rmh200|haemonc)\s*(?:v\s*([0-9]+(?:\.[0-9]+)?))?\s*$"
+    r"(?i)^(rmh200solid|rmh200|haemonc|galeashereditary)\s*(?:v\s*([0-9]+(?:\.[0-9]+)?))?\s*$"
 )
 _GENERIC_VPANEL_RE = re.compile(
     r"(?i)^\s*(.+?)\s*v\s*([0-9]+(?:\.[0-9]+)?)\s*$"
@@ -89,6 +89,8 @@ def parse_allowed_panel_label(raw: str | None) -> Optional[AllowedPanelLabel]:
     version = m.group(2)
     if base_raw in ("rmh200solid", "rmh200"):
         base = "RMH200Solid"
+    elif base_raw == "galeashereditary":
+        base = "GaleasHereditary"
     else:
         base = "Haemonc"
     return AllowedPanelLabel(base=base, version=version)
@@ -123,7 +125,7 @@ def canonical_target_bed_base(raw: str | None) -> Optional[str]:
         return str(alias.get("panel_base") or alias.get("name") or "").strip() or None
     val = raw.strip()
     m = re.match(
-        r"(?i)^(rmh200solid|rmh200|haemonc)\s*(?:v\s*[0-9]+(?:\.[0-9]+)?)?\s*$",
+        r"(?i)^(rmh200solid|rmh200|haemonc|galeashereditary)\s*(?:v\s*[0-9]+(?:\.[0-9]+)?)?\s*$",
         val,
     )
     if not m:
@@ -133,6 +135,8 @@ def canonical_target_bed_base(raw: str | None) -> Optional[str]:
         return "RMH200Solid"
     if base_raw == "haemonc":
         return "Haemonc"
+    if base_raw == "galeashereditary":
+        return "GaleasHereditary"
     return None
 
 

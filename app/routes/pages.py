@@ -774,7 +774,9 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
                 """
                 SELECT name, version
                 FROM mdx.vpanels
-                WHERE lower(name) LIKE '%rmh200%' OR lower(name) LIKE '%haemonc%'
+                WHERE lower(name) LIKE '%rmh200%'
+                   OR lower(name) LIKE '%haemonc%'
+                   OR lower(name) LIKE '%galeashereditary%'
                 ORDER BY name, version
                 """
             )
@@ -2792,10 +2794,38 @@ async def upload_samplesheet_root(
     import csv, io, re
     content = await file.read()
 
-    # Detect Epic-format header (case/space-insensitive)
+    # Detect Epic-format header (case/space-insensitive).
+    # Teaching note:
+    # - This header contract is anchored to the current operational Epic export
+    #   shape rather than a looser legacy guess.
+    # - If the upstream format changes again, update this list to match the
+    #   real sheet operators receive.
     epic_headers_norm = {
-        "samp_id","s_mrn","s_tag","samp_name","run_id","index_id","index","index2","seq_plat","seq_type","target_bed",
-        "g_spid","g_mrn","g_tag","vpanel","umi","tag","tumour_type","trial_name","tumour_content","reservation","collaborator","gender","mrn"
+        "samp_id",
+        "s_mrn",
+        "s_tag",
+        "samp_name",
+        "run_id",
+        "index_id",
+        "index",
+        "index2",
+        "seq_plat",
+        "seq_type",
+        "target_bed",
+        "g_spid",
+        "g_mrn",
+        "g_tag",
+        "vpanel",
+        "umi",
+        "tag",
+        "tumour_type",
+        "trial_name",
+        "tumour_content",
+        "reservation",
+        "collaborator",
+        "gender",
+        "test_specimen_id",
+        "test",
     }
     def _hdr_norm(k: str) -> str:
         k0 = (k or "").strip().lower()
@@ -2982,8 +3012,8 @@ async def upload_samplesheet_root(
             out_buf = io.StringIO()
             fieldnames = [
                 "proj_id","samp_id","samp_name","run_id","pool_id","index_id","index","index2",
-                "lane","seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
-                "trial_name","tumour_content","reservation","collaborator","gender","specimensourcedescription",
+                "seq_plat","seq_type","target_bed","gatk_grp","vpanel","umi","tag","tumour_type",
+                "trial_name","tumour_content","reservation","collaborator","gender","specimensourcedescription","lane",
             ]
             wr = csv.DictWriter(out_buf, fieldnames=fieldnames, extrasaction="ignore")
             wr.writeheader()
