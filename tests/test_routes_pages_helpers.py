@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
+
+# Keep this test unit-level and independent from optional SSH deps.
+if "paramiko" not in sys.modules:
+    sys.modules["paramiko"] = SimpleNamespace()
 
 from app.routes import pages
 from starlette.datastructures import URLPath
@@ -312,6 +317,8 @@ def test_process_pool_exports_genelist_before_background_reports(tmp_path: Path,
             remote_webserver_tech_reports_script="/tmp/tech.py",
             remote_tech_reports_script="/tmp/tech.py",
             database_url="postgresql://example",
+            tech_transfer_enabled=True,
+            tech_transfer_host="alma.icr.ac.uk",
         ),
     )
 
@@ -351,8 +358,84 @@ def test_process_pool_exports_genelist_before_background_reports(tmp_path: Path,
 
     assert response.status_code == 303
     assert call_log[:2] == ["genelist_export", "tracker_export"]
-    assert bg.calls and bg.calls[0] == "_run_generate_tech_reports"
+    assert bg.calls[:2] == ["_run_pool_technical_transfer", "_run_generate_tech_reports"]
     assert db.commit_calls == 2
+
+
+def test_run_pool_technical_transfer_task_uses_pool_specific_workdirs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = SimpleNamespace(
+        tech_transfer_enabled=True,
+        tech_transfer_host="alma.icr.ac.uk",
+        tech_transfer_port=22,
+        tech_transfer_user="transgen-mdx",
+        tech_transfer_password="secret",
+        tech_transfer_python_cmd="python3",
+        tech_transfer_script_path="/remote/transfer_run.py",
+        tech_transfer_gosh_remote_dir="/remote/gosh/MGL_transfer",
+        tech_transfer_barts_remote_dir="/remote/barts/MGL_transfer",
+        tech_transfer_gosh_command="/remote/gosh/transfer_DNA.py",
+        tech_transfer_barts_command="/remote/barts/transfer_DNA.py",
+    )
+    monkeypatch.setattr(pages, "get_settings", lambda: settings)
+
+    calls: list[dict] = []
+
+    def _fake_submit_pool_transfers(db, *, pool_id, pool_code, dry_run=False):
+        calls.append({"pool_id": pool_id, "pool_code": pool_code, "dry_run": dry_run})
+        return [
+            SimpleNamespace(
+                origin="GOSH",
+                sample_ids=["G1"],
+                work_dir="/remote/gosh/MGL_transfer/Pool_20260010",
+                downstream_command="/remote/gosh/transfer_DNA.py",
+                command="python3 /remote/transfer_run.py --pool Pool_20260010 --origin GOSH --work-dir /remote/gosh/MGL_transfer/Pool_20260010 --command /remote/gosh/transfer_DNA.py",
+                remote_result={"ok": True, "stdout": "Submitted batch job 123"},
+            ),
+            SimpleNamespace(
+                origin="BARTS",
+                sample_ids=["B1"],
+                work_dir="/remote/barts/MGL_transfer/Pool_20260010",
+                downstream_command="/remote/barts/transfer_DNA.py",
+                command="python3 /remote/transfer_run.py --pool Pool_20260010 --origin BARTS --work-dir /remote/barts/MGL_transfer/Pool_20260010 --command /remote/barts/transfer_DNA.py",
+                remote_result={"ok": True, "stdout": "Submitted batch job 124"},
+            ),
+        ]
+
+    monkeypatch.setattr(pages, "submit_pool_transfers", _fake_submit_pool_transfers)
+
+    class _SessionDB:
+        def __init__(self):
+            self.actions: list[str] = []
+            self.commit_calls = 0
+
+        def execute(self, statement, params=None):
+            self.actions.append((params or {}).get("action") or "tech_transfer_start")
+            return _DummyResult()
+
+        def commit(self):
+            self.commit_calls += 1
+
+        def close(self):
+            pass
+
+    fake_session = _SessionDB()
+    monkeypatch.setattr(pages, "SessionLocal", lambda: fake_session, raising=False)
+
+    # SessionLocal is imported inside the task from app.db, so patch there too.
+    import app.db as app_db
+    monkeypatch.setattr(app_db, "SessionLocal", lambda: fake_session)
+
+    pages._run_pool_technical_transfer_task(
+        pool_id=119,
+        pool_code="Pool_20260010",
+        user_id=7,
+    )
+
+    assert calls == [{"pool_id": 119, "pool_code": "Pool_20260010", "dry_run": False}]
+    assert fake_session.commit_calls == 2
+    assert fake_session.actions == ["tech_transfer_start", "tech_transfer_result"]
 
 
 def test_pick_sample_display_id_prefers_molecular_then_ngs_then_db_id() -> None:
