@@ -24,6 +24,7 @@ from sqlalchemy import text
 
 from ..config import get_settings
 from ..db import SessionLocal
+from .mcodes_resolver import format_mcodes_lookup_sample_id
 from ..vpanel_labels import (
     preferred_vpanel_export_label,
     canonical_target_bed_base,
@@ -372,7 +373,7 @@ def _import_pool_for_external(
             if min_freq_val is None and resolved_panel_vaf is not None:
                 min_freq_val = resolved_panel_vaf
             item: Dict[str, Any] = {
-                "molecular_sample_id": sid,
+                "molecular_sample_id": format_mcodes_lookup_sample_id(sid),
                 "ngs_sample_name": r.get("ngs_sample_name") or sid,
                 "sample_name_t": r.get("sample_name_t") or r.get("ngs_sample_name") or sid,
                 "sample_name_n": r.get("sample_name_n") or r.get("ngs_sample_name") or sid,
