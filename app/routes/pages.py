@@ -17,7 +17,10 @@ from ..security.auth import require_auth
 from ..templates import templates
 from ..security.csrf import CSRF_COOKIE_NAME, ensure_csrf_cookie
 from ..services.brca_matcher import match_brca_rows_for_report
-from ..services.mcodes_resolver import apply_mcodes_tumourtype_overrides
+from ..services.mcodes_resolver import (
+    apply_mcodes_tumourtype_overrides,
+    normalize_uploaded_any_tumour_type,
+)
 from ..services.sample_classification import is_technical_sample
 from ..services.vpanel_genelist_export import export_pool_vpanel_genelists
 from ..vpanel_labels import (
@@ -62,6 +65,58 @@ def _pick_sample_display_id(sample_row: dict) -> str:
         or (sample_row.get("ngs_sample_name") or "").strip()
         or str(sample_row.get("sample_id") or sample_row.get("id") or "").strip()
     )
+
+
+def _apply_epic_specimen_source_mapping(rows: list[dict], db: Session) -> None:
+    """Translate Epic specimen-source IDs into persisted PCGR tumour_type values.
+
+    Teaching note:
+    - Epic uploads arrive with ``tumour_type`` carrying a specimen-source ID.
+    - The downstream SQL sample row and exported HPC CSV should both use the
+      resolved ``pcgrcode`` so later external exports do not depend on
+      re-deriving the mapping.
+    - We keep ``specimensourcedescription`` alongside the converted code when a
+      mapping exists because the HPC artifact includes that descriptive column.
+    """
+    if not rows:
+        return
+
+    cache: dict[str, tuple[str | None, str]] = {}
+    for row in rows:
+        raw_tumour_type = str(row.get("tumour_type") or "").strip()
+        if not raw_tumour_type:
+            row["tumour_type"] = "0|Any"
+            row["specimensourcedescription"] = row.get("specimensourcedescription") or ""
+            continue
+
+        cached = cache.get(raw_tumour_type)
+        if cached is None:
+            mapped = db.execute(
+                text(
+                    """
+                    SELECT pcgrcode, specimen_source_description
+                    FROM mdx.epic_specimen_source
+                    WHERE specimen_source_id::text = :id
+                    LIMIT 1
+                    """
+                ),
+                {"id": raw_tumour_type},
+            ).mappings().first()
+            if mapped:
+                cached = (
+                    (mapped.get("pcgrcode") or "").strip() or None,
+                    (mapped.get("specimen_source_description") or "").strip(),
+                )
+            else:
+                cached = (None, "")
+            cache[raw_tumour_type] = cached
+
+        pcgrcode, specimen_desc = cached
+        if pcgrcode:
+            row["tumour_type"] = pcgrcode
+        else:
+            row["tumour_type"] = normalize_uploaded_any_tumour_type(raw_tumour_type)
+        row["specimensourcedescription"] = specimen_desc or row.get("specimensourcedescription") or ""
 
 
 def _find_latest_sample_report_file(pool_code: str, sample_id_hint: str) -> Path | None:
@@ -2984,29 +3039,10 @@ async def upload_samplesheet_root(
             except Exception:
                 conv_rows = []
 
-            # For Epic format: translate tumour_type (Epic ID) -> PCGRcode, and add specimensourcedescription
-            for rr in conv_rows:
-                tt = (rr.get("tumour_type") or "").strip()
-                if not tt:
-                    # Default for blank Epic tumour_type: import as "0|any" in .hpc.csv
-                    rr["tumour_type"] = "0|any"
-                    rr["specimensourcedescription"] = rr.get("specimensourcedescription") or ""
-                    continue
-                row_map = db.execute(
-                    text(
-                        "SELECT pcgrcode, specimen_source_description FROM mdx.epic_specimen_source WHERE specimen_source_id::text = :id LIMIT 1"
-                    ),
-                    {"id": tt},
-                ).mappings().first()
-                if row_map:
-                    pcgr = row_map.get("pcgrcode")
-                    desc = row_map.get("specimen_source_description")
-                    if pcgr:
-                        rr["tumour_type"] = pcgr
-                    rr["specimensourcedescription"] = desc or ""
-                else:
-                    # Keep original ID if no mapping; ensure column exists
-                    rr["specimensourcedescription"] = rr.get("specimensourcedescription") or ""
+            # For Epic format, promote specimen-source IDs to PCGR codes before
+            # we persist the converted HPC rows. This keeps the SQL sample row
+            # and the on-disk artifact aligned.
+            _apply_epic_specimen_source_mapping(conv_rows, db)
             conv_name = f"{effective_pool_code}.hpc.csv"
             # Build converted CSV in-memory
             out_buf = io.StringIO()
@@ -3195,10 +3231,16 @@ async def upload_samplesheet_root(
         return resp
 
     # 1b) For Somatic/Germline uploads, resolve tumour_type via sample-mcodes API.
-    # If lookup fails for a row, fall back to 0|Any and continue import.
-    mcodes_summary = apply_mcodes_tumourtype_overrides(rows, db, pipeline_type)
+    # Epic uploads already carry a local specimen-source -> PCGR translation, so
+    # we keep that as the persisted source of truth instead of re-overriding it.
+    # If lookup fails for a non-Epic row, fall back to 0|Any and continue import.
+    mcodes_summary = (
+        apply_mcodes_tumourtype_overrides(rows, db, pipeline_type)
+        if not is_epic
+        else None
+    )
     mcodes_failed_lines: set[int] = set()
-    if mcodes_summary.errors:
+    if mcodes_summary and mcodes_summary.errors:
         for err in mcodes_summary.errors:
             if int(err.line or 0) > 0:
                 mcodes_failed_lines.add(int(err.line))
@@ -3936,6 +3978,6 @@ async def upload_samplesheet_root(
 
     from fastapi.responses import RedirectResponse
     redirect_url = f"{request.url_for('home')}?msg=uploaded"
-    if (mcodes_summary.checked or 0) > 0 and (mcodes_summary.failed or 0) > 0:
+    if mcodes_summary and (mcodes_summary.checked or 0) > 0 and (mcodes_summary.failed or 0) > 0:
         redirect_url += f"&mcodes_failed={int(mcodes_summary.failed)}&mcodes_checked={int(mcodes_summary.checked)}"
     return RedirectResponse(url=redirect_url, status_code=303)

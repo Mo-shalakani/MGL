@@ -92,6 +92,18 @@ class FakePagesDB:
         pass
 
 
+class FakeEpicSpecimenSourceDB:
+    def __init__(self, mappings: dict[str, dict[str, str]]):
+        self.mappings = mappings
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        if "FROM mdx.epic_specimen_source" not in sql:
+            raise AssertionError(f"Unexpected SQL in test double: {sql}")
+        specimen_source_id = str((params or {}).get("id") or "")
+        return _MappingsResult(self.mappings.get(specimen_source_id))
+
+
 class FakeBackgroundTasks:
     def __init__(self):
         self.calls: list[str] = []
@@ -217,6 +229,31 @@ def test_find_brca_overall_mean_cov_file_matches_brca_blend_to_germposctrl_alias
         "RMH200Solidv3GermPosCtrl-T",
     )
     assert found == cov_file
+
+
+def test_apply_epic_specimen_source_mapping_promotes_pcgrcode_for_sql_and_hpc() -> None:
+    rows = [
+        {"tumour_type": "84"},
+        {"tumour_type": ""},
+        {"tumour_type": "999", "specimensourcedescription": "Original desc"},
+    ]
+    db = FakeEpicSpecimenSourceDB(
+        {
+            "84": {
+                "pcgrcode": "0|Any",
+                "specimen_source_description": "Any tumour type",
+            }
+        }
+    )
+
+    pages._apply_epic_specimen_source_mapping(rows, db)
+
+    assert rows[0]["tumour_type"] == "0|Any"
+    assert rows[0]["specimensourcedescription"] == "Any tumour type"
+    assert rows[1]["tumour_type"] == "0|Any"
+    assert rows[1]["specimensourcedescription"] == ""
+    assert rows[2]["tumour_type"] == "999"
+    assert rows[2]["specimensourcedescription"] == "Original desc"
 
 
 def test_download_pool_tracker_xlsx_generates_missing_file_on_demand(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
