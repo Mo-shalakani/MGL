@@ -98,11 +98,15 @@ class Settings:
     # The app will invoke this over SSH with: python3 <REMOTE_SCRIPT_PATH> <POOL_ID> <PIPELINE_TYPE>
     remote_script_path: str = os.getenv(
         "REMOTE_SCRIPT_PATH",
-        "/mnt/sulley/other/4.testing/ljohnson04/Pipeline_wrapper/run_pipeline_wrapper.py",
+        "/mnt/software/5.git_repos/MGL_wrappers/run_pipeline_wrapper.py",
     )
     # Python interpreter to use on the remote host when invoking the wrapper
     remote_python_cmd: str = os.getenv("REMOTE_PYTHON", "python3")
     # Path to the technical reports script on the remote host (host system with Apptainer)      
+    remote_tech_reports_script: str = os.getenv(
+        "REMOTE_TECH_REPORTS_SCRIPT_PATH",
+        "",
+    )
 
 
     # Optional: a distinct SSH host specifically for running the tech reports script
@@ -118,6 +122,26 @@ class Settings:
         "REMOTE_WEBSERVER_TECH_REPORTS_SCRIPT_PATH",
         "",
     )
+
+    # Technical sample transfer (remote SSH wrapper around sbatch)
+    # Teaching note:
+    # - MarsGenLab derives the origin split from technical sample vpannels.
+    # - Each origin writes into its own configured remote root, with the pool
+    #   code appended as a final directory component by the caller.
+    tech_transfer_enabled: bool = os.getenv("TECH_TRANSFER_ENABLED", "false").lower() == "true"
+    tech_transfer_host: str = os.getenv("TECH_TRANSFER_SSH_HOST", "")
+    tech_transfer_port: int = int(os.getenv("TECH_TRANSFER_SSH_PORT", "22"))
+    tech_transfer_user: str = os.getenv("TECH_TRANSFER_SSH_USER", "")
+    tech_transfer_password: str = os.getenv("TECH_TRANSFER_SSH_PASSWORD", "")
+    tech_transfer_python_cmd: str = os.getenv("TECH_TRANSFER_PYTHON", "python3")
+    tech_transfer_script_path: str = os.getenv("TECH_TRANSFER_SCRIPT_PATH", "")
+    tech_transfer_gosh_remote_dir: str = os.getenv("TECH_TRANSFER_GOSH_REMOTE_DIR", "")
+    tech_transfer_barts_remote_dir: str = os.getenv("TECH_TRANSFER_BARTS_REMOTE_DIR", "")
+    tech_transfer_gosh_command: str = os.getenv("TECH_TRANSFER_GOSH_COMMAND", "")
+    tech_transfer_barts_command: str = os.getenv("TECH_TRANSFER_BARTS_COMMAND", "")
+    tech_transfer_ack_suffix: str = os.getenv("TECH_TRANSFER_ACK_SUFFIX", ".status.txt")
+    tech_transfer_poll_interval_seconds: int = int(os.getenv("TECH_TRANSFER_POLL_INTERVAL_SECONDS", "10"))
+    tech_transfer_poll_timeout_seconds: int = int(os.getenv("TECH_TRANSFER_POLL_TIMEOUT_SECONDS", "300"))
 
     # Pipeline completion watcher (remote SLURM queue)
     # Teaching note: checks the remote queue for jobs matching a pattern and

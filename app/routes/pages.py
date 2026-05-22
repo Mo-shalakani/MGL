@@ -22,6 +22,10 @@ from ..services.mcodes_resolver import (
     normalize_uploaded_any_tumour_type,
 )
 from ..services.sample_classification import is_technical_sample
+from ..services.technical_transfer import (
+    TechnicalTransferError,
+    submit_pool_transfers,
+)
 from ..services.vpanel_genelist_export import export_pool_vpanel_genelists
 from ..vpanel_labels import (
     canonical_allowed_panel_label_versioned,
@@ -2050,6 +2054,85 @@ def _run_generate_tech_reports_task(
         tdb.close()
 
 
+def _run_pool_technical_transfer_task(
+    *,
+    pool_id: int,
+    pool_code: str,
+    user_id: int | None,
+    dry_run: bool = False,
+) -> None:
+    """Submit remote technical transfer jobs grouped by origin."""
+    from ..db import SessionLocal
+
+    tdb = SessionLocal()
+    try:
+        settings = get_settings()
+        start_det = _json.dumps(
+            {
+                "action": "tech_transfer_start",
+                "pool_code": pool_code,
+                "dry_run": bool(dry_run),
+                "host": settings.tech_transfer_host,
+            }
+        )
+        tdb.execute(
+            text(
+                "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                "VALUES (:uid, 'pool', :pid, 'tech_transfer_start', CAST(:det AS jsonb))"
+            ),
+            {"uid": user_id, "pid": pool_id, "det": start_det},
+        )
+        tdb.commit()
+
+        try:
+            results = submit_pool_transfers(
+                tdb,
+                pool_id=pool_id,
+                pool_code=pool_code,
+                dry_run=dry_run,
+            )
+            payload = [
+                {
+                    "origin": res.origin,
+                    "sample_ids": res.sample_ids,
+                    "work_dir": res.work_dir,
+                    "command": res.command,
+                    "remote_result": res.remote_result,
+                }
+                for res in results
+            ]
+            det = _json.dumps(
+                {
+                    "action": "tech_transfer_result",
+                    "pool_code": pool_code,
+                    "dry_run": bool(dry_run),
+                    "results": payload,
+                }
+            )
+            action = "tech_transfer_result"
+        except TechnicalTransferError as exc:
+            det = _json.dumps(
+                {
+                    "action": "tech_transfer_failed",
+                    "pool_code": pool_code,
+                    "dry_run": bool(dry_run),
+                    "error": str(exc),
+                }
+            )
+            action = "tech_transfer_failed"
+
+        tdb.execute(
+            text(
+                "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                "VALUES (:uid, 'pool', :pid, :action, CAST(:det AS jsonb))"
+            ),
+            {"uid": user_id, "pid": pool_id, "action": action, "det": det},
+        )
+        tdb.commit()
+    finally:
+        tdb.close()
+
+
 @router.post("/pools/{pool_id}/process")
 def process_pool(
     pool_id: int,
@@ -2110,6 +2193,13 @@ def process_pool(
 
     def _run_generate_tech_reports(pool_id: int, pool_code: str, user_id: int | None) -> None:
         _run_generate_tech_reports_task(
+            pool_id=pool_id,
+            pool_code=pool_code,
+            user_id=user_id,
+        )
+
+    def _run_pool_technical_transfer(pool_id: int, pool_code: str, user_id: int | None) -> None:
+        _run_pool_technical_transfer_task(
             pool_id=pool_id,
             pool_code=pool_code,
             user_id=user_id,
@@ -2181,6 +2271,12 @@ def process_pool(
             pass
 
     if background_tasks is not None:
+        try:
+            settings = get_settings()
+            if settings.tech_transfer_enabled and pl == "somatic":
+                background_tasks.add_task(_run_pool_technical_transfer, pool_id, pool_code, user.get("id"))
+        except Exception:
+            pass
         if pl == "somatic":
             background_tasks.add_task(_run_generate_tech_reports, pool_id, pool_code, user.get("id"))
             # Optionally also send to external Reporter API
