@@ -114,6 +114,33 @@ def test_apply_mcodes_overrides_tumour_type_from_pcgrcode(monkeypatch) -> None:
     assert seen_params.get("molecular_sample_id") == "25SP-070M0180"
 
 
+def test_apply_mcodes_accepts_single_json_object_payload(monkeypatch) -> None:
+    rows = [{"samp_id": "26SP-142M0114", "tumour_type": "from-sheet", "__line_number": 7}]
+    db = _FakeDB([
+        {"specimen_source_description": "Endometrium", "pcgrcode": "29|Uterus"},
+    ])
+
+    def _fake_post(*_args, **_kwargs):
+        return _Resp(payload={"token": "abc"})
+
+    seen_params = {}
+
+    def _fake_get(*_args, **_kwargs):
+        seen_params.update(_kwargs.get("params") or {})
+        return _Resp(payload={"tumourtype": "Endometrium", "molecular_sample_id": "26SP-142M0114"})
+
+    monkeypatch.setattr(mcodes_resolver.requests, "post", _fake_post)
+    monkeypatch.setattr(mcodes_resolver.requests, "get", _fake_get)
+
+    summary = mcodes_resolver.apply_mcodes_tumourtype_overrides(rows, db, "Germline", settings=_settings())
+
+    assert summary.failed == 0
+    assert summary.mapped == 1
+    assert rows[0]["tumour_type"] == "29|Uterus"
+    assert rows[0]["specimensourcedescription"] == "Endometrium"
+    assert seen_params.get("molecular_sample_id") == "26SP-142M0114"
+
+
 def test_apply_mcodes_fails_when_sample_missing(monkeypatch) -> None:
     rows = [{"samp_id": "26SP-013M0005", "__line_number": 12}]
     db = _FakeDB([
