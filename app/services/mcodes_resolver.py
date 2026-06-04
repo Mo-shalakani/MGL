@@ -142,6 +142,21 @@ def _build_specimen_source_map(db: Session) -> dict[str, tuple[str, str]]:
     return out
 
 
+def _normalize_mcodes_payload(payload: Any) -> list[dict[str, Any]]:
+    """Return a uniform list view over Reporter mcodes responses.
+
+    Teaching note:
+    - Some deployments return a single object for one match.
+    - Others return a JSON array of objects.
+    - Normalizing here keeps the rest of the resolver simple and testable.
+    """
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if isinstance(payload, dict):
+        return [payload]
+    return []
+
+
 def apply_mcodes_tumourtype_overrides(
     rows: list[dict[str, Any]],
     db: Session,
@@ -249,14 +264,15 @@ def apply_mcodes_tumourtype_overrides(
             summary.errors.append(McodesLookupError(line=line_no, sample_id=sample_id, reason=msg))
             continue
 
-        if not isinstance(payload, list) or not payload:
+        records = _normalize_mcodes_payload(payload)
+        if not records:
             msg = "Sample not present in mcodes"
             cache[lookup_sample_id] = (False, msg)
             summary.failed += 1
             summary.errors.append(McodesLookupError(line=line_no, sample_id=sample_id, reason=msg))
             continue
 
-        first = payload[0] if isinstance(payload[0], dict) else {}
+        first = records[0]
         raw_tumourtype = str(first.get("tumourtype") or "").strip()
         if not raw_tumourtype:
             msg = "sample-mcodes response missing tumourtype"
