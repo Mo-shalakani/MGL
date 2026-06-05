@@ -113,6 +113,11 @@ def remote_exec(cmd: str) -> dict:
         err = stderr.read().decode("utf-8", errors="replace").strip()
         code = stdout.channel.recv_exit_status()
         return {"ok": True, "code": code, "stdout": out, "stderr": err}
+    except Exception as e:
+        # Teaching note:
+        # Paramiko exceptions raised after connection setup can be message-less.
+        # Wrap them so callers never have to log an empty "exception: ".
+        raise RemoteSubmitError(f"SSH execution failed: {e.__class__.__name__}: {e}")
     finally:
         ssh.close()
 
@@ -148,5 +153,8 @@ def remote_exec_on(host: str, port: int, user: str, password: str, cmd: str) -> 
         err = stderr.read().decode("utf-8", errors="replace").strip()
         code = stdout.channel.recv_exit_status()
         return {"ok": True, "code": code, "stdout": out, "stderr": err}
+    except Exception as e:
+        # See remote_exec() above for why we normalize these errors.
+        raise RemoteSubmitError(f"SSH execution failed: {e.__class__.__name__}: {e}")
     finally:
         ssh.close()
