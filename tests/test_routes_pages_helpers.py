@@ -516,6 +516,32 @@ def test_rerun_sample_report_queues_background_task(tmp_path: Path, monkeypatch:
     assert db.commit_calls == 1
 
 
+def test_remote_exec_on_wraps_message_less_execution_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import remote_runner
+
+    class _FakeSSHClient:
+        def set_missing_host_key_policy(self, policy) -> None:
+            pass
+
+        def connect(self, **kwargs) -> None:
+            return None
+
+        def exec_command(self, cmd, timeout=None):
+            raise RuntimeError()
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(remote_runner, "get_settings", lambda: SimpleNamespace(remote_connect_timeout_seconds=1, remote_command_timeout_seconds=1))
+    monkeypatch.setattr(remote_runner.paramiko, "SSHClient", _FakeSSHClient, raising=False)
+    monkeypatch.setattr(remote_runner.paramiko, "AutoAddPolicy", lambda: object(), raising=False)
+
+    with pytest.raises(remote_runner.RemoteSubmitError) as excinfo:
+        remote_runner.remote_exec_on("example.org", 22, "user", "pw", "echo hi")
+
+    assert "SSH execution failed: RuntimeError" in str(excinfo.value)
+
+
 def test_build_proc_status_from_audits_keeps_latest_per_sample() -> None:
     audits = [
         {

@@ -2025,7 +2025,9 @@ def _run_generate_tech_reports_task(
             err = f"ssh_error: {e}"
         except Exception as e:
             rc = 1
-            err = f"exception: {e}"
+            # Keep the exception type in the audit row so a message-less failure
+            # still leaves a useful breadcrumb for operators.
+            err = f"exception: {e.__class__.__name__}: {e}"
 
         done_det = _json.dumps(
             {
