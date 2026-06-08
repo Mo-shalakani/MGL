@@ -118,8 +118,12 @@ def export_pool_vpanel_genelists(
     report_output_dir = (
         Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / str(pool_code) / "vPanels"
     )
+    ##add extra here to make ./Reports/
+    reporting_output_dir = Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / str(pool_code) / "Reports"
+
     analysis_output_dir.mkdir(parents=True, exist_ok=True)
     report_output_dir.mkdir(parents=True, exist_ok=True)
+    reporting_output_dir.mkdir(parents=True, exist_ok=True)
     _remove_existing_genelist_files(analysis_output_dir)
     _remove_existing_genelist_files(report_output_dir)
 
