@@ -148,6 +148,54 @@ def update_pool_status(
             text("UPDATE mdx.pools SET status = CAST(:s AS mdx.pool_status) WHERE id=:pid"),
             {"s": new_status, "pid": pool_id},
         )
+        # Generate genelist files before submitting the downstream pipeline job.
+        # This keeps the analysis/report copies in sync with the latest sample-
+        # level vpanel assignments and avoids launching a pipeline with stale
+        # genelist artifacts already on disk.
+        try:
+            genelist_export = export_pool_vpanel_genelists(db, pool_id, pool_code)
+            det = _json_dumps(
+                {
+                    "action": "genelist_export",
+                    "pool_code": pool_code,
+                    "context": "status_transition",
+                    "output_dir": str(genelist_export.analysis_output_dir),
+                    "mirror_output_dir": str(genelist_export.report_output_dir),
+                    "count": genelist_export.count,
+                    "files_written": genelist_export.files_written,
+                    "failed_count": genelist_export.failed_count,
+                    "failures": genelist_export.failures[:20],
+                }
+            )
+            db.execute(
+                text(
+                    "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                    "VALUES (NULL, 'pool', :pid, 'genelist_export', CAST(:det AS jsonb))"
+                ),
+                {"pid": pool_id, "det": det},
+            )
+        except Exception as _e:
+            # Don't fail status update on IO errors; write a failure audit
+            try:
+                det = _json_dumps(
+                    {
+                        "action": "genelist_export",
+                        "pool_code": pool_code,
+                        "context": "status_transition",
+                        "ok": False,
+                        "error": str(_e),
+                    }
+                )
+                db.execute(
+                    text(
+                        "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
+                        "VALUES (NULL, 'pool', :pid, 'genelist_export', CAST(:det AS jsonb))"
+                    ),
+                    {"pid": pool_id, "det": det},
+                )
+            except Exception:
+                pass
+
         # If transitioning sequencing -> pipeline, attempt remote submission
         if current == "sequencing" and new_status == "pipeline":
             try:
@@ -165,53 +213,6 @@ def update_pool_status(
                 remote_submission_raw = {"ok": False, "error": str(e)}
 
             remote_submission = _compact_remote_submission(pool_code, remote_submission_raw)
-
-            # Generate genelist files for the pool before the downstream import
-            # step starts. This mirrors the UI-triggered processing flow and keeps
-            # the analysis/report copies in sync.
-            try:
-                genelist_export = export_pool_vpanel_genelists(db, pool_id, pool_code)
-                det = _json_dumps(
-                    {
-                        "action": "genelist_export",
-                        "pool_code": pool_code,
-                        "context": "status_transition",
-                        "output_dir": str(genelist_export.analysis_output_dir),
-                        "mirror_output_dir": str(genelist_export.report_output_dir),
-                        "count": genelist_export.count,
-                        "files_written": genelist_export.files_written,
-                        "failed_count": genelist_export.failed_count,
-                        "failures": genelist_export.failures[:20],
-                    }
-                )
-                db.execute(
-                    text(
-                        "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
-                        "VALUES (NULL, 'pool', :pid, 'genelist_export', CAST(:det AS jsonb))"
-                    ),
-                    {"pid": pool_id, "det": det},
-                )
-            except Exception as _e:
-                # Don't fail status update on IO errors; write a failure audit
-                try:
-                    det = _json_dumps(
-                        {
-                            "action": "genelist_export",
-                            "pool_code": pool_code,
-                            "context": "status_transition",
-                            "ok": False,
-                            "error": str(_e),
-                        }
-                    )
-                    db.execute(
-                        text(
-                            "INSERT INTO mdx.audit_logs (user_id, entity_type, entity_id, action, details) "
-                            "VALUES (NULL, 'pool', :pid, 'genelist_export', CAST(:det AS jsonb))"
-                        ),
-                        {"pid": pool_id, "det": det},
-                    )
-                except Exception:
-                    pass
 
             # Persist a compact audit entry for pipeline submission.
             # Teaching note:

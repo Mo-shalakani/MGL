@@ -82,6 +82,25 @@ def _vpanel_export_label(row: dict[str, Any]) -> str:
     return preferred_vpanel_export_label(name, ver, label)
 
 
+def _remove_existing_genelist_files(output_dir: Path) -> int:
+    """Remove stale `.genelist` files before writing a fresh export.
+
+    Teaching note:
+    - We only remove files matching the export suffix, so any unrelated
+      artifacts in the same directory are preserved.
+    - This keeps re-runs deterministic when a pool is exported multiple times
+      after sample assignments have changed.
+    """
+    removed = 0
+    if not output_dir.exists():
+        return removed
+    for path in output_dir.glob("*.genelist"):
+        if path.is_file():
+            path.unlink()
+            removed += 1
+    return removed
+
+
 def export_pool_vpanel_genelists(
     db: Session,
     pool_id: int,
@@ -101,6 +120,8 @@ def export_pool_vpanel_genelists(
     )
     analysis_output_dir.mkdir(parents=True, exist_ok=True)
     report_output_dir.mkdir(parents=True, exist_ok=True)
+    _remove_existing_genelist_files(analysis_output_dir)
+    _remove_existing_genelist_files(report_output_dir)
 
     rows = db.execute(
         text(
