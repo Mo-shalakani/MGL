@@ -161,6 +161,7 @@ def update_pool_status(
                     "context": "status_transition",
                     "output_dir": str(genelist_export.analysis_output_dir),
                     "mirror_output_dir": str(genelist_export.report_output_dir),
+                    "reports_output_dir": str(genelist_export.reports_output_dir),
                     "count": genelist_export.count,
                     "files_written": genelist_export.files_written,
                     "failed_count": genelist_export.failed_count,

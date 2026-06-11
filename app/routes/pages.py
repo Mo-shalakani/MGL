@@ -2213,17 +2213,18 @@ def process_pool(
     try:
         genelist_export = export_pool_vpanel_genelists(db, pool_id, pool_code)
         det = _json.dumps(
-            {
-                "action": "genelist_export",
-                "pool_code": pool_code,
-                "context": "process_pool",
-                "output_dir": str(genelist_export.analysis_output_dir),
-                "mirror_output_dir": str(genelist_export.report_output_dir),
-                "count": genelist_export.count,
-                "files_written": genelist_export.files_written,
-                "failed_count": genelist_export.failed_count,
-                "failures": genelist_export.failures[:20],
-            }
+                {
+                    "action": "genelist_export",
+                    "pool_code": pool_code,
+                    "context": "process_pool",
+                    "output_dir": str(genelist_export.analysis_output_dir),
+                    "mirror_output_dir": str(genelist_export.report_output_dir),
+                    "reports_output_dir": str(genelist_export.reports_output_dir),
+                    "count": genelist_export.count,
+                    "files_written": genelist_export.files_written,
+                    "failed_count": genelist_export.failed_count,
+                    "failures": genelist_export.failures[:20],
+                }
         )
         db.execute(
             text(
