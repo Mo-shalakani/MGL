@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 # MarsGenLab application image (FastAPI + Uvicorn)
 # Teaching note:
 # - Keep the image minimal but friendly to build native wheels if needed.
@@ -12,9 +11,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # System packages (lean). Many wheels exist for our deps; keep this minimal.
-# Use host networking for apt because this environment resolves DNS through a
-# host-local resolver that is not reachable from the default build network.
-RUN --network=host apt-get update \
+# System packages (lean). Many wheels exist for our deps; keep this minimal.
+RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        build-essential \
        libffi-dev \
