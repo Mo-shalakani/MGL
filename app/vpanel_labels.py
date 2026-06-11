@@ -140,6 +140,18 @@ def canonical_target_bed_base(raw: str | None) -> Optional[str]:
     return None
 
 
+def is_unversioned_somatic_bed(raw: str | None) -> bool:
+    """Return True when a somatic bed token is missing its version suffix.
+
+    Teaching note:
+    - This helper is intentionally narrower than `canonical_target_bed_base()`.
+    - We use it only for validation so versioned lookups remain unchanged.
+    """
+    if not raw:
+        return False
+    return (raw.strip().lower() in {"rmh200solid", "haemonc"})
+
+
 def resolve_vpanel_reference(raw: str | None) -> Optional[VPanelReference]:
     """Resolve a free-text vpanel reference into canonical name/version."""
     if not raw:

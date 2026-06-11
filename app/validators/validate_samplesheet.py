@@ -11,6 +11,7 @@ import re
 from ..vpanel_labels import (
     base_from_allowed_panel_label,
     canonical_target_bed_base,
+    is_unversioned_somatic_bed,
     resolve_vpanel_reference,
     version_lookup_candidates,
 )
@@ -194,7 +195,9 @@ class SamplesheetValidator:
         if bed_lc == "wgs":
             # WGS is allowed as a free-form special and should not be enforced against allowed_panels
             bed_canon = "WGS"
-        if bed_canon:
+        if is_unversioned_somatic_bed(bed_raw):
+            errors.append("target_bed_version_required")
+        elif bed_canon:
             # Skip enforcement if vpanel itself is one of the special labels (exception)
             is_special_vp = vpanel_val.lower() in ("rmh200", "rmh200solid", "haemonc", "wgs")
             # If target_bed is WGS, do not enforce allowed_panels regardless of vpanel

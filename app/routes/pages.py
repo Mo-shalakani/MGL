@@ -32,6 +32,7 @@ from ..vpanel_labels import (
     parse_allowed_panel_label,
     base_from_allowed_panel_label,
     canonical_target_bed_base,
+    is_unversioned_somatic_bed,
     resolve_vpanel_reference,
     version_lookup_candidates,
 )
@@ -3272,6 +3273,7 @@ async def upload_samplesheet_root(
             "vpanel": "vpanel is required and cannot be blank",
             "vpanel_not_found": "vpanel is not recognized in configured virtual panels",
             "target_bed_not_allowed": "target_bed is not allowed for the selected vpanel",
+            "target_bed_version_required": "target_bed must include a version (for example RMH200Solidv3 or Haemoncv3.1)",
         }
         return emap.get(err, err)
     # Somatic-specific bedfile guard:
@@ -3291,6 +3293,8 @@ async def upload_samplesheet_root(
         if is_cfdna_upload and not (rr.get("vpanel") or "").strip():
             errs = [e for e in errs if e not in {"vpanel", "vpanel_not_found", "target_bed_not_allowed"}]
         if is_somatic_upload:
+            if is_unversioned_somatic_bed(rr.get("target_bed")):
+                errs.append("target_bed_version_required")
             bed_val = canonical_target_bed_base(rr.get("target_bed"))
             if bed_val not in somatic_allowed_beds:
                 # Keep wording explicit for UI and operators triaging uploads.

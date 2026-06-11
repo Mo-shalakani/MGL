@@ -6,6 +6,7 @@ from app.vpanel_labels import (
     canonical_allowed_panel_label,
     canonical_allowed_panel_label_versioned,
     canonical_target_bed_base,
+    is_unversioned_somatic_bed,
     parse_allowed_panel_label,
     preferred_vpanel_export_label,
     resolve_vpanel_reference,
@@ -62,6 +63,14 @@ def test_canonical_target_bed_base_supports_alias_and_standard_values() -> None:
     assert canonical_target_bed_base("Haemonc") == "Haemonc"
     assert canonical_target_bed_base("GaleasHereditary") == "GaleasHereditary"
     assert canonical_target_bed_base("random bed") is None
+
+
+def test_is_unversioned_somatic_bed_requires_version_suffix() -> None:
+    assert is_unversioned_somatic_bed("RMH200Solid") is True
+    assert is_unversioned_somatic_bed("Haemonc") is True
+    assert is_unversioned_somatic_bed("RMH200Solidv3") is False
+    assert is_unversioned_somatic_bed("Haemoncv3.1") is False
+    assert is_unversioned_somatic_bed("WGS") is False
 
 
 def test_resolve_vpanel_reference_alias_generic_and_unversioned() -> None:
