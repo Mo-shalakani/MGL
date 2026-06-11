@@ -26,6 +26,22 @@ docker compose -f docker-compose.local.yml exec app python -m scripts.init_db
 docker compose -f docker-compose.local.yml exec app python -m scripts.init_db
 ```
 
+### Dev Setup With Isolated DB Storage
+- If you want development data isolated from the shared repo path, use the test compose file:
+```bash
+docker compose -f docker-compose.test.yml up -d --build
+```
+- This keeps Postgres data in a Docker named volume instead of `./docker/db/data`, so the DB no longer depends on the checkout directory.
+- App URL: `http://localhost:8000/login`
+- Initialize database schema + seed reference tables:
+```bash
+docker compose -f docker-compose.test.yml exec app python -m scripts.init_db
+```
+- If you ever want to wipe just the dev DB, remove the named volume:
+```bash
+docker volume rm marsgenlab_test_pgdata
+```
+
 ### Production Setup
 - Prepare env file:
 ```bash

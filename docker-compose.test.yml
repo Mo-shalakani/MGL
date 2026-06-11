@@ -1,6 +1,5 @@
 services:
   db:
-    # Reuse the same db service definition as base compose
     build:
       context: .
       dockerfile: docker/db/Dockerfile
@@ -10,7 +9,8 @@ services:
       POSTGRES_DB: mdx
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
-      - ./docker/db/data:/var/lib/postgresql/data
+      # Test/dev uses a Docker-managed volume so PGDATA stays off the shared repo path.
+      - marsgenlab_test_pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "mdx"]
       interval: 5s
@@ -24,6 +24,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      network: host
     user: "17656:17657"
     env_file:
       - docker/app.env.test
@@ -50,3 +51,6 @@ services:
       "--workers","3",
       "--timeout","360"
     ]
+
+volumes:
+  marsgenlab_test_pgdata:

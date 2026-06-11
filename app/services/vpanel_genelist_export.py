@@ -36,6 +36,7 @@ class VPanelGenelistExportSummary:
     pool_code: str
     analysis_output_dir: Path
     report_output_dir: Path
+    reports_output_dir: Path
     rows: list[VPanelGenelistFileResult]
 
     @property
@@ -101,6 +102,21 @@ def _remove_existing_genelist_files(output_dir: Path) -> int:
     return removed
 
 
+def _write_genelist_copy(target_path: Path, genes: list[Any]) -> None:
+    """Write one genelist file.
+
+    Teaching note:
+    - We keep the file body intentionally simple: one gene symbol per line.
+    - The helper is shared by all mirror locations so the content stays identical
+      everywhere the downstream workflow expects to read it.
+    """
+    with target_path.open("w", encoding="utf-8") as fh:
+        for gene in genes:
+            gene_txt = str(gene).strip()
+            if gene_txt:
+                fh.write(gene_txt + "\n")
+
+
 def export_pool_vpanel_genelists(
     db: Session,
     pool_id: int,
@@ -118,14 +134,19 @@ def export_pool_vpanel_genelists(
     report_output_dir = (
         Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / str(pool_code) / "vPanels"
     )
-    ##add extra here to make ./Reports/
-    reporting_output_dir = Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / str(pool_code) / "Reports"
+    # Mirror the same export payload into the broader report tree as well.
+    # Some local workflows consume the vPanels mirror, while others expect the
+    # shared Reports directory to contain the same artifacts.
+    reports_output_dir = (
+        Path(settings.report_formatter_root.rstrip("/")) / "001.reports" / str(pool_code) / "Reports"
+    )
 
     analysis_output_dir.mkdir(parents=True, exist_ok=True)
     report_output_dir.mkdir(parents=True, exist_ok=True)
-    reporting_output_dir.mkdir(parents=True, exist_ok=True)
+    reports_output_dir.mkdir(parents=True, exist_ok=True)
     _remove_existing_genelist_files(analysis_output_dir)
     _remove_existing_genelist_files(report_output_dir)
+    _remove_existing_genelist_files(reports_output_dir)
 
     rows = db.execute(
         text(
@@ -155,15 +176,16 @@ def export_pool_vpanel_genelists(
 
         analysis_path = analysis_output_dir / f"{sample_id}.{vlabel}.genelist"
         report_path = report_output_dir / f"{sample_id}.{vlabel}.genelist"
+        reports_path = reports_output_dir / f"{sample_id}.{vlabel}.genelist"
 
         errors: list[str] = []
-        for target_name, target_path in (("analysis", analysis_path), ("reports", report_path)):
+        for target_name, target_path in (
+            ("analysis", analysis_path),
+            ("reports-mirror", report_path),
+            ("reports-tree", reports_path),
+        ):
             try:
-                with target_path.open("w", encoding="utf-8") as fh:
-                    for gene in genes:
-                        gene_txt = str(gene).strip()
-                        if gene_txt:
-                            fh.write(gene_txt + "\n")
+                _write_genelist_copy(target_path, genes)
             except Exception as exc:
                 errors.append(f"{target_name}:{exc}")
 
@@ -181,5 +203,6 @@ def export_pool_vpanel_genelists(
         pool_code=str(pool_code),
         analysis_output_dir=analysis_output_dir,
         report_output_dir=report_output_dir,
+        reports_output_dir=reports_output_dir,
         rows=results,
     )

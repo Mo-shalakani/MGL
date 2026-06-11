@@ -11,6 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # System packages (lean). Many wheels exist for our deps; keep this minimal.
+# System packages (lean). Many wheels exist for our deps; keep this minimal.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        build-essential \

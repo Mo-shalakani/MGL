@@ -607,6 +607,36 @@ body {
 
 /* Pool page: header actions should read as a "toolbar", not a second headline. */
 .md-card--pool .md-card__actions { gap: 8px; justify-content: flex-end; }
+.pool-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 8px 0 12px;
+}
+.pool-hero-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, var(--md-outline) 18%, transparent);
+  background: color-mix(in srgb, var(--md-bg) 70%, transparent);
+  box-shadow: var(--e1);
+}
+.pool-hero-chip__label {
+  color: var(--md-on-surface-variant);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+.pool-hero-chip__value {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.25rem;
+  font-size: 13px;
+  line-height: 1.25;
+}
 
 /* Global link styles (override default purple visited) */
 a { color: var(--md-primary); text-decoration: none; }

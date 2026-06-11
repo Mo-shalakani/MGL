@@ -32,6 +32,8 @@ from ..vpanel_labels import (
     parse_allowed_panel_label,
     base_from_allowed_panel_label,
     canonical_target_bed_base,
+    is_somatic_wgs_override_row,
+    is_unversioned_somatic_bed,
     resolve_vpanel_reference,
     version_lookup_candidates,
 )
@@ -2213,17 +2215,18 @@ def process_pool(
     try:
         genelist_export = export_pool_vpanel_genelists(db, pool_id, pool_code)
         det = _json.dumps(
-            {
-                "action": "genelist_export",
-                "pool_code": pool_code,
-                "context": "process_pool",
-                "output_dir": str(genelist_export.analysis_output_dir),
-                "mirror_output_dir": str(genelist_export.report_output_dir),
-                "count": genelist_export.count,
-                "files_written": genelist_export.files_written,
-                "failed_count": genelist_export.failed_count,
-                "failures": genelist_export.failures[:20],
-            }
+                {
+                    "action": "genelist_export",
+                    "pool_code": pool_code,
+                    "context": "process_pool",
+                    "output_dir": str(genelist_export.analysis_output_dir),
+                    "mirror_output_dir": str(genelist_export.report_output_dir),
+                    "reports_output_dir": str(genelist_export.reports_output_dir),
+                    "count": genelist_export.count,
+                    "files_written": genelist_export.files_written,
+                    "failed_count": genelist_export.failed_count,
+                    "failures": genelist_export.failures[:20],
+                }
         )
         db.execute(
             text(
@@ -3271,6 +3274,7 @@ async def upload_samplesheet_root(
             "vpanel": "vpanel is required and cannot be blank",
             "vpanel_not_found": "vpanel is not recognized in configured virtual panels",
             "target_bed_not_allowed": "target_bed is not allowed for the selected vpanel",
+            "target_bed_version_required": "target_bed must include a version (for example RMH200Solidv3 or Haemoncv3)",
         }
         return emap.get(err, err)
     # Somatic-specific bedfile guard:
@@ -3290,10 +3294,15 @@ async def upload_samplesheet_root(
         if is_cfdna_upload and not (rr.get("vpanel") or "").strip():
             errs = [e for e in errs if e not in {"vpanel", "vpanel_not_found", "target_bed_not_allowed"}]
         if is_somatic_upload:
-            bed_val = canonical_target_bed_base(rr.get("target_bed"))
-            if bed_val not in somatic_allowed_beds:
-                # Keep wording explicit for UI and operators triaging uploads.
-                error_lines.append(f"Not somatic bedfile row {i}")
+            if is_somatic_wgs_override_row(rr.get("seq_type"), rr.get("target_bed"), rr.get("vpanel")):
+                errs = [e for e in errs if e != "target_bed_version_required"]
+            elif is_unversioned_somatic_bed(rr.get("target_bed")):
+                errs.append("target_bed_version_required")
+            else:
+                bed_val = canonical_target_bed_base(rr.get("target_bed"))
+                if bed_val not in somatic_allowed_beds:
+                    # Keep wording explicit for UI and operators triaging uploads.
+                    error_lines.append(f"Not somatic bedfile row {i}")
         if errs:
             error_lines.append(f"Line {i}: {', '.join(_friendly_validator_error(e) for e in errs)}")
 
@@ -3758,10 +3767,15 @@ async def upload_samplesheet_root(
             exists = db.execute(text("SELECT 1 FROM mdx.samples WHERE run_id=:run AND ngs_sample_name=:ngs LIMIT 1"), {"run": rid, "ngs": ngs}).first()
             if exists:
                 continue
+            is_wgs_override = is_somatic_upload and is_somatic_wgs_override_row(
+                r.get("seq_type"),
+                r.get("target_bed"),
+                r.get("vpanel"),
+            )
             # Resolve vpanel_id from provided vpanel string using target_bed panel context.
             vpanel_id_val = None
             vpanel_vaf_val = None
-            if vpanel_raw:
+            if vpanel_raw and not is_wgs_override:
                 ref = resolve_vpanel_reference(vpanel_raw)
                 base = (ref.name if ref else vpanel_raw).strip()
                 ver = (ref.version if ref else None)
@@ -3834,6 +3848,8 @@ async def upload_samplesheet_root(
             lanes_for_sample = sorted(lane_values_by_sample.get(_sample_key(r), set()))
             md["lane_specific"] = bool(lane_column_seen and len(lanes_for_sample) > 0)
             md["lanes"] = lanes_for_sample
+            if is_wgs_override:
+                md["workflow_override"] = "WGS"
 
             db.execute(
                 text(

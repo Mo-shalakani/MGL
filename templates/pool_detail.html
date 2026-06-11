@@ -42,6 +42,25 @@
   {% endset %}
 
   {% call mdui.md_card(title=pool_title, subtitle=pool_sub, classes="md-card--hero md-card--pool", header_actions_html=header_actions_html) %}
+      <div class="pool-hero-meta" aria-label="Pool summary">
+        <span class="pool-hero-chip">
+          <span class="pool-hero-chip__label">Status</span>
+          <span class="pool-hero-chip__value">{{ ui.status_badge(pool.status) }}</span>
+        </span>
+        <span class="pool-hero-chip">
+          <span class="pool-hero-chip__label">Pipeline</span>
+          <span class="pool-hero-chip__value mono">{{ pool.pipeline or '—' }}</span>
+        </span>
+        <span class="pool-hero-chip">
+          <span class="pool-hero-chip__label">Samples</span>
+          <span class="pool-hero-chip__value">{{ samples|length }}</span>
+        </span>
+        <span class="pool-hero-chip">
+          <span class="pool-hero-chip__label">Run folder</span>
+          <span class="pool-hero-chip__value mono">{{ pool.run_folder_id or '—' }}</span>
+        </span>
+      </div>
+
       <div class="muted" style="margin-top:4px; font-size: 0.95em;">
         Status: {{ ui.status_badge(pool.status) }}
         <span style="margin-left:10px;">Pipeline: <span class="mono">{{ pool.pipeline or '—' }}</span></span>
