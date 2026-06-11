@@ -3273,7 +3273,7 @@ async def upload_samplesheet_root(
             "vpanel": "vpanel is required and cannot be blank",
             "vpanel_not_found": "vpanel is not recognized in configured virtual panels",
             "target_bed_not_allowed": "target_bed is not allowed for the selected vpanel",
-            "target_bed_version_required": "target_bed must include a version (for example RMH200Solidv3 or Haemoncv3.1)",
+            "target_bed_version_required": "target_bed must include a version (for example RMH200Solidv3 or Haemoncv3)",
         }
         return emap.get(err, err)
     # Somatic-specific bedfile guard:
