@@ -32,6 +32,7 @@ from ..vpanel_labels import (
     parse_allowed_panel_label,
     base_from_allowed_panel_label,
     canonical_target_bed_base,
+    is_somatic_wgs_override_row,
     is_unversioned_somatic_bed,
     resolve_vpanel_reference,
     version_lookup_candidates,
@@ -3293,12 +3294,15 @@ async def upload_samplesheet_root(
         if is_cfdna_upload and not (rr.get("vpanel") or "").strip():
             errs = [e for e in errs if e not in {"vpanel", "vpanel_not_found", "target_bed_not_allowed"}]
         if is_somatic_upload:
-            if is_unversioned_somatic_bed(rr.get("target_bed")):
+            if is_somatic_wgs_override_row(rr.get("seq_type"), rr.get("target_bed"), rr.get("vpanel")):
+                errs = [e for e in errs if e != "target_bed_version_required"]
+            elif is_unversioned_somatic_bed(rr.get("target_bed")):
                 errs.append("target_bed_version_required")
-            bed_val = canonical_target_bed_base(rr.get("target_bed"))
-            if bed_val not in somatic_allowed_beds:
-                # Keep wording explicit for UI and operators triaging uploads.
-                error_lines.append(f"Not somatic bedfile row {i}")
+            else:
+                bed_val = canonical_target_bed_base(rr.get("target_bed"))
+                if bed_val not in somatic_allowed_beds:
+                    # Keep wording explicit for UI and operators triaging uploads.
+                    error_lines.append(f"Not somatic bedfile row {i}")
         if errs:
             error_lines.append(f"Line {i}: {', '.join(_friendly_validator_error(e) for e in errs)}")
 
@@ -3763,10 +3767,15 @@ async def upload_samplesheet_root(
             exists = db.execute(text("SELECT 1 FROM mdx.samples WHERE run_id=:run AND ngs_sample_name=:ngs LIMIT 1"), {"run": rid, "ngs": ngs}).first()
             if exists:
                 continue
+            is_wgs_override = is_somatic_upload and is_somatic_wgs_override_row(
+                r.get("seq_type"),
+                r.get("target_bed"),
+                r.get("vpanel"),
+            )
             # Resolve vpanel_id from provided vpanel string using target_bed panel context.
             vpanel_id_val = None
             vpanel_vaf_val = None
-            if vpanel_raw:
+            if vpanel_raw and not is_wgs_override:
                 ref = resolve_vpanel_reference(vpanel_raw)
                 base = (ref.name if ref else vpanel_raw).strip()
                 ver = (ref.version if ref else None)
@@ -3839,6 +3848,8 @@ async def upload_samplesheet_root(
             lanes_for_sample = sorted(lane_values_by_sample.get(_sample_key(r), set()))
             md["lane_specific"] = bool(lane_column_seen and len(lanes_for_sample) > 0)
             md["lanes"] = lanes_for_sample
+            if is_wgs_override:
+                md["workflow_override"] = "WGS"
 
             db.execute(
                 text(

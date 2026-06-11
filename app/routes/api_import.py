@@ -13,7 +13,12 @@ from ..db import get_db
 from ..config import get_settings
 from ..security.api_key import require_api_key
 from ..services.sample_classification import is_technical_sample
-from ..vpanel_labels import canonical_target_bed_base, resolve_vpanel_reference, version_lookup_candidates
+from ..vpanel_labels import (
+    canonical_target_bed_base,
+    is_somatic_wgs_override_row,
+    resolve_vpanel_reference,
+    version_lookup_candidates,
+)
 from .api_multiqc import (
     json_dumps,
     _extract_import_info,
@@ -498,9 +503,10 @@ def import_samplesheet(
 
         # Resolve virtual panel VAF using target_bed panel context so legacy
         # samplesheet imports stay aligned with mdx.vpanels thresholds.
+        is_wgs_override = is_somatic_wgs_override_row(r.get("seq_type"), r.get("target_bed"), r.get("vpanel"))
         vpanel_vaf_val = None
         vpanel_id_val = None
-        if vpanel_raw:
+        if vpanel_raw and not is_wgs_override:
             ref = resolve_vpanel_reference(vpanel_raw)
             base = (ref.name if ref else vpanel_raw).strip()
             ver = (ref.version if ref else None)
@@ -555,6 +561,8 @@ def import_samplesheet(
                 desired_min_freq = float(mf_csv)
         except Exception:
             desired_min_freq = None
+        if is_wgs_override:
+            md["workflow_override"] = "WGS"
 
         db.execute(
             text(
@@ -1243,10 +1251,11 @@ def import_full(
             }
 
         # Resolve virtual panel VAF using target_bed panel context.
+        is_wgs_override = is_somatic_wgs_override_row(r.get("seq_type"), r.get("target_bed"), r.get("vpanel"))
         vpanel_raw = (r.get("vpanel") or "").strip()
         vpanel_vaf_val = None
         vpanel_id_val = None
-        if vpanel_raw:
+        if vpanel_raw and not is_wgs_override:
             ref = resolve_vpanel_reference(vpanel_raw)
             base = (ref.name if ref else vpanel_raw).strip()
             ver = (ref.version if ref else None)
@@ -1300,6 +1309,8 @@ def import_full(
                 desired_min_freq = float(mf_csv)
         except Exception:
             desired_min_freq = None
+        if is_wgs_override:
+            md["workflow_override"] = "WGS"
 
         db.execute(
             text(

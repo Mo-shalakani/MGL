@@ -7,6 +7,7 @@ from app.vpanel_labels import (
     canonical_allowed_panel_label_versioned,
     canonical_target_bed_base,
     is_unversioned_somatic_bed,
+    is_somatic_wgs_override_row,
     parse_allowed_panel_label,
     preferred_vpanel_export_label,
     resolve_vpanel_reference,
@@ -71,6 +72,14 @@ def test_is_unversioned_somatic_bed_requires_version_suffix() -> None:
     assert is_unversioned_somatic_bed("RMH200Solidv3") is False
     assert is_unversioned_somatic_bed("Haemoncv3.1") is False
     assert is_unversioned_somatic_bed("WGS") is False
+
+
+def test_is_somatic_wgs_override_row_is_strict() -> None:
+    assert is_somatic_wgs_override_row("lcwgs", "WGS", "WGS") is True
+    assert is_somatic_wgs_override_row("lcWGS", "wgs", "wgs") is True
+    assert is_somatic_wgs_override_row("capture", "WGS", "WGS") is False
+    assert is_somatic_wgs_override_row("lcwgs", "RMH200Solidv3", "WGS") is False
+    assert is_somatic_wgs_override_row("lcwgs", "WGS", "RMH200Solidv3") is False
 
 
 def test_resolve_vpanel_reference_alias_generic_and_unversioned() -> None:

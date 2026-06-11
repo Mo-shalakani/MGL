@@ -152,6 +152,23 @@ def is_unversioned_somatic_bed(raw: str | None) -> bool:
     return (raw.strip().lower() in {"rmh200solid", "haemonc"})
 
 
+def is_somatic_wgs_override_row(
+    seq_type: str | None,
+    target_bed: str | None,
+    vpanel: str | None,
+) -> bool:
+    """Return True for the lcWGS/WGS somatic override row shape.
+
+    Teaching note:
+    - This is intentionally strict: all three text fields must match the override.
+    - That keeps the exception isolated to the special somatic samplesheet rows.
+    """
+    seq = (seq_type or "").strip().lower()
+    bed = (target_bed or "").strip().upper()
+    vp = (vpanel or "").strip().upper()
+    return seq == "lcwgs" and bed == "WGS" and vp == "WGS"
+
+
 def resolve_vpanel_reference(raw: str | None) -> Optional[VPanelReference]:
     """Resolve a free-text vpanel reference into canonical name/version."""
     if not raw:
