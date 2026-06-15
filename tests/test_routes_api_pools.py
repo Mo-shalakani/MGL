@@ -11,6 +11,7 @@ if "paramiko" not in sys.modules:
     sys.modules["paramiko"] = SimpleNamespace()
 
 from app.routes import api_pools
+from app.security import api_key as api_key_auth
 from app.services import vpanel_genelist_export
 
 
@@ -81,6 +82,7 @@ def fixed_api_settings(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
         "get_settings",
         lambda: settings,
     )
+    monkeypatch.setattr(api_key_auth, "get_settings", lambda: settings)
     monkeypatch.setattr(vpanel_genelist_export, "get_settings", lambda: settings)
 
 
@@ -250,9 +252,16 @@ def test_update_pool_status_exports_vpanel_genelists_to_both_roots(tmp_path, mon
     assert result["ok"] is True
     assert db.commit_calls == 1
 
-    analysis_file = tmp_path / "analysis" / "Pool_1" / "vPanels" / "MS11.LegacyPanelv1.0.genelist"
-    report_file = tmp_path / "reports" / "001.reports" / "Pool_1" / "vPanels" / "MS11.LegacyPanelv1.0.genelist"
-    assert analysis_file.exists()
-    assert report_file.exists()
-    assert analysis_file.read_text(encoding="utf-8") == "BRCA1\nTP53\n"
-    assert report_file.read_text(encoding="utf-8") == "BRCA1\nTP53\n"
+    analysis_lower = tmp_path / "analysis" / "Pool_1" / "vPanels" / "MS11.LegacyPanelv1.0.genelist"
+    analysis_upper = tmp_path / "analysis" / "Pool_1" / "vPanels" / "MS11.LegacyPanelV1.0.genelist"
+    report_lower = tmp_path / "reports" / "001.reports" / "Pool_1" / "vPanels" / "MS11.LegacyPanelv1.0.genelist"
+    report_upper = tmp_path / "reports" / "001.reports" / "Pool_1" / "vPanels" / "MS11.LegacyPanelV1.0.genelist"
+
+    assert analysis_lower.exists()
+    assert analysis_upper.exists()
+    assert report_lower.exists()
+    assert report_upper.exists()
+    assert analysis_lower.read_text(encoding="utf-8") == "BRCA1\nTP53\n"
+    assert analysis_upper.read_text(encoding="utf-8") == "BRCA1\nTP53\n"
+    assert report_lower.read_text(encoding="utf-8") == "BRCA1\nTP53\n"
+    assert report_upper.read_text(encoding="utf-8") == "BRCA1\nTP53\n"

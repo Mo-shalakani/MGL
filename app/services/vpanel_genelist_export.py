@@ -83,6 +83,24 @@ def _vpanel_export_label(row: dict[str, Any]) -> str:
     return preferred_vpanel_export_label(name, ver, label)
 
 
+def _vpanel_export_label_variants(label: str) -> list[str]:
+    """Return filename-safe label variants for case-sensitive duplicate exports.
+
+    Teaching note:
+    - We keep the original label first so existing consumers still find the
+      lowercase `v` form they already expect.
+    - We only emit a second variant when the label actually contains the
+      version separator token, which keeps alias-style labels unchanged.
+    """
+    variants = [label]
+    match = re.match(r"^(.*?)([vV])([0-9].*)$", label)
+    if match:
+        swapped = f"{match.group(1)}{'V' if match.group(2) == 'v' else 'v'}{match.group(3)}"
+        if swapped != label:
+            variants.append(swapped)
+    return variants
+
+
 def _remove_existing_genelist_files(output_dir: Path) -> int:
     """Remove stale `.genelist` files before writing a fresh export.
 
@@ -174,28 +192,30 @@ def export_pool_vpanel_genelists(
             except Exception:
                 genes = [genes]
 
-        analysis_path = analysis_output_dir / f"{sample_id}.{vlabel}.genelist"
-        report_path = report_output_dir / f"{sample_id}.{vlabel}.genelist"
-        reports_path = reports_output_dir / f"{sample_id}.{vlabel}.genelist"
+        label_variants = _vpanel_export_label_variants(vlabel)
+        analysis_paths = [analysis_output_dir / f"{sample_id}.{variant}.genelist" for variant in label_variants]
+        report_paths = [report_output_dir / f"{sample_id}.{variant}.genelist" for variant in label_variants]
+        reports_paths = [reports_output_dir / f"{sample_id}.{variant}.genelist" for variant in label_variants]
 
         errors: list[str] = []
-        for target_name, target_path in (
-            ("analysis", analysis_path),
-            ("reports-mirror", report_path),
-            ("reports-tree", reports_path),
+        for target_name, target_paths in (
+            ("analysis", analysis_paths),
+            ("reports-mirror", report_paths),
+            ("reports-tree", reports_paths),
         ):
-            try:
-                _write_genelist_copy(target_path, genes)
-            except Exception as exc:
-                errors.append(f"{target_name}:{exc}")
+            for target_path in target_paths:
+                try:
+                    _write_genelist_copy(target_path, genes)
+                except Exception as exc:
+                    errors.append(f"{target_name}:{target_path.name}:{exc}")
 
         results.append(
             VPanelGenelistFileResult(
                 sample=sample_id,
                 ok=not errors,
                 error="; ".join(errors) if errors else None,
-                analysis_path=str(analysis_path),
-                report_path=str(report_path),
+                analysis_path=str(analysis_paths[0]) if analysis_paths else None,
+                report_path=str(report_paths[0]) if report_paths else None,
             )
         )
 
