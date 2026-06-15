@@ -265,3 +265,33 @@ def test_update_pool_status_exports_vpanel_genelists_to_both_roots(tmp_path, mon
     assert analysis_upper.read_text(encoding="utf-8") == "BRCA1\nTP53\n"
     assert report_lower.read_text(encoding="utf-8") == "BRCA1\nTP53\n"
     assert report_upper.read_text(encoding="utf-8") == "BRCA1\nTP53\n"
+
+
+def test_update_pool_status_exports_rmh200solidhrd_without_version_suffix(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sample_rows = [
+        {
+            "id": 12,
+            "molecular_sample_id": "26SP152M0054-510311771-T",
+            "ngs_sample_name": "NGS12",
+            "vpanel_text": "RMH200SolidHRDv1.0",
+            "vp_name": "RMH200SolidHRD",
+            "vp_version": "1.0",
+            "vp_genes": ["BRCA1", "TP53"],
+        }
+    ]
+    db = FakePoolDB(pool_row={"id": 1, "status": "sequencing"}, sample_rows=sample_rows)
+    monkeypatch.setattr(api_pools, "remote_exec", lambda cmd: {"ok": True, "stdout": ""})
+    monkeypatch.setattr(api_pools, "submit_pool_script", lambda pool_code, pipeline_type=None: {"ok": True})
+
+    result = api_pools.update_pool_status(
+        pool_code="Pool_4019",
+        body=api_pools.PoolStatusUpdate(status="pipeline"),
+        db=db,
+        x_api_key="unit-key",
+    )
+
+    assert result["ok"] is True
+    expected = tmp_path / "analysis" / "Pool_4019" / "vPanels" / "26SP152M0054-510311771-T.RMH200SolidHRD.genelist"
+    assert expected.exists()
+    assert expected.read_text(encoding="utf-8") == "BRCA1\nTP53\n"
+    assert not (tmp_path / "analysis" / "Pool_4019" / "vPanels" / "26SP152M0054-510311771-T.RMH200SolidHRDv1.0.genelist").exists()
