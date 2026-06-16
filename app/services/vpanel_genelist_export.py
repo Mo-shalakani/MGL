@@ -73,6 +73,11 @@ def _vpanel_export_label(row: dict[str, Any]) -> str:
     name = (row.get("vp_name") or "").strip()
     ver = (row.get("vp_version") or "").strip()
     txt = (row.get("vpanel_text") or "").strip()
+    # Explicit operational exception:
+    # RMH200SolidHRD is versioned in our DB, but the external filesystem
+    # contract wants the bare panel token with no version suffix.
+    if name == "RMH200SolidHRD":
+        return "RMH200SolidHRD"
     if name and ver:
         label = f"{name}v{ver}"
     elif re.search(r"(?i)\bv\d", txt):
