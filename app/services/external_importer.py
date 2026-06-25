@@ -86,6 +86,8 @@ def _normalize_external_import_vpanel(value: str) -> str:
         return txt
     if txt == "GOSH_Cytopenia_MDS_BMF_AML_JMML_v1.2":
         return "GOSH_Cytopenia_MDS_BMF_AML_JMMLv1.2"
+    if txt == "Lungv3.0Extendedv1.0":
+        return "Lungv3.0Extended"
     return txt
 
 

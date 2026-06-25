@@ -295,3 +295,33 @@ def test_update_pool_status_exports_rmh200solidhrd_without_version_suffix(tmp_pa
     assert expected.exists()
     assert expected.read_text(encoding="utf-8") == "BRCA1\nTP53\n"
     assert not (tmp_path / "analysis" / "Pool_4019" / "vPanels" / "26SP152M0054-510311771-T.RMH200SolidHRDv1.0.genelist").exists()
+
+
+def test_update_pool_status_exports_lung_panel_without_trailing_version_token(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sample_rows = [
+        {
+            "id": 13,
+            "molecular_sample_id": "26SP161M0054-510299823-T",
+            "ngs_sample_name": "NGS13",
+            "vpanel_text": "Lungv3.0Extendedv1.0",
+            "vp_name": "",
+            "vp_version": "",
+            "vp_genes": ["ALK", "EGFR"],
+        }
+    ]
+    db = FakePoolDB(pool_row={"id": 1, "status": "sequencing"}, sample_rows=sample_rows)
+    monkeypatch.setattr(api_pools, "remote_exec", lambda cmd: {"ok": True, "stdout": ""})
+    monkeypatch.setattr(api_pools, "submit_pool_script", lambda pool_code, pipeline_type=None: {"ok": True})
+
+    result = api_pools.update_pool_status(
+        pool_code="Pool_4019",
+        body=api_pools.PoolStatusUpdate(status="pipeline"),
+        db=db,
+        x_api_key="unit-key",
+    )
+
+    assert result["ok"] is True
+    expected = tmp_path / "analysis" / "Pool_4019" / "vPanels" / "26SP161M0054-510299823-T.Lungv3.0Extended.genelist"
+    assert expected.exists()
+    assert expected.read_text(encoding="utf-8") == "ALK\nEGFR\n"
+    assert not (tmp_path / "analysis" / "Pool_4019" / "vPanels" / "26SP161M0054-510299823-T.Lungv3.0Extendedv1.0.genelist").exists()

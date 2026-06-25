@@ -78,6 +78,11 @@ def _vpanel_export_label(row: dict[str, Any]) -> str:
     # contract wants the bare panel token with no version suffix.
     if name == "RMH200SolidHRD":
         return "RMH200SolidHRD"
+    # Explicit operational exception:
+    # This Lung panel keeps the version in the DB, but the export contract
+    # wants the external filename without the trailing v1.0 token.
+    if txt == "Lungv3.0Extendedv1.0":
+        return "Lungv3.0Extended"
     if name and ver:
         label = f"{name}v{ver}"
     elif re.search(r"(?i)\bv\d", txt):
