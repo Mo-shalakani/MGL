@@ -14,7 +14,7 @@
   #}
   {% set header_actions_html %}
     {% if pool.status and pool.status|lower == 'completed' and pool.pipeline and (pool.pipeline|lower in ['somatic','germline','cfdna','mixed']) %}
-      {{ mdui.md_button("Process Pool", variant="filled", size="md", type="button", attrs="onclick=\"document.getElementById('confirm-box').style.display='block';\"") }}
+      {{ mdui.md_button("Process Pool", variant="filled", size="md", type="button", attrs="onclick=\"document.querySelector('#pool-detail-tabs [data-tab=\\'samples\\']')?.click(); document.getElementById('confirm-box').style.display='block';\"") }}
     {% else %}
       {% if not pool.pipeline or (pool.pipeline|lower not in ['somatic','germline','cfdna','mixed']) %}
         {{ mdui.md_button("Process Pool", variant="filled", size="md", type="button", attrs='disabled title=\"Only available for Somatic, Germline, cfDNA, or Mixed pools\"') }}
@@ -71,6 +71,320 @@
       {% if message == 'report_rerun_submitted' %}
         {{ mdui.md_notice("Technical report re-run submitted for sample.", kind="success") }}
       {% endif %}
+
+      {% set pool_detail_tabs = [
+        {"value":"overview","label":"Overview","controls_id":"pool-tab-overview"},
+        {"value":"samples","label":"Samples","controls_id":"pool-tab-samples"},
+      ] %}
+      <div class="pool-detail-tabs" id="pool-detail-tabs">
+        {{ mdui.md_segmented_tabs(pool_detail_tabs, "overview") }}
+      </div>
+
+      <div class="tabs__panel pool-overview-panel" id="pool-tab-overview" style="display:none;">
+        {% set latest_trend = pool_trenda_rows[-1] if pool_trenda_rows else none %}
+        {% if latest_trend %}
+          <div class="trend-overview-grid">
+            <div class="trend-stat">
+              <span class="trend-stat__label">Overall performance</span>
+              <span class="trend-stat__value">
+                <span id="pool-overall-performance-pill" class="lj-pill lj-nd" title="Overall performance for the selected run">
+                  —
+                </span>
+              </span>
+            </div>
+            <div class="trend-stat">
+              <span class="trend-stat__label">Side</span>
+              <span class="trend-stat__value" id="pool-trenda-card-side">{{ latest_trend.get('side') or '—' }}</span>
+            </div>
+            <div class="trend-stat">
+              <span class="trend-stat__label">Reagent</span>
+              <span class="trend-stat__value" id="pool-trenda-card-reagent">{{ latest_trend.get('reagent_kit') or '—' }}</span>
+            </div>
+            <div class="trend-stat">
+              <span class="trend-stat__label">Date</span>
+              <span class="trend-stat__value" id="pool-trenda-card-date">{{ latest_trend.get('run_date') or '—' }}</span>
+            </div>
+          </div>
+          <style>
+            .lj-pill {
+              display: inline-flex;
+              align-items: center;
+              justify-content: center;
+              padding: 0.35rem 0.75rem;
+              border: 1px solid transparent;
+              border-radius: 999px;
+              font-size: 0.85rem;
+              font-weight: 700;
+              line-height: 1;
+              white-space: nowrap;
+            }
+            .lj-ok { background:#ecfdf5; color:#166534; border-color:#bbf7d0; }
+            .lj-low { background:#fef2f2; color:#dc2626; border-color:#fecaca; }
+            .lj-high { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; }
+            .lj-mixed { background:#fff1f2; color:#9f1239; border-color:#fecdd3; }
+            .lj-nd { background:#f8fafc; color:#475569; border-color:#cbd5e1; }
+            .pool-trend-selected-row td {
+              background-color: rgba(14, 165, 233, 0.12);
+            }
+            .pool-trend-selected-row:hover td {
+              background-color: rgba(14, 165, 233, 0.16);
+            }
+            #pool-tab-overview tbody tr {
+              cursor: pointer;
+            }
+            .trend-plot-grid {
+              display: grid;
+              grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+              gap: 16px;
+              margin-top: 18px;
+            }
+            .trend-panel--mini {
+              background: #ffffff;
+              border: 1px solid rgba(148, 163, 184, 0.16);
+              border-radius: 14px;
+              padding: 14px;
+            }
+            .trend-panel--mini .trend-panel__header {
+              margin-bottom: 8px;
+              font-size: 0.95rem;
+              font-weight: 600;
+            }
+            .trend-card-summary {
+              display: flex;
+              justify-content: space-between;
+              align-items: center;
+              gap: 12px;
+              flex-wrap: wrap;
+              margin-bottom: 10px;
+              font-size: 0.95rem;
+            }
+            .trend-card-summary > * {
+              min-width: 0;
+            }
+            .trend-card-value {
+              font-weight: 700;
+              overflow-wrap: anywhere;
+              white-space: normal;
+            }
+            .trend-card-status {
+              display: inline-flex;
+              align-items: center;
+              justify-content: center;
+              padding: 4px 10px;
+              border-radius: 999px;
+              font-size: 0.78rem;
+              font-weight: 700;
+              text-transform: uppercase;
+              letter-spacing: 0.02em;
+            }
+            .status-ok { background: #d1fae5; color: #065f46; }
+            .status-low { background: #fee2e2; color: #991b1b; }
+            .status-high { background: #dbeafe; color: #1e40af; }
+            .status-nd { background: #e2e8f0; color: #334155; }
+            .trend-plot--mini {
+              min-height: 220px;
+            }
+            .trend-metrics-card {
+              margin-top: 14px;
+              border: 1px solid rgba(148, 163, 184, 0.18);
+              border-radius: 14px;
+              background: #ffffff;
+              overflow: hidden;
+            }
+            .trend-metrics-card__head {
+              display: flex;
+              justify-content: space-between;
+              align-items: baseline;
+              gap: 12px;
+              padding: 14px 16px;
+              border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+            }
+            .trend-metrics-card__head h3 {
+              margin: 0;
+              font-size: 1rem;
+            }
+            .trend-metrics-card__run {
+              font-size: 0.86rem;
+              color: #64748b;
+              overflow-wrap: anywhere;
+              text-align: right;
+            }
+            .trend-metric-status-note {
+              display: block;
+              margin-top: 2px;
+              color: #b91c1c;
+              font-size: 0.72rem;
+              font-weight: 700;
+            }
+            .trend-metric-row--active td {
+              background: rgba(14, 165, 233, 0.08);
+            }
+            .trend-panel--with-controls {
+              position: relative;
+              padding-top: 12px;
+            }
+            .trend-panel__control-row {
+              display: flex;
+              justify-content: flex-start;
+              align-items: flex-end;
+              gap: 18px;
+              margin-bottom: 8px;
+              flex-wrap: wrap;
+            }
+            .trend-panel__control-row .home-trenda-metric {
+              min-width: 220px;
+              margin: 0;
+            }
+            .trend-panel__control-row .home-trenda-metric span {
+              font-size: 0.82rem;
+              font-weight: 700;
+              color: #64748b;
+            }
+            .trend-panel__legend {
+              display: inline-flex;
+              align-items: center;
+              gap: 14px;
+              padding: 8px 10px;
+              border: 1px solid rgba(148, 163, 184, 0.28);
+              border-radius: 999px;
+              background: #ffffff;
+              color: #475569;
+              font-size: 0.82rem;
+              font-weight: 700;
+              line-height: 1;
+              margin-bottom: 1px;
+            }
+            .trend-panel__legend-item {
+              display: inline-flex;
+              align-items: center;
+              gap: 6px;
+              white-space: nowrap;
+            }
+            .trend-panel__legend-dot {
+              width: 10px;
+              height: 10px;
+              border-radius: 999px;
+              display: inline-block;
+              background: #94a3b8;
+              border: 1px solid #64748b;
+            }
+            .trend-panel__legend-dot--selected {
+              width: 14px;
+              height: 14px;
+              background: #0ea5e9;
+              border: 2px solid #0f172a;
+            }
+            #pool-trenda-metrics-table {
+              table-layout: fixed;
+              width: 100%;
+            }
+            #pool-trenda-metrics-table th,
+            #pool-trenda-metrics-table td {
+              width: 33.333%;
+              text-align: center;
+              vertical-align: middle;
+            }
+            #pool-trenda-metrics-table .trend-card-status {
+              margin-left: auto;
+              margin-right: auto;
+            }
+            #pool-trenda-metrics-table .trend-metric-value {
+              text-align: center;
+            }
+          </style>
+          <div class="trend-metrics-card" aria-label="Selected run TrendA metrics">
+            <div class="trend-metrics-card__head">
+              <h3>Run metrics</h3>
+            </div>
+            <div class="table-scroll" role="region" aria-label="Selected run metrics">
+              <table class="table table--compact table--sticky" id="pool-trenda-metrics-table">
+                <thead>
+                  <tr>
+                    <th>Metric</th>
+                    <th>Value</th>
+                    <th>
+                      Status
+                      <span class="trend-metric-status-note">Not validated - not for clinical use</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for metric in trenda_metrics %}
+                    <tr data-metric="{{ metric|e }}">
+                      <td>{{ metric }}</td>
+                      <td class="trend-metric-value">—</td>
+                      <td><span class="trend-card-status status-nd">No data</span></td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div class="trend-panel trend-panel--with-controls" aria-label="Pool TrendA overview plot">
+            <div class="trend-panel__control-row" aria-label="TrendA graph controls">
+              <label class="md-label home-trenda-metric">
+                <span>Metric</span>
+                <select class="md-input" id="pool-trenda-metric">
+                  {% for metric in trenda_metrics %}
+                    <option value="{{ metric }}" {% if metric == '% >= Q30' %}selected{% endif %}>{{ metric }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <div class="trend-panel__legend" aria-label="TrendA plot legend">
+                <span class="trend-panel__legend-item"><span class="trend-panel__legend-dot"></span>All runs</span>
+                <span class="trend-panel__legend-item"><span class="trend-panel__legend-dot trend-panel__legend-dot--selected"></span>Selected run</span>
+              </div>
+            </div>
+            <div id="pool-trenda-plot" class="trend-plot trend-plot--compact"></div>
+          </div>
+          <div class="trend-plot-grid" id="pool-trenda-plot-grid">
+            {% for metric in trenda_metrics %}
+              <div class="trend-panel trend-panel--mini" data-metric="{{ metric|e }}">
+                <div class="trend-panel__header">{{ metric }}</div>
+                <div class="trend-card-summary" id="pool-trenda-summary-{{ loop.index0 }}">
+                  <span class="trend-card-value">—</span>
+                  <span class="trend-card-status status-nd">No data</span>
+                </div>
+                <div id="pool-trenda-plot-{{ loop.index0 }}" class="trend-plot trend-plot--mini"></div>
+              </div>
+            {% endfor %}
+          </div>
+          <div class="table-scroll" role="region" aria-label="Pool run performance">
+            <table class="table table--compact table--sticky" id="pool-trenda-performance-table">
+              <thead>
+                <tr>
+                  <th>Run</th>
+                  <th>Date</th>
+                  <th>Machine</th>
+                  <th class="t-num">% Q30</th>
+                  <th class="t-num">Error</th>
+                  <th class="t-num">Yield G</th>
+                  <th class="t-num">% Occupied</th>
+                  <th>Assay</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for r in pool_trenda_rows %}
+                <tr data-pool-id="{{ r.pool_id|e }}" data-run-name="{{ r.run_name|e }}" data-run-date="{{ r.run_date|e }}">
+                  <td class="mono">{{ r.run_name or '—' }}</td>
+                  <td class="mono">{{ r.run_date or '—' }}</td>
+                  <td>{{ r.machine or '—' }}</td>
+                  <td class="t-num">{{ '%.2f'|format(r.get('% >= Q30')|float) if r.get('% >= Q30') is not none else '—' }}</td>
+                  <td class="t-num">{{ '%.3f'|format(r.get('Error Rate')|float) if r.get('Error Rate') is not none else '—' }}</td>
+                  <td class="t-num">{{ '%.2f'|format(r.get('Yield G')|float) if r.get('Yield G') is not none else '—' }}</td>
+                  <td class="t-num">{{ '%.2f'|format(r.get('% Occupied')|float) if r.get('% Occupied') is not none else '—' }}</td>
+                  <td>{{ r.samplesheet_match or '—' }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="muted">No TrendA/InterOp performance data has been imported for this pool yet.</p>
+        {% endif %}
+      </div>
+
+      <div class="tabs__panel" id="pool-tab-samples">
 
       {# Collapsible InterOp Run Summary #}
       <div style="margin-bottom: 12px;">
@@ -323,6 +637,432 @@
         </tbody>
       </table>
       </div>
+      </div>
+      <script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script>
+      <script>
+        (function(){
+          const root = document.getElementById('pool-detail-tabs');
+          const samples = document.getElementById('pool-tab-samples');
+          const overview = document.getElementById('pool-tab-overview');
+          const btns = root ? root.querySelectorAll('[data-tab]') : [];
+          const allTrendRows = {{ all_trenda_rows|tojson }};
+          const trendRows = {{ pool_trenda_rows|tojson }};
+          const trendaMetrics = {{ trenda_metrics|tojson }};
+          const metricSelect = document.getElementById('pool-trenda-metric');
+          const plotEl = document.getElementById('pool-trenda-plot');
+          const currentPoolCode = {{ pool.pool_code|tojson }};
+          const currentMachine = trendRows.length ? trendRows[0].machine : null;
+          let selectedTrendKey = trendRows.length ? trendRowKey(trendRows[trendRows.length - 1]) : null;
+          let selectedPoolCode = selectedTrendKey ? null : currentPoolCode;
+          const performanceTable = document.getElementById('pool-trenda-performance-table');
+          const overviewTableRows = performanceTable ? Array.from(performanceTable.querySelectorAll('tbody tr')) : [];
+          const metricsTable = document.getElementById('pool-trenda-metrics-table');
+          const metricsTableRows = metricsTable ? Array.from(metricsTable.querySelectorAll('tbody tr')) : [];
+          const selectedRunLabel = document.getElementById('pool-trenda-selected-run');
+          const overviewCards = {
+            side: document.getElementById('pool-trenda-card-side'),
+            reagent: document.getElementById('pool-trenda-card-reagent'),
+            date: document.getElementById('pool-trenda-card-date'),
+          };
+          const overallPerformancePill = document.getElementById('pool-overall-performance-pill');
+
+          function trendRowKey(row) {
+            if (!row) return '';
+            return `${row.run_name || row.runName || row['run_name'] || ''}||${row.run_date || row.runDate || row['run_date'] || ''}`;
+          }
+
+          function updateTrendTableSelection() {
+            overviewTableRows.forEach((row) => {
+              const key = trendRowKey(row.dataset);
+              const isSelectedRow = selectedTrendKey ? selectedTrendKey === key : (row.dataset.poolId === selectedPoolCode);
+              row.classList.toggle('pool-trend-selected-row', isSelectedRow);
+            });
+          }
+
+          function select(tab) {
+            btns.forEach((button) => {
+              const on = button.getAttribute('data-tab') === tab;
+              button.classList.toggle('md-seg--on', on);
+              button.classList.toggle('md-seg--off', !on);
+              button.setAttribute('aria-selected', on ? 'true' : 'false');
+            });
+            if (samples) samples.style.display = tab === 'samples' ? '' : 'none';
+            if (overview) overview.style.display = tab === 'overview' ? '' : 'none';
+            if (tab === 'overview') {
+              renderMetricsTable();
+              renderTrendPlot();
+              renderTrendGrid();
+            }
+          }
+
+          function getMachineRows() {
+            return allTrendRows
+              .filter((row) => row.machine === currentMachine)
+              .sort((a, b) => String(a.run_date || '').localeCompare(String(b.run_date || '')));
+          }
+
+          function getSelectedRow(rows) {
+            if (selectedTrendKey) {
+              return rows.find((row) => trendRowKey(row) === selectedTrendKey);
+            }
+            return rows.find((row) => String(row.pool_id) === String(selectedPoolCode));
+          }
+
+          function getOverviewRows(rows) {
+            const selected = getSelectedRow(rows);
+            if (!selected) {
+              return rows.slice(Math.max(0, rows.length - 11));
+            }
+            const index = rows.findIndex((row) => trendRowKey(row) === trendRowKey(selected));
+            const start = Math.max(0, index - 10);
+            return rows.slice(start, index + 1);
+          }
+
+          function formatMetricValue(value) {
+            if (value === null || value === undefined || value === '') return '—';
+            const num = Number(value);
+            if (Number.isFinite(num)) {
+              if (Math.abs(num) >= 1000) return num.toLocaleString(undefined, { maximumFractionDigits: 0 });
+              if (Math.abs(num) >= 10) return num.toLocaleString(undefined, { maximumFractionDigits: 2 });
+              return num.toLocaleString(undefined, { maximumFractionDigits: 3 });
+            }
+            return String(value);
+          }
+
+          function metricStats(rows, metric) {
+            const values = rows
+              .map((row) => Number(row[metric]))
+              .filter((v) => Number.isFinite(v));
+            if (!values.length) return { mean: null, sd: null, values: [] };
+            const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
+            const variance = values.reduce((sum, v) => sum + ((v - mean) ** 2), 0) / values.length;
+            return { mean, sd: Math.sqrt(variance), values };
+          }
+
+          function computeMetricStatus(value, rows, metric) {
+            const num = Number(value);
+            if (value === null || value === undefined || value === '' || Number.isNaN(num)) {
+              return { label: 'No data', cls: 'status-nd' };
+            }
+            const stats = metricStats(rows, metric);
+            if (!stats.values.length) {
+              return { label: 'No data', cls: 'status-nd' };
+            }
+            if (stats.sd === null || stats.sd === 0 || stats.mean === null) {
+              return { label: 'Within range', cls: 'status-ok' };
+            }
+            const z = (num - stats.mean) / stats.sd;
+            if (z <= -2) return { label: 'Low', cls: 'status-low' };
+            if (z >= 2) return { label: 'High', cls: 'status-high' };
+            return { label: 'Within range', cls: 'status-ok' };
+          }
+
+          function computeOverallPerformance(row, rows) {
+            if (!row) {
+              return { label: 'No data', cls: 'lj-nd', title: 'No TrendA row selected' };
+            }
+            const metricStatuses = trendaMetrics
+              .map((metric) => ({ metric, status: computeMetricStatus(row[metric], rows, metric) }))
+              .filter((item) => item.status.cls !== 'status-nd');
+            if (!metricStatuses.length) {
+              return { label: 'No data', cls: 'lj-nd', title: 'No TrendA metric values available for this run' };
+            }
+            const lowMetrics = metricStatuses.filter((item) => item.status.cls === 'status-low').map((item) => item.metric);
+            const highMetrics = metricStatuses.filter((item) => item.status.cls === 'status-high').map((item) => item.metric);
+            if (lowMetrics.length && highMetrics.length) {
+              return {
+                label: 'Mixed',
+                cls: 'lj-mixed',
+                title: `Low: ${lowMetrics.join(', ')} · High: ${highMetrics.join(', ')}`,
+              };
+            }
+            if (lowMetrics.length) {
+              return { label: 'Low', cls: 'lj-low', title: `Low: ${lowMetrics.join(', ')}` };
+            }
+            if (highMetrics.length) {
+              return { label: 'High', cls: 'lj-high', title: `High: ${highMetrics.join(', ')}` };
+            }
+            return { label: 'Within range', cls: 'lj-ok', title: 'All available metrics are within range' };
+          }
+
+          function updateOverallPerformance(row, rows) {
+            if (!overallPerformancePill) return;
+            const perf = computeOverallPerformance(row, rows);
+            overallPerformancePill.className = `lj-pill ${perf.cls}`;
+            overallPerformancePill.textContent = perf.label;
+            overallPerformancePill.title = perf.title;
+          }
+
+          function addSdGuides(layout, rows, metric) {
+            const stats = metricStats(rows, metric);
+            if (stats.mean === null) return [];
+            const levels = [{ label: 'Mean', value: stats.mean, color: '#f59e0b', dash: 'dash', step: 0 }];
+            if (stats.sd !== null && stats.sd !== 0) {
+              const maxGuideSteps = 12;
+              for (let n = -maxGuideSteps; n <= maxGuideSteps; n += 1) {
+                if (n === 0) continue;
+                const absN = Math.abs(n);
+                const color = absN === 1
+                  ? '#f97316'
+                  : absN === 2
+                    ? '#16a34a'
+                    : absN === 3
+                      ? '#15803d'
+                      : '#94a3b8';
+                levels.push({
+                  label: absN <= 3 ? `${n > 0 ? '+' : ''}${n} SD` : '',
+                  value: stats.mean + n * stats.sd,
+                  color,
+                  dash: 'dot',
+                  step: n,
+                });
+              }
+            }
+            layout.shapes = layout.shapes || [];
+            layout.annotations = layout.annotations || [];
+            levels.forEach((level) => {
+              layout.shapes.push({
+                type: 'line',
+                xref: 'paper',
+                x0: 0,
+                x1: 1,
+                y0: level.value,
+                y1: level.value,
+                line: { color: level.color, width: 1.6, dash: level.dash },
+              });
+              if (level.label) {
+                layout.annotations.push({
+                  xref: 'paper',
+                  x: 1.01,
+                  xanchor: 'left',
+                  yref: 'y',
+                  y: level.value,
+                  text: `${level.label}: ${formatMetricValue(level.value)}`,
+                  showarrow: false,
+                  font: { size: 11, color: level.color },
+                  align: 'left',
+                });
+              }
+            });
+            return levels
+              .filter((level) => Math.abs(Number(level.step || 0)) <= 3)
+              .map((level) => level.value);
+          }
+
+          function applyContinuousYRange(layout, yValues, guideValues) {
+            const values = guideValues
+              .map((value) => Number(value))
+              .filter((value) => Number.isFinite(value));
+            if (!values.length) return;
+            const minY = Math.min(...values);
+            const maxY = Math.max(...values);
+            layout.yaxis = layout.yaxis || {};
+            if (minY === maxY) {
+              const pad = Math.max(Math.abs(minY) * 0.02, 1);
+              layout.yaxis.range = [minY - pad, maxY + pad];
+            } else {
+              layout.yaxis.range = [minY, maxY];
+            }
+          }
+
+          function renderMetricsTable() {
+            if (!metricsTableRows.length) return;
+            const machineRows = getMachineRows();
+            const selectedRow = getSelectedRow(machineRows) || trendRows[trendRows.length - 1] || null;
+            if (selectedRunLabel) {
+              selectedRunLabel.textContent = selectedRow
+                ? `Run — ${selectedRow.run_name || 'No run'}`
+                : 'Run — No TrendA row selected';
+            }
+            updateOverallPerformance(selectedRow, machineRows);
+            if (overviewCards.side) overviewCards.side.textContent = selectedRow ? (selectedRow.side || '—') : '—';
+            if (overviewCards.reagent) overviewCards.reagent.textContent = selectedRow ? (selectedRow.reagent_kit || '—') : '—';
+            if (overviewCards.date) overviewCards.date.textContent = selectedRow ? (selectedRow.run_date || '—') : '—';
+            const selectedMetric = metricSelect ? metricSelect.value : '';
+            metricsTableRows.forEach((row) => {
+              const metric = row.dataset.metric || '';
+              const value = selectedRow ? selectedRow[metric] : null;
+              const status = computeMetricStatus(value, machineRows, metric);
+              const valueCell = row.querySelector('.trend-metric-value');
+              const statusPill = row.querySelector('.trend-card-status');
+              if (valueCell) valueCell.textContent = formatMetricValue(value);
+              if (statusPill) {
+                statusPill.className = `trend-card-status ${status.cls}`;
+                statusPill.textContent = status.label;
+              }
+              row.classList.toggle('trend-metric-row--active', metric === selectedMetric);
+            });
+          }
+
+          function renderTrendPlot() {
+            if (!plotEl || !metricSelect || !trendRows.length) return;
+            if (!window.Plotly) {
+              plotEl.innerHTML = '<p class="muted">Plotly did not load; check network access and refresh.</p>';
+              return;
+            }
+            const metric = metricSelect.value;
+            const rows = getMachineRows().filter((row) => row[metric] !== null && row[metric] !== undefined);
+            if (!rows.length) {
+              plotEl.innerHTML = '<p class="muted">No values for this metric.</p>';
+              return;
+            }
+
+            const selectedKey = selectedTrendKey;
+            const xValues = rows.map((row) => row.run_date || row.run_name);
+            const yValues = rows.map((row) => row[metric]);
+            const textValues = rows.map((row) => row.run_name);
+            const baseTrace = {
+              type: 'scatter',
+              mode: 'markers',
+              x: xValues,
+              y: yValues,
+              text: textValues,
+              hovertemplate: '%{text}<br>' + metric + ': %{y}<extra></extra>',
+              marker: {
+                size: 8,
+                color: '#94a3b8',
+                line: { color: '#64748b', width: 1 },
+              },
+              name: 'All runs',
+            };
+            const traces = [baseTrace];
+            let selectedIndexes = [];
+            if (selectedKey) {
+              selectedIndexes = rows
+                .map((row, i) => trendRowKey(row) === selectedKey ? i : -1)
+                .filter((index) => index >= 0);
+            } else if (selectedPoolCode) {
+              selectedIndexes = rows
+                .map((row, i) => String(row.pool_id) === String(selectedPoolCode) ? i : -1)
+                .filter((index) => index >= 0);
+            }
+            if (selectedIndexes.length) {
+              traces.push({
+                type: 'scatter',
+                mode: 'markers',
+                x: selectedIndexes.map((index) => xValues[index]),
+                y: selectedIndexes.map((index) => yValues[index]),
+                text: selectedIndexes.map((index) => textValues[index]),
+                hovertemplate: '%{text}<br>' + metric + ': %{y}<extra></extra>',
+                marker: {
+                  size: 16,
+                  color: '#0ea5e9',
+                  line: { color: '#0f172a', width: 3 },
+                },
+                name: 'Selected run',
+              });
+            }
+
+            const layout = {
+              title: { text: metric + ' overview', font: { size: 16 } },
+              margin: { l: 54, r: 132, t: 46, b: 58 },
+              xaxis: { title: 'Run date' },
+              yaxis: { title: metric, zeroline: false },
+              paper_bgcolor: 'rgba(0,0,0,0)',
+              plot_bgcolor: '#ffffff',
+              shapes: [],
+              annotations: [],
+              showlegend: false,
+            };
+            const guideValues = addSdGuides(layout, rows, metric);
+            applyContinuousYRange(layout, yValues, guideValues);
+            Plotly.newPlot(plotEl, traces, layout, { displayModeBar: true, responsive: true });
+          }
+
+          function renderTrendGrid() {
+            if (!window.Plotly || !trendRows.length) return;
+            const allMachineRows = getMachineRows();
+            const overviewRows = getOverviewRows(allMachineRows);
+            const selectedRow = getSelectedRow(allMachineRows);
+            trendaMetrics.forEach((metric, index) => {
+              const plotId = `pool-trenda-plot-${index}`;
+              const summaryEl = document.getElementById(`pool-trenda-summary-${index}`);
+              const plotContainer = document.getElementById(plotId);
+              if (!plotContainer || !summaryEl) return;
+
+              const validRows = overviewRows.filter((row) => row[metric] !== null && row[metric] !== undefined);
+              const selectedValue = selectedRow ? selectedRow[metric] : null;
+              const status = computeMetricStatus(selectedValue, allMachineRows, metric);
+              summaryEl.innerHTML = `<span class="trend-card-value">${formatMetricValue(selectedValue)}</span><span class="trend-card-status ${status.cls}">${status.label}</span>`;
+
+              if (!validRows.length) {
+                plotContainer.innerHTML = '<p class="muted">No values</p>';
+                return;
+              }
+              const xVals = validRows.map((row) => row.run_date || row.run_name);
+              const yVals = validRows.map((row) => row[metric]);
+              const textVals = validRows.map((row) => row.run_name);
+              const baseTrace = {
+                type: 'scatter',
+                mode: 'markers',
+                x: xVals,
+                y: yVals,
+                text: textVals,
+                hovertemplate: '%{text}<br>' + metric + ': %{y}<extra></extra>',
+                marker: { size: 6, color: '#94a3b8', line: { color: '#64748b', width: 1 } },
+                line: { width: 1.5, color: '#0f172a' },
+                showlegend: false,
+              };
+              const traces = [baseTrace];
+              const selectedIndexes = validRows
+                .map((row, i) => trendRowKey(row) === (selectedRow ? trendRowKey(selectedRow) : '') ? i : -1)
+                .filter((index) => index >= 0);
+              if (selectedIndexes.length) {
+                traces.push({
+                  type: 'scatter',
+                  mode: 'markers',
+                  x: selectedIndexes.map((i) => xVals[i]),
+                  y: selectedIndexes.map((i) => yVals[i]),
+                  text: selectedIndexes.map((i) => textVals[i]),
+                  hovertemplate: '%{text}<br>' + metric + ': %{y}<extra></extra>',
+                  marker: { size: 12, color: '#0ea5e9', line: { color: '#0f172a', width: 2 } },
+                  showlegend: false,
+                });
+              }
+              Plotly.newPlot(plotContainer, traces, {
+                margin: { l: 35, r: 10, t: 28, b: 30 },
+                xaxis: { title: '', tickangle: -45, automargin: true },
+                yaxis: { title: '', zeroline: false, automargin: true },
+                paper_bgcolor: 'rgba(0,0,0,0)',
+                plot_bgcolor: '#ffffff',
+              }, { displayModeBar: false, responsive: true });
+            });
+          }
+
+          overviewTableRows.forEach((row) => {
+            row.addEventListener('click', () => {
+              const key = trendRowKey(row.dataset);
+              selectedTrendKey = selectedTrendKey === key ? null : key;
+              selectedPoolCode = selectedTrendKey ? null : currentPoolCode;
+              updateTrendTableSelection();
+              renderMetricsTable();
+              renderTrendPlot();
+              renderTrendGrid();
+            });
+          });
+          metricsTableRows.forEach((row) => {
+            row.addEventListener('click', (event) => {
+              event.stopPropagation();
+              if (!metricSelect || !row.dataset.metric) return;
+              metricSelect.value = row.dataset.metric;
+              // Keep the selected pool/run context unchanged. This only changes the metric displayed
+              // in the main overview plot, so the lower metric cards remain anchored to the same run.
+              renderMetricsTable();
+              renderTrendPlot();
+              renderTrendGrid();
+            });
+          });
+          updateTrendTableSelection();
+
+          btns.forEach((button) => button.addEventListener('click', () => select(button.getAttribute('data-tab'))));
+          if (metricSelect) metricSelect.addEventListener('change', () => {
+            renderMetricsTable();
+            renderTrendPlot();
+            renderTrendGrid();
+          });
+          select('overview');
+        })();
+      </script>
       {% if (proc_status and proc_status|length > 0) or germline_status or somatic_status %}
       <div id="proc-status-content" style="display:none;">
         {% if proc_status and proc_status|length > 0 %}

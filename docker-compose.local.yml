@@ -38,6 +38,8 @@ services:
       - ./qc-coverage-data:/data/qc-coverage-data:ro
       - ./samplesheets:/data/samplesheets
       - ./runs:/data/runs:ro
+      # TrendA now lives inside this repo; mount it for local iteration.
+      - ./trenda:/app/trenda
       - ./7.resources:/app/7.resources:ro
       # Keep report output available for any local exports.
       - ./001.reports:/data/001.reports

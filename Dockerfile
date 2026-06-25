@@ -30,6 +30,7 @@ COPY alembic ./alembic
 COPY alembic.ini ./alembic.ini
 COPY templates ./templates
 COPY static ./static
+COPY trenda ./trenda
 
 # Create non-root user
 RUN useradd -ms /bin/bash appuser \
@@ -42,6 +43,7 @@ EXPOSE 8787
 ENV PORT=8787 \
     MULTIQC_ROOT=/data/MultiQC_data \
     QC_COVERAGE_ROOT=/data/qc-coverage-data \
+    TRENDA_ROOT=/app/trenda \
     RUNS_WATCH_ROOT=/data/runs \
     INTEROP_ROOT=/data/runs \
     SAMPLESHEETS_ROOT=/data/samplesheets

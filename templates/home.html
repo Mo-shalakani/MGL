@@ -10,7 +10,7 @@
     {"value":"vpanels","label":"Virtual Panels","controls_id":"panel-vpanels"},
   ] %}
 
-  {% call mdui.md_card(title="Pools", subtitle="Select a pool to view its samples, or upload a samplesheet.", classes="md-card--hero") %}
+  {% call mdui.md_card(title="Pools", subtitle="Select a pool to view samples, inspect run performance, or upload a samplesheet.", classes="md-card--hero") %}
       {% if message == 'uploaded' %}
         {{ mdui.md_notice("Samplesheet uploaded and imported.", kind="success") }}
         {% if mcodes_notice %}
@@ -26,28 +26,582 @@
       </div>
       <div id="home-tabs-panels">
         <div class="tabs__panel" id="panel-list">
-      <form method="post" action="{{ request.url_for('generate_pool') }}" style="margin: 0 0 6px 0;">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        {{ mdui.md_button("Generate Pool", variant="filled", size="sm", type="submit") }}
-      </form>
+      <div class="home-pool-toolbar">
+        <form method="post" action="{{ request.url_for('generate_pool') }}" style="margin:0;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          {{ mdui.md_button("Generate Pool", variant="filled", size="sm", type="submit") }}
+        </form>
+      </div>
+      <style>
+        .trend-page-top {
+          margin-top: 18px;
+          border: 1px solid #dbe2ea;
+          border-radius: 16px;
+          background: #ffffff;
+          box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+          padding: 16px;
+        }
+        .trend-page-top .trend-status-row {
+          display: flex;
+          justify-content: center;
+          margin-bottom: 12px;
+        }
+        .trend-page-top .trend-config-table {
+          width: 100%;
+          border-collapse: separate;
+          border-spacing: 0;
+          border: 1px solid #dbe2ea;
+          border-radius: 14px;
+          background: #ffffff;
+          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+          overflow: hidden;
+          margin-bottom: 12px;
+        }
+        .trend-page-top .trend-config-table td {
+          vertical-align: top;
+          padding: 14px;
+        }
+        .trend-page-top .trend-config-main-cell {
+          width: 64%;
+        }
+        .trend-page-top .trend-config-legend-cell {
+          width: 36%;
+        }
+        .trend-page-top .trend-config-fields {
+          display: grid;
+          grid-template-columns: minmax(240px, 1fr) minmax(300px, 1.2fr);
+          gap: 12px 18px;
+          align-items: end;
+          margin-top: 10px;
+        }
+        .trend-page-top .trend-search-machine-row {
+          display: flex;
+          align-items: flex-end;
+          gap: 18px;
+          flex-wrap: wrap;
+          margin-top: 8px;
+        }
+        .trend-page-top .plot-search-wrap {
+          display: inline-flex;
+          align-items: center;
+          gap: 10px;
+        }
+        .trend-page-top .trend-sequencer-control {
+          display: inline-flex;
+          flex-direction: column;
+          gap: 6px;
+          margin: 0;
+        }
+        .trend-page-top .trend-sequencer-control .home-machine-tabs {
+          margin-bottom: 0;
+        }
+        .trend-page-top .top {
+          display: grid;
+          grid-template-columns: minmax(280px, 1fr) minmax(360px, 1.4fr);
+          gap: 16px;
+          align-items: start;
+        }
+        .trend-page-top .title-row {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          flex-wrap: wrap;
+        }
+        .trend-page-top .title-row h2 {
+          margin: 0;
+          font-size: 22px;
+          letter-spacing: 0.1px;
+          color: #0f172a;
+        }
+        .trend-page-top .metric-wrap,
+        .trend-page-top .search-wrap {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .trend-page-top .metric-label {
+          font-size: 12px;
+          color: #64748b;
+          font-weight: 600;
+        }
+        .trend-page-top select,
+        .trend-page-top input[type="text"] {
+          padding: 9px 11px;
+          border: 1px solid #dbe2ea;
+          border-radius: 10px;
+          min-width: 240px;
+          background: #fff;
+          color: #0f172a;
+        }
+        .trend-page-top input[type="text"] {
+          padding-right: 34px;
+        }
+        .trend-page-top .search-input-wrap {
+          position: relative;
+          display: inline-flex;
+          align-items: center;
+        }
+        .trend-page-top .clear-search-btn {
+          position: absolute;
+          right: 8px;
+          top: 50%;
+          transform: translateY(-50%);
+          width: 20px;
+          height: 20px;
+          border: 0;
+          border-radius: 999px;
+          background: #e2e8f0;
+          color: #475569;
+          cursor: pointer;
+          font-weight: 700;
+          line-height: 1;
+          display: none;
+          align-items: center;
+          justify-content: center;
+          padding: 0;
+        }
+        .trend-page-top .clear-search-btn:hover {
+          background: #cbd5e1;
+        }
+        .trend-page-top .pill {
+          background: linear-gradient(180deg, #ecfeff 0%, #cffafe 100%);
+          color: #0f766e;
+          border: 1px solid #99f6e4;
+          border-radius: 999px;
+          font-weight: 700;
+          padding: 7px 16px;
+          font-size: 12px;
+          text-align: center;
+          max-width: min(100%, 1120px);
+        }
+        .trend-page-top .color-legend {
+          margin: 0;
+          border-collapse: separate;
+          border-spacing: 0;
+          background: rgba(255,255,255,0.96);
+          border: 1px solid #dbe2ea;
+          border-radius: 12px;
+          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+          overflow: hidden;
+          font-size: 12px;
+          color: #64748b;
+          font-weight: 600;
+          text-align: left;
+          width: 100%;
+        }
+        .trend-page-top .color-legend td {
+          padding: 6px 10px;
+          border-bottom: 1px solid #eef2f7;
+          white-space: normal;
+          vertical-align: middle;
+        }
+        .trend-page-top .color-legend tr:last-child td {
+          border-bottom: 0;
+        }
+        .trend-page-top .color-legend .legend-symbol-cell {
+          width: 24px;
+          text-align: center;
+          padding-right: 4px;
+        }
+        .trend-page-top .legend-item {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+        }
+        .trend-page-top .legend-dot {
+          width: 11px;
+          height: 11px;
+          border-radius: 999px;
+          display: inline-block;
+          border: 1.5px solid #0f172a;
+        }
+        .trend-page-top .legend-symbol {
+          color: #64748b;
+          font-size: 15px;
+          line-height: 1;
+        }
+        .trend-page-top .trend-plot-controls {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 12px;
+          align-items: center;
+          margin-top: 0;
+        }
+        .trend-page-top .trend-plot-frame {
+          position: relative;
+        }
+        .trend-page-top .trend-plot-shell {
+          position: relative;
+          margin-top: 16px;
+          border: 1px solid #dbe2ea;
+          border-radius: 12px;
+          padding: 12px;
+          background: #ffffff;
+          min-height: 420px;
+          overflow: hidden;
+        }
+        .trend-page-top .trend-plot-control {
+          display: inline-flex;
+          flex-direction: column;
+          gap: 6px;
+          min-width: 180px;
+        }
+        .trend-page-top .trend-plot-top-controls {
+          position: absolute;
+          top: 12px;
+          right: 12px;
+          display: flex;
+          flex-direction: row;
+          align-items: flex-start;
+          justify-content: flex-end;
+          gap: 10px;
+          padding: 0;
+          background: transparent;
+          border: 0;
+          box-shadow: none;
+          z-index: 3;
+          max-width: calc(100% - 24px);
+        }
+        .trend-page-top .trend-plot-bottom-controls {
+          position: absolute;
+          right: 18px;
+          bottom: 18px;
+          display: flex;
+          flex-direction: row;
+          align-items: flex-end;
+          justify-content: flex-end;
+          gap: 10px;
+          padding: 0;
+          background: transparent;
+          border: 0;
+          box-shadow: none;
+          z-index: 3;
+          max-width: min(680px, calc(100% - 36px));
+        }
+        .trend-page-top .trend-plot-navigation-controls {
+          padding: 0;
+          background: transparent;
+          border: 0;
+          box-shadow: none;
+        }
+        .trend-page-top .trend-control-table {
+          border-collapse: separate;
+          border-spacing: 6px;
+          background: rgba(255,255,255,0.96);
+          border: 1px solid #dbe2ea;
+          border-radius: 12px;
+          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+        }
+        .trend-page-top .trend-control-table caption {
+          caption-side: top;
+          text-align: left;
+          padding: 0 6px 3px;
+          font-size: 12px;
+          font-weight: 700;
+          color: #0f172a;
+        }
+        .trend-page-top .trend-control-table td {
+          padding: 0;
+        }
+        .trend-page-top .trend-control-table button,
+        .trend-page-top .trend-reset-control {
+          min-width: auto;
+          padding: 7px 10px;
+        }
+        .trend-page-top .trend-control-table--navigation {
+          border-radius: 999px;
+          border-spacing: 1px;
+          padding: 3px;
+          text-align: center;
+        }
+        .trend-page-top .trend-control-table--navigation caption {
+          text-align: center;
+          padding-bottom: 3px;
+          font-size: 11px;
+        }
+        .trend-page-top .trend-control-table--navigation button {
+          width: 24px;
+          min-width: 24px;
+          height: 24px;
+          padding: 0;
+          border-radius: 999px;
+          line-height: 1;
+          font-size: 12px;
+        }
+        .trend-page-top .trend-control-table--navigation .compass-empty {
+          width: 24px;
+          height: 24px;
+        }
+        .trend-page-top .trend-control-table--navigation .compass-center {
+          width: 8px;
+          height: 8px;
+          margin: 0 auto;
+          border-radius: 999px;
+          border: 2px solid #0f172a;
+          background: #ffffff;
+          box-shadow: inset 0 0 0 2px #dbe2ea;
+        }
+        .trend-page-top .trend-reset-control {
+          align-self: flex-start;
+          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+        }
+        .home-table-toolbar {
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: space-between;
+          margin: 18px 0 8px;
+          gap: 12px;
+          align-items: center;
+        }
+        .home-table-toolbar .home-pool-search {
+          width: 100%;
+          max-width: 420px;
+        }
+        .home-table-actions {
+          display: inline-flex;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .home-machine-tabs {
+          display: inline-flex;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-bottom: 16px;
+        }
+        .machine-tab {
+          border: 1px solid #cbd5e1;
+          border-radius: 999px;
+          background: #f8fafc;
+          color: #0f172a;
+          padding: 10px 16px;
+          cursor: pointer;
+          font-weight: 600;
+          transition: all 0.15s ease;
+        }
+        .machine-tab.active {
+          background: #0f172a;
+          border-color: #0f172a;
+          color: #ffffff;
+        }
+        .lj-pill {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          padding: 0.35rem 0.75rem;
+          border: 1px solid transparent;
+          border-radius: 999px;
+          font-size: 0.85rem;
+          font-weight: 600;
+          line-height: 1;
+        }
+        .lj-ok { background:#ecfdf5; color:#166534; border-color:#bbf7d0; }
+        .lj-low { background:#fef2f2; color:#dc2626; border-color:#fecaca; }
+        .lj-high { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; }
+        .lj-mixed { background:#fff1f2; color:#9f1239; border-color:#fecdd3; }
+        .lj-nd { background:#f8fafc; color:#475569; border-color:#cbd5e1; }
+        .trend-page-top .trend-plot {
+          min-height: 420px;
+        }
+        @media (max-width: 900px) {
+          .trend-page-top .trend-config-table,
+          .trend-page-top .trend-config-table tbody,
+          .trend-page-top .trend-config-table tr,
+          .trend-page-top .trend-config-table td {
+            display: block;
+            width: 100%;
+          }
+          .trend-page-top .trend-config-legend-cell {
+            border-left: 0;
+            border-top: 0;
+          }
+          .trend-page-top .trend-config-fields {
+            grid-template-columns: 1fr;
+          }
+          .trend-page-top .trend-plot-shell {
+            overflow: visible;
+          }
+          .trend-page-top .trend-plot-top-controls,
+          .trend-page-top .trend-plot-bottom-controls {
+            position: static;
+            margin-top: 12px;
+            max-width: none;
+          }
+          .trend-page-top .trend-plot-top-controls,
+          .trend-page-top .trend-plot-bottom-controls {
+            justify-content: flex-end;
+          }
+        }
+      </style>
+      <div class="trend-page-top" aria-label="TrendA performance plot">
+        <div class="trend-status-row">
+          <div id="home-status" class="pill">Ready</div>
+        </div>
+        <table class="trend-config-table" aria-label="TrendA plot controls and legend">
+          <tbody>
+            <tr>
+              <td class="trend-config-main-cell">
+                <div class="title-row">
+                  <h2>Compare runs</h2>
+                </div>
+                <div class="trend-search-machine-row">
+                  <div class="plot-search-wrap">
+                    <span class="metric-label">Search plotted points</span>
+                    <div class="search-input-wrap">
+                      <input id="home-point-search" type="text" placeholder="Run / Pool / Date" />
+                      <button id="home-clear-point-search-btn" class="clear-search-btn" title="Clear search">×</button>
+                    </div>
+                  </div>
+                  <label class="md-label trend-sequencer-control">
+                    <span>Sequencer</span>
+                    <div class="home-machine-tabs" id="home-machine-tabs">
+                      <button type="button" class="machine-tab active" data-machine="LH00575">LH00575</button>
+                      <button type="button" class="machine-tab" data-machine="A00420">A00420</button>
+                    </div>
+                  </label>
+                </div>
+                <div class="trend-config-fields">
+                  <label class="md-label trend-plot-control">
+                    <span>Metric</span>
+                    <select class="md-input" id="home-trenda-metric">
+                      {% for metric in trenda_metrics %}
+                        <option value="{{ metric }}" {% if metric == '% >= Q30' %}selected{% endif %}>{{ metric }}</option>
+                      {% endfor %}
+                    </select>
+                  </label>
+                  <label class="md-label trend-plot-control">
+                    <span>Pipeline</span>
+                    <div id="home-pipeline-filters" class="pipeline-filter-group">
+                      <label><input type="checkbox" value="Somatic" checked> Somatic</label>
+                      <label><input type="checkbox" value="Germline" checked> Germline</label>
+                      <label><input type="checkbox" value="cfDNA" checked> cfDNA</label>
+                      <label><input type="checkbox" value="Mixed" checked> Mixed</label>
+                    </div>
+                  </label>
+                </div>
+              </td>
+              <td class="trend-config-legend-cell">
+                <table class="color-legend" aria-label="Plot legend">
+                  <tbody>
+                    <tr>
+                      <td class="legend-symbol-cell"><span class="legend-dot" style="background: #22c55e;"></span></td>
+                      <td>Green: within range (mean ±2 SD)</td>
+                    </tr>
+                    <tr>
+                      <td class="legend-symbol-cell"><span class="legend-dot" style="background: #dc2626;"></span></td>
+                      <td>Red: low (&lt; mean -2 SD)</td>
+                    </tr>
+                    <tr>
+                      <td class="legend-symbol-cell"><span class="legend-dot" style="background: #0ea5e9;"></span></td>
+                      <td>Blue: high (&gt; mean +2 SD)</td>
+                    </tr>
+                    <tr>
+                      <td class="legend-symbol-cell"><span class="legend-symbol">○</span></td>
+                      <td>Circle: standard Pool ID format (`Pool_XXXX`)</td>
+                    </tr>
+                    <tr>
+                      <td class="legend-symbol-cell"><span class="legend-symbol">◆</span></td>
+                      <td>Diamond: non-standard Pool ID format</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="trend-plot-frame">
+          <div class="trend-plot-shell">
+            <div id="home-trenda-plot" class="trend-plot"></div>
+            <div class="trend-plot-top-controls" aria-label="TrendA reset control">
+              <table class="trend-control-table trend-control-table--reset" aria-label="Reset control">
+                <tbody>
+                  <tr>
+                    <td><button class="btn btn--small trend-reset-control" type="button" id="home-reset-zoom">Reset</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="trend-plot-bottom-controls" aria-label="TrendA zoom and navigation controls">
+              <table class="trend-control-table trend-control-table--zoom" aria-label="Zoom controls">
+                <caption>Zoom</caption>
+                <tbody>
+                  <tr>
+                    <td><button class="btn btn--small" type="button" id="home-zoom-in">Zoom in</button></td>
+                    <td><button class="btn btn--small" type="button" id="home-zoom-out">Zoom out</button></td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="trend-plot-navigation-controls" aria-label="TrendA navigation controls">
+                <table class="trend-control-table trend-control-table--navigation" aria-label="Navigation controls">
+                  <caption>Navigation</caption>
+                  <tbody>
+                    <tr>
+                      <td class="compass-empty" aria-hidden="true"></td>
+                      <td><button class="btn btn--small" type="button" id="home-pan-up" aria-label="Pan up">↑</button></td>
+                      <td class="compass-empty" aria-hidden="true"></td>
+                    </tr>
+                    <tr>
+                      <td><button class="btn btn--small" type="button" id="home-pan-left" aria-label="Pan left">←</button></td>
+                      <td><div class="compass-center" aria-hidden="true"></div></td>
+                      <td><button class="btn btn--small" type="button" id="home-pan-right" aria-label="Pan right">→</button></td>
+                    </tr>
+                    <tr>
+                      <td class="compass-empty" aria-hidden="true"></td>
+                      <td><button class="btn btn--small" type="button" id="home-pan-down" aria-label="Pan down">↓</button></td>
+                      <td class="compass-empty" aria-hidden="true"></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="home-table-toolbar">
+        <label class="md-label home-pool-search">
+          <span class="sr-only">Search pools</span>
+          <input class="md-input" type="search" id="home-pool-search" placeholder="Search pools, runs, status, pipeline" />
+        </label>
+        <div class="home-table-actions">
+          {{ mdui.md_button("Plot selected", variant="outlined", size="sm", type="button", attrs='id="home-plot-selected"') }}
+          {{ mdui.md_button("Plot all", variant="outlined", size="sm", type="button", attrs='id="home-plot-visible"') }}
+          {{ mdui.md_button("Clear selected", variant="outlined", size="sm", type="button", attrs='id="home-clear-selected"') }}
+        </div>
+      </div>
       <div class="table-scroll table-scroll--home" role="region" aria-label="Pools">
-        <table class="table table--home table--sticky">
+        <table class="table table--home table--sticky" id="home-pools-table">
           <thead>
             <tr>
-              <th>Pool Code</th>
-              <th>Name</th>
-              <th>Status</th>
-              <th>Pipeline</th>
-              <th>Run Folder</th>
-              <th class="t-num">Samples</th>
-              <th class="t-date">Last Run</th>
+              <th class="t-select"><span class="sr-only">Select</span></th>
+              <th><button class="table-sort" type="button" data-sort-key="pool">Pool Code</button></th>
+              <th><button class="table-sort" type="button" data-sort-key="status">Status</button></th>
+              <th><button class="table-sort" type="button" data-sort-key="pipeline">Pipeline</button></th>
+              <th><button class="table-sort" type="button" data-sort-key="run">Run Folder</button></th>
+              <th class="t-num"><button class="table-sort" type="button" data-sort-key="samples">Samples</button></th>
+              <th class="t-date"><button class="table-sort" type="button" data-sort-key="last">Last Run</button></th>
+              <th class="t-num">Overall performance</th>
             </tr>
           </thead>
           <tbody>
             {% for p in pools %}
-            <tr>
+            {% set t = p.trend or {} %}
+            <tr
+              data-search="{{ (p.pool_code ~ ' ' ~ (p.status or '') ~ ' ' ~ (p.pipeline or '') ~ ' ' ~ (p.run_folder_id or ''))|lower }}"
+              data-pool="{{ p.pool_code }}"
+              data-pool-id="{{ p.id }}"
+              data-status="{{ p.status or '' }}"
+              data-pipeline="{{ p.pipeline or '' }}"
+              data-run="{{ p.run_folder_id or '' }}"
+              data-samples="{{ p.sample_count or 0 }}"
+              data-last="{{ p.last_run_at.isoformat() if p.last_run_at else '' }}"
+              data-q30="{{ t.get('% >= Q30') if t.get('% >= Q30') is not none else '' }}"
+              data-error="{{ t.get('Error Rate') if t.get('Error Rate') is not none else '' }}"
+              data-yield="{{ t.get('Yield G') if t.get('Yield G') is not none else '' }}"
+              data-occupied="{{ t.get('% Occupied') if t.get('% Occupied') is not none else '' }}"
+            >
+              <td class="t-select">
+                <input type="checkbox" class="home-pool-check" value="{{ p.pool_code }}" aria-label="Select {{ p.pool_code }} for plotting" />
+              </td>
               <td><a href="{{ request.url_for('pool_detail', pool_id=p.id) }}">{{ p.pool_code }}</a></td>
-              <td>{{ p.name or '-' }}</td>
               <td>{{ status_badge(p.status) }}</td>
               <td>{{ p.pipeline or '-' }}</td>
               <td class="mono" {% if p.run_folder_id %}title="{{ p.run_folder_id }}"{% endif %}>
@@ -55,11 +609,673 @@
               </td>
               <td class="t-num">{{ p.sample_count }}</td>
               <td class="muted t-date">{{ p.last_run_at.strftime('%Y-%m-%d %H:%M') if p.last_run_at else '-' }}</td>
+              <td class="t-num">
+                <span class="lj-pill {{ p.overall_performance.cls }}" title="{{ p.overall_performance.title }}">
+                  {{ p.overall_performance.label }}
+                </span>
+              </td>
             </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
+      <script src="https://cdn.plot.ly/plotly-2.30.0.min.js"></script>
+      <script>
+        (function(){
+          const table = document.getElementById('home-pools-table');
+          const searchPool = document.getElementById('home-pool-search');
+          const metricSelect = document.getElementById('home-trenda-metric');
+          const pointSearch = document.getElementById('home-point-search');
+          const clearPointSearchBtn = document.getElementById('home-clear-point-search-btn');
+          const plotSelectedBtn = document.getElementById('home-plot-selected');
+          const plotAllBtn = document.getElementById('home-plot-visible');
+          const clearSelectedBtn = document.getElementById('home-clear-selected');
+          const statusEl = document.getElementById('home-status');
+          const machineTabs = document.getElementById('home-machine-tabs');
+          const pipelineFilters = document.getElementById('home-pipeline-filters');
+          const plotEl = document.getElementById('home-trenda-plot');
+          const zoomInBtn = document.getElementById('home-zoom-in');
+          const zoomOutBtn = document.getElementById('home-zoom-out');
+          const resetZoomBtn = document.getElementById('home-reset-zoom');
+          const panLeftBtn = document.getElementById('home-pan-left');
+          const panRightBtn = document.getElementById('home-pan-right');
+          const panUpBtn = document.getElementById('home-pan-up');
+          const panDownBtn = document.getElementById('home-pan-down');
+          const poolDetailUrlTemplate = "{{ request.url_for('pool_detail', pool_id=0) }}";
+          const trendRows = {{ trenda_rows|tojson }};
+          const trendMetrics = {{ trenda_metrics|tojson }};
+          if (!table || !metricSelect || !pointSearch || !clearPointSearchBtn || !plotSelectedBtn || !plotAllBtn || !statusEl || !machineTabs || !plotEl || !zoomInBtn || !zoomOutBtn || !resetZoomBtn || !panLeftBtn || !panRightBtn || !panUpBtn || !panDownBtn) return;
+
+          const tbody = table.querySelector('tbody');
+          const rows = Array.from(tbody.querySelectorAll('tr'));
+          const numericKeys = new Set(['samples', 'q30', 'error', 'yield', 'occupied']);
+          let sortState = { key: 'pool', dir: 'asc' };
+          let lastDefaultXRange = null;
+          let lastDefaultYRange = null;
+
+          const poolIdByCode = {};
+          const machineGroups = trendRows.reduce((acc, row) => {
+            const machine = normalizeMachine(row.machine || 'Unknown');
+            if (!acc[machine]) acc[machine] = [];
+            acc[machine].push(row);
+            return acc;
+          }, {});
+
+          rows.forEach((row) => {
+            const code = normalizePoolId(row.dataset.pool || '');
+            const id = String(row.dataset.poolId || '');
+            if (code && id) {
+              poolIdByCode[code] = id;
+            }
+          });
+
+          let activeMachine = 'LH00575';
+          if (!machineGroups[activeMachine]) {
+            activeMachine = Object.keys(machineGroups)[0] || activeMachine;
+          }
+
+          function asNumber(value) {
+            const n = Number.parseFloat(value || '');
+            return Number.isFinite(n) ? n : Number.NEGATIVE_INFINITY;
+          }
+
+          function sortValue(row, key) {
+            if (key === 'last') return row.dataset.last || '';
+            if (numericKeys.has(key)) return asNumber(row.dataset[key]);
+            return (row.dataset[key] || '').toLowerCase();
+          }
+
+          function applyPoolSearch() {
+            const q = (searchPool.value || '').trim().toLowerCase();
+            rows.forEach((row) => {
+              row.hidden = q && !(row.dataset.search || '').includes(q);
+            });
+          }
+
+          function sortRows(key) {
+            const dir = (sortState.key === key && sortState.dir === 'asc') ? 'desc' : 'asc';
+            sortState = { key, dir };
+            rows.sort((a, b) => {
+              const av = sortValue(a, key);
+              const bv = sortValue(b, key);
+              if (av < bv) return dir === 'asc' ? -1 : 1;
+              if (av > bv) return dir === 'asc' ? 1 : -1;
+              return 0;
+            });
+            rows.forEach((row) => tbody.appendChild(row));
+          }
+
+          function parseRunDate(value) {
+            if (!value) return "";
+            if (value instanceof Date) {
+              return Number.isFinite(value.getTime()) ? value.toISOString().slice(0, 10) : "";
+            }
+            const raw = String(value).trim();
+            const slashParts = raw.split("/");
+            if (slashParts.length === 3) {
+              const [dd, mm, yyyy] = slashParts;
+              return `${yyyy.padStart(4, '0')}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+            }
+            const parsed = Date.parse(raw);
+            if (!Number.isFinite(parsed)) return "";
+            return new Date(parsed).toISOString().slice(0, 10);
+          }
+
+          function fmt(x) {
+            if (x === null || x === undefined) return "No data";
+            if (typeof x === 'string' && x.trim() === '') return "No data";
+            if (typeof x === 'number') {
+              const abs = Math.abs(x);
+              if (abs >= 1000) return x.toFixed(0);
+              if (abs >= 10) return x.toFixed(2);
+              return x.toFixed(3);
+            }
+            return String(x);
+          }
+
+          function setStatus(msg) {
+            statusEl.textContent = msg;
+          }
+
+          function selectedPools() {
+            return new Set(
+              Array.from(table.querySelectorAll('.home-pool-check:checked'))
+                .map((el) => normalizePoolId(el.value))
+                .filter(Boolean)
+            );
+          }
+
+          function normalizePoolId(value) {
+            return String(value || '').trim().toLowerCase();
+          }
+
+          function normalizeMachine(value) {
+            return String(value || 'Unknown').trim();
+          }
+
+          function normalizePipeline(value) {
+            return String(value || 'Unknown').trim().toLowerCase();
+          }
+
+          const pipelineLineColors = {
+            somatic: '#8b5cf6',
+            germline: '#0ea5e9',
+            cfdna: '#f59e0b',
+            mixed: '#10b981',
+            demo: '#6b7280',
+            unknown: '#475569',
+          };
+
+          const pipelineLabels = {
+            somatic: 'Somatic',
+            germline: 'Germline',
+            cfdna: 'cfDNA',
+            mixed: 'Mixed',
+          };
+
+          function pipelineLineColor(value) {
+            return pipelineLineColors[normalizePipeline(value)] || pipelineLineColors.unknown;
+          }
+
+          function selectedPipelineTypes() {
+            if (!pipelineFilters) return new Set(Object.keys(pipelineLabels));
+            return new Set(
+              Array.from(pipelineFilters.querySelectorAll('input[type=checkbox]'))
+                .filter((input) => input.checked)
+                .map((input) => normalizePipeline(input.value))
+                .filter((value) => Object.keys(pipelineLabels).includes(value))
+            );
+          }
+
+          function selectedPipelineLabel() {
+            const types = Array.from(selectedPipelineTypes()).map((value) => pipelineLabels[value] || value);
+            if (types.length === Object.keys(pipelineLabels).length) {
+              return 'all pipelines';
+            }
+            return types.length ? types.join(', ') : 'no pipelines';
+          }
+
+          function makeBaselineLayout(metric, machine) {
+            const machineRows = machineGroups[machine] || [];
+            const validAll = machineRows
+              .map((row) => Number(row[metric]))
+              .filter((v) => Number.isFinite(v));
+            let mean = null;
+            let sd = null;
+            if (validAll.length) {
+              mean = validAll.reduce((a, b) => a + b, 0) / validAll.length;
+              const variance = validAll.reduce((a, b) => a + ((b - mean) ** 2), 0) / validAll.length;
+              sd = Math.sqrt(variance);
+            }
+
+            const xNums = machineRows
+              .map((row) => Date.parse(parseRunDate(row.run_date)))
+              .filter((n) => Number.isFinite(n));
+            const layout = {
+              title: `${machine} TrendA — ${metric}`,
+              xaxis: {
+                title: { text: 'Run date', standoff: 18 },
+                type: 'date',
+                tickformat: '%d/%m/%Y',
+                automargin: true,
+                gridcolor: '#eef2f7',
+              },
+              yaxis: {
+                title: { text: metric, standoff: 18 },
+                automargin: true,
+                gridcolor: '#eef2f7',
+              },
+              margin: { t: 60, l: 120, r: 170, b: 130 },
+              plot_bgcolor: '#ffffff',
+              paper_bgcolor: '#ffffff',
+              shapes: [],
+              annotations: [],
+            };
+
+            if (xNums.length >= 2) {
+              const minX = Math.min(...xNums);
+              const maxX = Math.max(...xNums);
+              const padMs = Math.max((maxX - minX) * 0.04, 2 * 24 * 60 * 60 * 1000);
+              layout.xaxis.range = [
+                new Date(minX - padMs).toISOString(),
+                new Date(maxX + padMs).toISOString(),
+              ];
+            }
+
+            if (mean !== null) {
+              const levels = [];
+              if (sd !== null && sd !== 0) {
+                const maxGuideSteps = 12;
+                for (let n = -maxGuideSteps; n <= maxGuideSteps; n += 1) {
+                  const val = mean + n * sd;
+                  const absN = Math.abs(n);
+                  const color = n === 0
+                    ? '#f59e0b'
+                    : absN === 1
+                      ? '#f97316'
+                      : absN === 2
+                        ? '#16a34a'
+                        : absN === 3
+                          ? '#15803d'
+                          : '#94a3b8';
+                  const dash = n === 0 ? 'dash' : 'dot';
+                  const label = n === 0
+                    ? 'Mean'
+                    : `${n > 0 ? '+' : ''}${n} SD`;
+                  levels.push({ label, val, color, dash, step: n });
+                }
+              } else {
+                levels.push({ label: 'Mean', val: mean, color: '#f59e0b', dash: 'dash', step: 0 });
+              }
+              for (const l of levels) {
+                layout.shapes.push({
+                  type: 'line',
+                  xref: 'paper',
+                  x0: 0,
+                  x1: 1,
+                  y0: l.val,
+                  y1: l.val,
+                  line: { color: l.color, width: 1.4, dash: l.dash },
+                });
+                if (l.label) {
+                  layout.annotations.push({
+                    xref: 'paper',
+                    x: 1.01,
+                    xanchor: 'left',
+                    yref: 'y',
+                    y: l.val,
+                    text: `${l.label}: ${Number.isFinite(l.val) ? l.val.toFixed(2) : 'N/A'}`,
+                    showarrow: false,
+                    font: { size: 11, color: l.color },
+                    align: 'left',
+                  });
+                }
+              }
+              const visibleLines = levels
+                .filter((level) => Math.abs(Number(level.step || 0)) <= 3)
+                .map((level) => Number(level.val))
+                .filter((value) => Number.isFinite(value));
+              if (visibleLines.length) {
+                const minY = Math.min(...visibleLines);
+                const maxY = Math.max(...visibleLines);
+                if (minY === maxY) {
+                  const pad = Math.max(Math.abs(minY) * 0.02, 1);
+                  layout.yaxis.range = [minY - pad, maxY + pad];
+                } else {
+                  layout.yaxis.range = [minY, maxY];
+                }
+              }
+            }
+            return layout;
+          }
+
+          function applyContinuousYRange(layout, yValues) {
+            const guideValues = (layout.annotations || [])
+              .filter((annotation) => {
+                const label = String(annotation.text || '').split(':')[0].trim();
+                if (label === 'Mean') return true;
+                const match = label.match(/^([+-]?\d+)\s+SD$/);
+                return match ? Math.abs(Number(match[1])) <= 3 : false;
+              })
+              .map((annotation) => Number(annotation.y))
+              .filter((value) => Number.isFinite(value));
+            if (!guideValues.length) return;
+            const minY = Math.min(...guideValues);
+            const maxY = Math.max(...guideValues);
+            if (minY === maxY) {
+              const pad = Math.max(Math.abs(minY) * 0.02, 1);
+              layout.yaxis.range = [minY - pad, maxY + pad];
+            } else {
+              layout.yaxis.range = [minY, maxY];
+            }
+          }
+
+          function renderEmptyPlot(plotEl, machine) {
+            const metric = metricSelect.value || trendMetrics[0];
+            const layout = makeBaselineLayout(metric, machine);
+            layout.title = `${machine} TrendA — ${metric}`;
+            layout.annotations = [{
+              xref: 'paper',
+              yref: 'paper',
+              x: 0.5,
+              y: 0.5,
+              text: 'Select one or more pools from the table below to add them to the plot.',
+              showarrow: false,
+              font: { size: 14, color: '#475569' },
+              align: 'center',
+            }];
+            Plotly.newPlot(plotEl, [{ x: [], y: [], type: 'scatter', mode: 'markers', marker: { color: '#cbd5e1' } }], layout, {displayModeBar: false, responsive: true});
+          }
+
+          function updateMachineButtons() {
+            machineTabs.querySelectorAll('[data-machine]').forEach((button) => {
+              button.classList.toggle('active', button.dataset.machine === activeMachine);
+            });
+          }
+
+          updateMachineButtons();
+
+          function plotCurrentMachine(poolSet) {
+            const rows = machineGroups[activeMachine] || [];
+            const selectedRows = rows.filter((row) => poolSet.has(normalizePoolId(row.pool_id)));
+            if (!selectedRows.length) {
+              renderEmptyPlot(plotEl, activeMachine);
+              return {
+                traceCount: 0,
+                matched: 0,
+                validSelected: 0,
+                nonStandardPools: 0,
+              };
+            }
+
+            const visiblePipelines = selectedPipelineTypes();
+            const visibleRows = selectedRows.filter((row) => visiblePipelines.has(normalizePipeline(row.pipeline)));
+            if (!visibleRows.length) {
+              renderEmptyPlot(plotEl, activeMachine);
+              return {
+                traceCount: 0,
+                matched: 0,
+                validSelected: 0,
+                nonStandardPools: 0,
+              };
+            }
+
+            const metric = metricSelect.value || trendMetrics[0];
+            const x = visibleRows.map((r) => parseRunDate(r.run_date));
+            const y = visibleRows.map((r) => r[metric]);
+            const machineRows = machineGroups[activeMachine] || [];
+            const validAll = machineRows
+              .map((r) => Number(r[metric]))
+              .filter((v) => Number.isFinite(v));
+            const poolOk = visibleRows.map((r) => /^Pool_\d{4}$/.test(String(r.pool_id || "")));
+            const q = (pointSearch.value || "").trim().toLowerCase();
+            const matchMask = visibleRows.map((r, i) => {
+              if (!q) return true;
+              const hay = `${r.run_name || ""} ${r.pool_id || ""} ${r.run_date || ""} ${fmt(y[i])}`.toLowerCase();
+              return hay.includes(q);
+            });
+            const validSelected = y.map((v) => Number(v)).filter((v) => Number.isFinite(v));
+            const hover = visibleRows.map((r) =>
+              `Run: ${r.run_name}<br>Pool: ${r.pool_id}<br>Pipeline: ${r.pipeline || 'Unknown'}<br>Date: ${r.run_date}<br>${metric}: ${fmt(r[metric])}`
+            );
+
+            let mean = null;
+            let sd = null;
+            if (validAll.length) {
+              mean = validAll.reduce((a, b) => a + b, 0) / validAll.length;
+              const variance = validAll.reduce((a, b) => a + ((b - mean) ** 2), 0) / validAll.length;
+              sd = Math.sqrt(variance);
+            }
+
+            const trace = {
+              x: visibleRows.map((r) => parseRunDate(r.run_date)),
+              y: visibleRows.map((r) => r[metric]),
+              type: 'scatter',
+              mode: 'markers',
+              marker: {
+                size: visibleRows.map((_, i) => matchMask[i] ? 11 : 7),
+                symbol: visibleRows.map((_, i) => poolOk[i] ? 'circle' : 'diamond'),
+                color: visibleRows.map((r, i) => {
+                  if (!matchMask[i]) return '#cbd5e1';
+                  const v = Number(r[metric]);
+                  if (!Number.isFinite(v)) return '#9ca3af';
+                  if (mean === null || sd === null) return '#9ca3af';
+                  if (v < mean - 2 * sd) return '#dc2626';
+                  if (v > mean + 2 * sd) return '#0ea5e9';
+                  return '#22c55e';
+                }),
+                line: {
+                  color: visibleRows.map((_, i) => matchMask[i] ? '#0f172a' : '#94a3b8'),
+                  width: visibleRows.map((_, i) => matchMask[i] ? 2 : 1)
+                },
+              },
+              text: visibleRows.map((r) =>
+                `Run: ${r.run_name}<br>Pool: ${r.pool_id}<br>Pipeline: ${r.pipeline || 'Unknown'}<br>Date: ${r.run_date}<br>${metric}: ${fmt(r[metric])}`
+              ),
+              hoverinfo: 'text',
+              customdata: visibleRows.map((r) => normalizePoolId(r.pool_id || '')),
+              name: metric,
+            };
+
+            const traces = [trace];
+
+            const layout = makeBaselineLayout(metric, activeMachine);
+            layout.title = `${activeMachine} TrendA — ${metric} (${visibleRows.length} run${visibleRows.length === 1 ? '' : 's'})`;
+
+            const xNums = x
+              .map((d) => Date.parse(d))
+              .filter((n) => Number.isFinite(n));
+            const yNums = y
+              .map((v) => Number(v))
+              .filter((v) => Number.isFinite(v));
+            if (yNums.length >= 1) {
+              applyContinuousYRange(layout, yNums);
+            }
+            if (xNums.length >= 1) {
+              const maxX = Math.max(...xNums);
+              const minX = Math.min(...xNums);
+              const spanMs = maxX - minX;
+              const monthMs = 30 * 24 * 60 * 60 * 1000;
+              const padMs = Math.max(spanMs * 0.04, 2 * 24 * 60 * 60 * 1000);
+              const fullStart = minX - padMs;
+              const fullEnd = maxX + padMs;
+              const defaultStart = maxX - monthMs - padMs;
+              const defaultEnd = maxX + padMs;
+              const defaultWidth = defaultEnd - defaultStart;
+              const q = (pointSearch.value || '').trim().toLowerCase();
+              if (q) {
+                const matchedXs = visibleRows
+                  .map((r, i) => ({ date: Date.parse(parseRunDate(r.run_date)), match: matchMask[i] }))
+                  .filter((item) => item.match && Number.isFinite(item.date))
+                  .map((item) => item.date);
+                if (matchedXs.length) {
+                  const matchedMin = Math.min(...matchedXs);
+                  const matchedMax = Math.max(...matchedXs);
+                  const matchedCenter = (matchedMin + matchedMax) / 2;
+                  let rangeStart = matchedCenter - defaultWidth / 2;
+                  let rangeEnd = matchedCenter + defaultWidth / 2;
+                  if (rangeStart < fullStart) {
+                    rangeStart = fullStart;
+                    rangeEnd = fullStart + defaultWidth;
+                  }
+                  if (rangeEnd > fullEnd) {
+                    rangeEnd = fullEnd;
+                    rangeStart = fullEnd - defaultWidth;
+                  }
+                  layout.xaxis.range = [
+                    new Date(rangeStart).toISOString(),
+                    new Date(rangeEnd).toISOString(),
+                  ];
+                } else {
+                  layout.xaxis.range = [
+                    new Date(defaultStart).toISOString(),
+                    new Date(defaultEnd).toISOString(),
+                  ];
+                }
+              } else {
+                layout.xaxis.range = [
+                  new Date(defaultStart).toISOString(),
+                  new Date(defaultEnd).toISOString(),
+                ];
+              }
+            }
+
+            Plotly.newPlot(plotEl, traces, layout, {displayModeBar: false, responsive: true});
+            lastDefaultXRange = layout.xaxis.range ? [...layout.xaxis.range] : null;
+            lastDefaultYRange = layout.yaxis.range ? [...layout.yaxis.range] : null;
+            if (plotEl && typeof plotEl.removeAllListeners === 'function') {
+              try {
+                plotEl.removeAllListeners('plotly_click');
+              } catch (err) {
+                // ignore if Plotly instance does not support this exactly
+              }
+            }
+            plotEl.on('plotly_click', function(data){
+              const point = data.points[0];
+              const poolCode = normalizePoolId(point.customdata || '');
+              const poolId = poolIdByCode[poolCode];
+              if (!poolId) return;
+              const poolUrl = poolDetailUrlTemplate.replace(/\/0$/, '/' + encodeURIComponent(poolId));
+              window.location.href = poolUrl;
+            });
+
+            return {
+              traceCount: visibleRows.length,
+              matched: matchMask.filter(Boolean).length,
+              validSelectedCount: validSelected.length,
+              mean,
+              sd,
+              nonStandardPools: poolOk.filter((ok) => !ok).length,
+            };
+          }
+
+          function plotCurrentSelection(poolSet) {
+            const result = plotCurrentMachine(poolSet);
+            const metric = metricSelect.value || trendMetrics[0];
+            const pipelineLabel = selectedPipelineLabel();
+            if (result.traceCount) {
+              setStatus(`Plotted ${result.traceCount} run(s) on ${activeMachine} · Metric: ${metric} · ${pipelineLabel} · Matches: ${result.matched}${result.nonStandardPools ? ` · Non-standard Pool_ID: ${result.nonStandardPools}` : ''}`);
+              statusEl.classList.remove('no-data');
+            } else if (poolSet.size) {
+              setStatus(`No selected pools match ${pipelineLabel}.`);
+              statusEl.classList.add('no-data');
+            } else {
+              setStatus('Select one or more pools to plot.');
+              statusEl.classList.add('no-data');
+            }
+          }
+
+          machineTabs.querySelectorAll('[data-machine]').forEach((button) => {
+            button.addEventListener('click', () => {
+              activeMachine = button.dataset.machine;
+              updateMachineButtons();
+              plotCurrentSelection(selectedPools());
+            });
+          });
+
+          function setAllPoolChecks(checked) {
+            table.querySelectorAll('.home-pool-check').forEach((checkbox) => {
+              checkbox.checked = checked;
+            });
+          }
+
+          plotSelectedBtn.addEventListener('click', () => {
+            const pools = selectedPools();
+            plotCurrentSelection(pools);
+          });
+
+          plotAllBtn.addEventListener('click', () => {
+            setAllPoolChecks(true);
+            updatePlotFromSelection();
+          });
+
+          clearSelectedBtn.addEventListener('click', () => {
+            setAllPoolChecks(false);
+            updatePlotFromSelection();
+          });
+
+          metricSelect.addEventListener('change', updatePlotFromSelection);
+          if (pipelineFilters) {
+            pipelineFilters.querySelectorAll('input[type=checkbox]').forEach((checkbox) => {
+              checkbox.addEventListener('change', updatePlotFromSelection);
+            });
+          }
+
+          pointSearch.addEventListener('input', () => {
+            clearPointSearchBtn.style.display = pointSearch.value ? 'inline-flex' : 'none';
+            updatePlotFromSelection();
+          });
+
+          clearPointSearchBtn.addEventListener('click', () => {
+            pointSearch.value = '';
+            clearPointSearchBtn.style.display = 'none';
+            updatePlotFromSelection();
+            pointSearch.focus();
+          });
+
+          table.querySelectorAll('.table-sort').forEach((button) => {
+            button.addEventListener('click', () => sortRows(button.dataset.sortKey));
+          });
+          searchPool.addEventListener('input', applyPoolSearch);
+
+          function updatePlotFromSelection() {
+            const pools = selectedPools();
+            plotCurrentSelection(pools);
+          }
+
+          function getCurrentXRange() {
+            const xRange = (plotEl.layout && plotEl.layout.xaxis && plotEl.layout.xaxis.range)
+              || (plotEl._fullLayout && plotEl._fullLayout.xaxis && plotEl._fullLayout.xaxis.range);
+            if (!Array.isArray(xRange) || xRange.length !== 2) return null;
+            const start = Date.parse(xRange[0]);
+            const end = Date.parse(xRange[1]);
+            if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+            return [start, end];
+          }
+
+          function getCurrentYRange() {
+            const yRange = (plotEl.layout && plotEl.layout.yaxis && plotEl.layout.yaxis.range)
+              || (plotEl._fullLayout && plotEl._fullLayout.yaxis && plotEl._fullLayout.yaxis.range);
+            if (!Array.isArray(yRange) || yRange.length !== 2) return null;
+            const start = Number(yRange[0]);
+            const end = Number(yRange[1]);
+            if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+            return [start, end];
+          }
+
+          function adjustZoom(factor) {
+            const xRange = getCurrentXRange();
+            const yRange = getCurrentYRange();
+            if (!xRange || !yRange) return;
+            const [start, end] = xRange;
+            const width = end - start;
+            const newWidth = Math.max(7 * 24 * 60 * 60 * 1000, Math.min(width * factor, width * 10));
+            const center = start + width / 2;
+            const newStart = center - newWidth / 2;
+            const newEnd = center + newWidth / 2;
+            Plotly.relayout(plotEl, {
+              'xaxis.range': [new Date(newStart).toISOString(), new Date(newEnd).toISOString()],
+              'yaxis.range': yRange,
+            });
+          }
+
+          function panPlot(dxFactor, dyFactor) {
+            const xRange = getCurrentXRange();
+            const yRange = getCurrentYRange();
+            if (!xRange || !yRange) return;
+            const [xStart, xEnd] = xRange;
+            const [yStart, yEnd] = yRange;
+            const xShift = (xEnd - xStart) * dxFactor;
+            const yShift = (yEnd - yStart) * dyFactor;
+            Plotly.relayout(plotEl, {
+              'xaxis.range': [new Date(xStart + xShift).toISOString(), new Date(xEnd + xShift).toISOString()],
+              'yaxis.range': [yStart + yShift, yEnd + yShift],
+            });
+          }
+
+          function resetZoom() {
+            if (!lastDefaultXRange || !lastDefaultYRange) return;
+            Plotly.relayout(plotEl, {
+              'xaxis.range': lastDefaultXRange,
+              'yaxis.range': lastDefaultYRange,
+            });
+          }
+
+          zoomInBtn.addEventListener('click', () => adjustZoom(0.8));
+          zoomOutBtn.addEventListener('click', () => adjustZoom(1.25));
+          resetZoomBtn.addEventListener('click', resetZoom);
+          panLeftBtn.addEventListener('click', () => panPlot(-0.2, 0));
+          panRightBtn.addEventListener('click', () => panPlot(0.2, 0));
+          panUpBtn.addEventListener('click', () => panPlot(0, 0.2));
+          panDownBtn.addEventListener('click', () => panPlot(0, -0.2));
+
+          table.querySelectorAll('.home-pool-check').forEach((checkbox) => {
+            checkbox.addEventListener('change', updatePlotFromSelection);
+          });
+
+          plotAllBtn.click();
+        })();
+      </script>
         </div>
         <div class="tabs__panel" id="panel-upload" style="display:none;">
           {# Teaching note:

@@ -15,6 +15,13 @@ docker compose -f docker-compose.local.yml up -d --build
 ```
 - App URL: `http://localhost:8787/login`
 
+- TrendA is checked into this repo under `trenda/`. The local app serves it
+  from `/app/trenda`, so you no longer need a sibling `../TrendA-1` checkout.
+  To regenerate the TrendA pages from MGL's database:
+```bash
+docker compose -f docker-compose.local.yml exec app python -m trenda
+```
+
 - Initialize database schema + seed reference tables:
 ```bash
 docker compose -f docker-compose.local.yml exec app python -m scripts.init_db

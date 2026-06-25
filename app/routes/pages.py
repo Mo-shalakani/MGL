@@ -10,6 +10,7 @@ from io import BytesIO
 import csv
 import re
 import zipfile
+import math
 
 from ..db import get_db
 from ..config import get_settings
@@ -26,6 +27,7 @@ from ..services.technical_transfer import (
     TechnicalTransferError,
     submit_pool_transfers,
 )
+from ..services.trenda import render_trenda_page_html, resolve_trenda_page_path
 from ..services.vpanel_genelist_export import export_pool_vpanel_genelists
 from ..vpanel_labels import (
     canonical_allowed_panel_label_versioned,
@@ -38,9 +40,170 @@ from ..vpanel_labels import (
     version_lookup_candidates,
 )
 import json as _json
+from trenda.mgl_database import MGL_TRENDA_SQL, build_trenda_dataframe
 
 
 router = APIRouter(tags=["pages"])
+
+
+TRENDA_HOME_METRICS = [
+    "% >= Q30",
+    "Yield G",
+    "Error Rate",
+    "% Aligned",
+    "Reads Pf",
+    "Cluster Count",
+    "Cluster Count Pf",
+    "First Cycle Intensity",
+    "% Occupied",
+    "Reads",
+    "Projected Yield G",
+]
+
+
+def _json_safe_value(value):
+    """Convert pandas/numpy/decimal-like values into template JSON values."""
+    try:
+        import pandas as _pd
+        if _pd.isna(value):
+            return None
+    except Exception:
+        if value is None:
+            return None
+    try:
+        if hasattr(value, "item"):
+            value = value.item()
+    except Exception:
+        pass
+    return value
+
+
+def _load_trenda_rows_for_ui(db: Session, *, pool_code: str | None = None) -> list[dict]:
+    """Return DB-backed TrendA rows for integrated MarsGenLab screens.
+
+    Teaching note:
+    - This uses the same mapping as ``python -m trenda`` so embedded plots and
+      generated TrendA pages do not drift into two different definitions.
+    - Home page integration intentionally includes every machine in MGL; the
+      standalone TrendA export still keeps its LH00575 default.
+    """
+    rows = db.execute(text(MGL_TRENDA_SQL)).mappings().all()
+    df = build_trenda_dataframe(rows, machine_filter=None)
+    if pool_code:
+        df = df[df["Pool ID"].astype(str) == str(pool_code)].copy()
+
+    out: list[dict] = []
+    for idx, record in df.reset_index(drop=True).iterrows():
+        item: dict[str, object] = {
+            "row_id": int(idx) + 1,
+            "run_id": int(idx) + 1,
+            "machine": _json_safe_value(record.get("Machine")),
+            "run_name": _json_safe_value(record.get("Run Name")),
+            "run_date": _json_safe_value(record.get("Date")),
+            "pool_id": _json_safe_value(record.get("Pool ID")),
+            "pipeline": _json_safe_value(record.get("Pipeline")),
+            "side": _json_safe_value(record.get("Side")),
+            "reagent_kit": _json_safe_value(record.get("Reagent Kit")),
+            "samplesheet_match": _json_safe_value(record.get("Samplesheet Match")),
+        }
+        for metric in TRENDA_HOME_METRICS:
+            item[metric] = _json_safe_value(record.get(metric))
+        out.append(item)
+    return out
+
+
+def _latest_trenda_by_pool(rows: list[dict]) -> dict[str, dict]:
+    latest: dict[str, dict] = {}
+    for row in rows:
+        pool_code = str(row.get("pool_id") or "").strip()
+        if not pool_code:
+            continue
+        current = latest.get(pool_code)
+        if current is None or str(row.get("run_date") or "") >= str(current.get("run_date") or ""):
+            latest[pool_code] = row
+    return latest
+
+
+def _build_trenda_lj_stats(rows: list[dict]) -> dict[str, dict[str, float] | None]:
+    stats: dict[str, dict[str, float] | None] = {}
+    for metric in TRENDA_HOME_METRICS:
+        values: list[float] = []
+        for row in rows:
+            value = row.get(metric)
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, (int, float)) and not math.isnan(value):
+                values.append(float(value))
+        if not values:
+            stats[metric] = None
+            continue
+        mean = sum(values) / len(values)
+        variance = sum((v - mean) ** 2 for v in values) / len(values)
+        stats[metric] = {"mean": mean, "sd": math.sqrt(variance)}
+    return stats
+
+
+def _build_trenda_lj_stats_by_machine(rows: list[dict]) -> dict[str, dict[str, dict[str, float] | None]]:
+    by_machine: dict[str, list[dict]] = {}
+    for row in rows:
+        machine = str(row.get("machine") or "Unknown").strip()
+        if not machine:
+            machine = "Unknown"
+        by_machine.setdefault(machine, []).append(row)
+
+    return {machine: _build_trenda_lj_stats(machine_rows) for machine, machine_rows in by_machine.items()}
+
+
+def _calculate_trenda_overall_performance(row: dict, stats: dict[str, dict[str, float] | None]) -> dict[str, str]:
+    low = 0
+    high = 0
+    used = 0
+    for metric in TRENDA_HOME_METRICS:
+        stat = stats.get(metric)
+        if not stat:
+            continue
+        value = row.get(metric)
+        if isinstance(value, bool):
+            continue
+        if not isinstance(value, (int, float)) or math.isnan(value):
+            continue
+        used += 1
+        if stat.get("sd") == 0:
+            continue
+        z = (float(value) - stat["mean"]) / stat["sd"]
+        if z <= -2:
+            low += 1
+        elif z >= 2:
+            high += 1
+    if not used:
+        return {
+            "label": "No data",
+            "cls": "lj-nd",
+            "title": "No numeric metrics available for comparison.",
+        }
+    if not low and not high:
+        return {
+            "label": "Within range",
+            "cls": "lj-ok",
+            "title": "Within ±2SD across available metrics.",
+        }
+    if low and not high:
+        return {
+            "label": "Low",
+            "cls": "lj-low",
+            "title": f"{low} metric(s) below -2SD.",
+        }
+    if high and not low:
+        return {
+            "label": "High",
+            "cls": "lj-high",
+            "title": f"{high} metric(s) above +2SD.",
+        }
+    return {
+        "label": "High & Low",
+        "cls": "lj-mixed",
+        "title": f"{low} low and {high} high metric outlier(s).",
+    }
 
 
 _TRACKER_FALLBACK_HEADERS = [
@@ -784,11 +947,28 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
           v.last_run_at
         FROM mdx.pools p
         LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
-        ORDER BY p.pool_code
-        LIMIT 50
+        ORDER BY v.last_run_at DESC NULLS LAST, p.pool_code ASC
+        LIMIT 5000
     """
     rows = db.execute(text(sql))
     pools = [dict(r._mapping) for r in rows]
+    trenda_rows = _load_trenda_rows_for_ui(db)
+    latest_trenda = _latest_trenda_by_pool(trenda_rows)
+    lj_stats_by_machine = _build_trenda_lj_stats_by_machine(trenda_rows)
+    for p in pools:
+        p["trend"] = latest_trenda.get(str(p.get("pool_code") or ""))
+        if p["trend"]:
+            machine = str(p["trend"].get("machine") or "Unknown").strip() or "Unknown"
+            p["overall_performance"] = _calculate_trenda_overall_performance(
+                p["trend"],
+                lj_stats_by_machine.get(machine, {}),
+            )
+        else:
+            p["overall_performance"] = {
+                "label": "No data",
+                "cls": "lj-nd",
+                "title": "No TrendA row available for this pool.",
+            }
 
     # Load Virtual Panels (vpanels) for management tab
     try:
@@ -873,6 +1053,8 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
             "request": request,
             "user": user,
             "pools": pools,
+            "trenda_rows": trenda_rows,
+            "trenda_metrics": TRENDA_HOME_METRICS,
             "vpanels": vpanels,
             "allowed_panel_choices": allowed_panel_choices,
             "vp_gene_query": (request.query_params.get("vp_genes") or ""),
@@ -884,6 +1066,38 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
     resp.headers["Cache-Control"] = "no-store"
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return resp
+
+
+@router.get("/trenda")
+def trenda(request: Request, user = Depends(require_auth)):
+    """Open the original TrendA landing page from the MarsGenLab nav."""
+    from fastapi.responses import RedirectResponse
+
+    return RedirectResponse(
+        url=str(request.url_for("trenda_page", page_name="page1_runs.html")),
+        status_code=302,
+    )
+
+
+@router.get("/trenda/{page_name}", name="trenda_page")
+def trenda_page(page_name: str, user = Depends(require_auth)):
+    """Serve one generated TrendA HTML page behind MarsGenLab authentication."""
+    from fastapi import HTTPException
+    from fastapi.responses import FileResponse, HTMLResponse
+
+    page_path = resolve_trenda_page_path(page_name)
+    if page_path is None:
+        raise HTTPException(status_code=404, detail="TrendA page not found")
+
+    rendered_html = render_trenda_page_html(page_name, page_path)
+    if rendered_html is not None:
+        response = HTMLResponse(rendered_html)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    response = FileResponse(str(page_path), media_type="text/html")
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @router.post("/pools/generate")
@@ -1551,6 +1765,11 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     # Keep pool detail responsive: BRCA file parsing is loaded on-demand from
     # a dedicated endpoint when the modal is opened.
     brca_checks_enabled = str(pool_row.get("status") or "").strip().lower() in ("completed", "processed")
+    all_trenda_rows = _load_trenda_rows_for_ui(db)
+    pool_trenda_rows = _load_trenda_rows_for_ui(
+        db,
+        pool_code=str(pool_row.get("pool_code") or ""),
+    )
 
     # Ensure CSRF cookie is available for inline forms on page
     csrf_token = ensure_csrf_cookie(request)
@@ -1566,6 +1785,9 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
             "proc_status": proc_status,
             "run_summary": run_summary,
             "run_lanes": run_lanes,
+            "all_trenda_rows": all_trenda_rows,
+            "pool_trenda_rows": pool_trenda_rows,
+            "trenda_metrics": TRENDA_HOME_METRICS,
             "multiqc_url": multiqc_url,
             "ext_multiqc_url": ext_multiqc_url,
             "tracker_xlsx_url": tracker_xlsx_url,

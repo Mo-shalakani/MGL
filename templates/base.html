@@ -29,6 +29,7 @@
         </div>
         <nav class="nav">
           <a href="{{ request.url_for('home') }}">Home</a>
+          <a href="{{ request.url_for('trenda') }}">TrendA</a>
           <form method="post" action="{{ request.url_for('logout') }}" style="display:inline" onsubmit="this.querySelector('input[name=csrf_token]').value = getCookie('csrf_token');">
             <input type="hidden" name="csrf_token" value="" />
             <button class="nav__logout" type="submit">Logout</button>

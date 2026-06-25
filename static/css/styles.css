@@ -137,7 +137,6 @@ body {
   background: color-mix(in srgb, var(--md-success) 10%, var(--md-bg));
   color: color-mix(in srgb, var(--md-success) 85%, var(--md-on-bg));
 }
-
 /* Buttons */
 .md-btn {
   display: inline-flex;
@@ -305,6 +304,13 @@ body {
 }
 .brand__accent {
   color: var(--accent);
+}
+.nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .nav a, .nav button {
   color: var(--md-on-bg);
@@ -789,6 +795,108 @@ a:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 3px; bor
 .procstat-table-wrap {
   margin-top: 0;
   max-height: min(52vh, 420px);
+}
+
+/* Integrated TrendA controls */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.home-pool-toolbar {
+  display: grid;
+  grid-template-columns: auto minmax(220px, 1fr) minmax(160px, 220px) auto auto;
+  gap: 10px;
+  align-items: end;
+  margin: 2px 0 12px;
+}
+.home-pool-toolbar--compact {
+  grid-template-columns: minmax(160px, 240px);
+  margin-top: 14px;
+}
+.home-pool-search,
+.home-trenda-metric {
+  margin: 0;
+}
+.trend-panel {
+  border: 1px solid color-mix(in srgb, var(--md-outline) 18%, transparent);
+  background: color-mix(in srgb, #ffffff 70%, var(--md-surface-container));
+  border-radius: var(--r-md);
+  margin: 0 0 12px;
+  overflow: hidden;
+}
+.trend-plot {
+  min-height: 320px;
+  width: 100%;
+}
+.trend-plot--compact {
+  min-height: 280px;
+}
+.table-sort {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+}
+.table-sort:hover,
+.table-sort:focus {
+  color: var(--md-primary);
+  text-decoration: underline;
+}
+.t-select {
+  width: 34px;
+  text-align: center;
+}
+.trend-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(120px, 1fr));
+  gap: 10px;
+  margin: 4px 0 8px;
+}
+.trend-stat {
+  border: 1px solid color-mix(in srgb, var(--md-outline) 18%, transparent);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--md-bg) 62%, transparent);
+  padding: 12px 14px;
+}
+.trend-stat__label {
+  display: block;
+  color: var(--md-on-surface-variant);
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.trend-stat__value {
+  display: block;
+  font-size: 22px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.pool-detail-tabs {
+  margin: 12px 0 4px;
+}
+.pool-overview-panel {
+  padding: 4px 0 12px;
+}
+
+@media (max-width: 900px) {
+  .home-pool-toolbar {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+  .trend-overview-grid {
+    grid-template-columns: repeat(2, minmax(120px, 1fr));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
