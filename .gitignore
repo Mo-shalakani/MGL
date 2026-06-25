@@ -33,3 +33,7 @@ Samplesheets/*
 
 upload_38_vpanels.sh
 upload_panels.sh
+
+# TrendA generated CSV artifacts
+trenda/Total_summary.csv
+trenda/cleaned_file.csv
