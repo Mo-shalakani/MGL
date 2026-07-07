@@ -46,53 +46,89 @@
           justify-content: center;
           margin-bottom: 12px;
         }
-        .trend-page-top .trend-config-table {
-          width: 100%;
-          border-collapse: separate;
-          border-spacing: 0;
-          border: 1px solid #dbe2ea;
-          border-radius: 14px;
-          background: #ffffff;
-          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
-          overflow: hidden;
+        .trend-page-top .trend-control-grid {
+          display: grid;
+          grid-template-columns: minmax(240px, 1.25fr) minmax(220px, 1.1fr) minmax(150px, 0.75fr) minmax(260px, 1fr);
+          grid-template-rows: auto auto;
+          gap: 12px;
+          align-items: stretch;
+          grid-auto-flow: row;
           margin-bottom: 12px;
         }
-        .trend-page-top .trend-config-table td {
-          vertical-align: top;
-          padding: 14px;
+        .trend-page-top .trend-control-slot {
+          display: block;
+          min-width: 0;
+          min-height: 0;
         }
-        .trend-page-top .trend-config-main-cell {
-          width: 64%;
-        }
-        .trend-page-top .trend-config-legend-cell {
-          width: 36%;
-        }
-        .trend-page-top .trend-config-fields {
-          display: grid;
-          grid-template-columns: minmax(240px, 1fr) minmax(300px, 1.2fr);
-          gap: 12px 18px;
-          align-items: end;
-          margin-top: 10px;
-        }
-        .trend-page-top .trend-search-machine-row {
+        .trend-page-top .trend-control-card {
           display: flex;
-          align-items: flex-end;
-          gap: 18px;
-          flex-wrap: wrap;
-          margin-top: 8px;
-        }
-        .trend-page-top .plot-search-wrap {
-          display: inline-flex;
-          align-items: center;
-          gap: 10px;
-        }
-        .trend-page-top .trend-sequencer-control {
-          display: inline-flex;
           flex-direction: column;
-          gap: 6px;
+          justify-content: flex-start;
+          gap: 8px;
+          box-sizing: border-box;
+          padding: 10px 14px;
+          border: 1px solid #dbe2ea;
+          border-radius: 12px;
+          background: #ffffff;
+          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+          min-width: 0;
+          width: 100%;
+          min-height: 0;
           margin: 0;
         }
-        .trend-page-top .trend-sequencer-control .home-machine-tabs {
+        .trend-page-top .trend-search-card {
+          grid-column: 1 / 2;
+          grid-row: 1;
+        }
+        .trend-page-top .trend-sequencer-card {
+          grid-column: 2 / 3;
+          grid-row: 1;
+        }
+        .trend-page-top .trend-yield-g-slot {
+          grid-column: 3 / 5;
+          grid-row: 1;
+        }
+        .trend-page-top .trend-yield-g-card {
+          min-width: 0;
+          height: 100%;
+        }
+        .trend-page-top .trend-metric-card {
+          grid-column: 1 / 2;
+          grid-row: 2;
+        }
+        .trend-page-top .trend-pipeline-card {
+          grid-column: 2 / 3;
+          grid-row: 2;
+        }
+        .trend-page-top .trend-side-card {
+          grid-column: 3 / 4;
+          grid-row: 2;
+        }
+        .trend-page-top .trend-legend-card {
+          grid-column: 4 / 5;
+          grid-row: 2;
+          padding: 0;
+          overflow: hidden;
+        }
+        .trend-page-top .plot-search-wrap {
+          display: flex;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 8px;
+        }
+        .trend-page-top .trend-sequencer-control {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          margin: 0;
+        }
+        .trend-page-top .trend-control-hint {
+          color: #64748b;
+          font-size: 11px;
+          font-weight: 500;
+          line-height: 1.2;
+        }
+        .trend-page-top .trend-control-card .home-machine-tabs {
           margin-bottom: 0;
         }
         .trend-page-top .top {
@@ -129,7 +165,8 @@
           padding: 9px 11px;
           border: 1px solid #dbe2ea;
           border-radius: 10px;
-          min-width: 240px;
+          min-width: 0;
+          width: 100%;
           background: #fff;
           color: #0f172a;
         }
@@ -138,8 +175,10 @@
         }
         .trend-page-top .search-input-wrap {
           position: relative;
-          display: inline-flex;
+          display: flex;
           align-items: center;
+          width: 100%;
+          min-width: 0;
         }
         .trend-page-top .clear-search-btn {
           position: absolute;
@@ -179,9 +218,9 @@
           border-collapse: separate;
           border-spacing: 0;
           background: rgba(255,255,255,0.96);
-          border: 1px solid #dbe2ea;
-          border-radius: 12px;
-          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+          border: 0;
+          border-radius: 0;
+          box-shadow: none;
           overflow: hidden;
           font-size: 12px;
           color: #64748b;
@@ -241,10 +280,10 @@
           overflow: hidden;
         }
         .trend-page-top .trend-plot-control {
-          display: inline-flex;
+          display: flex;
           flex-direction: column;
           gap: 6px;
-          min-width: 180px;
+          min-width: 0;
         }
         .trend-page-top .trend-plot-top-controls {
           position: absolute;
@@ -363,10 +402,11 @@
           flex-wrap: wrap;
         }
         .home-machine-tabs {
-          display: inline-flex;
+          display: flex;
           gap: 10px;
           flex-wrap: wrap;
           margin-bottom: 16px;
+          min-width: 0;
         }
         .machine-tab {
           border: 1px solid #cbd5e1;
@@ -377,6 +417,7 @@
           cursor: pointer;
           font-weight: 600;
           transition: all 0.15s ease;
+          white-space: nowrap;
         }
         .machine-tab.active {
           background: #0f172a;
@@ -394,8 +435,8 @@
           font-weight: 600;
           line-height: 1;
         }
-        .lj-ok { background:#ecfdf5; color:#166534; border-color:#bbf7d0; }
-        .lj-low { background:#fef2f2; color:#dc2626; border-color:#fecaca; }
+        .lj-ok { background:#CDEFE3; color:#006B4F; border-color:#9FD8C5; }
+        .lj-low { background:#F1D2E6; color:#CC79A7; border-color:#D7A7C5; }
         .lj-high { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; }
         .lj-mixed { background:#fff1f2; color:#9f1239; border-color:#fecdd3; }
         .lj-nd { background:#f8fafc; color:#475569; border-color:#cbd5e1; }
@@ -403,19 +444,18 @@
           min-height: 420px;
         }
         @media (max-width: 900px) {
-          .trend-page-top .trend-config-table,
-          .trend-page-top .trend-config-table tbody,
-          .trend-page-top .trend-config-table tr,
-          .trend-page-top .trend-config-table td {
-            display: block;
-            width: 100%;
-          }
-          .trend-page-top .trend-config-legend-cell {
-            border-left: 0;
-            border-top: 0;
-          }
-          .trend-page-top .trend-config-fields {
+          .trend-page-top .trend-control-grid {
             grid-template-columns: 1fr;
+          }
+          .trend-page-top .trend-search-card,
+          .trend-page-top .trend-sequencer-card,
+          .trend-page-top .trend-yield-g-slot,
+          .trend-page-top .trend-metric-card,
+          .trend-page-top .trend-pipeline-card,
+          .trend-page-top .trend-side-card,
+          .trend-page-top .trend-legend-card {
+            grid-column: 1;
+            grid-row: auto;
           }
           .trend-page-top .trend-plot-shell {
             overflow: visible;
@@ -436,78 +476,85 @@
         <div class="trend-status-row">
           <div id="home-status" class="pill">Ready</div>
         </div>
-        <table class="trend-config-table" aria-label="TrendA plot controls and legend">
-          <tbody>
-            <tr>
-              <td class="trend-config-main-cell">
-                <div class="title-row">
-                  <h2>Compare runs</h2>
-                </div>
-                <div class="trend-search-machine-row">
-                  <div class="plot-search-wrap">
-                    <span class="metric-label">Search plotted points</span>
-                    <div class="search-input-wrap">
-                      <input id="home-point-search" type="text" placeholder="Run / Pool / Date" />
-                      <button id="home-clear-point-search-btn" class="clear-search-btn" title="Clear search">×</button>
-                    </div>
-                  </div>
-                  <label class="md-label trend-sequencer-control">
-                    <span>Sequencer</span>
-                    <div class="home-machine-tabs" id="home-machine-tabs">
-                      <button type="button" class="machine-tab active" data-machine="LH00575">LH00575</button>
-                      <button type="button" class="machine-tab" data-machine="A00420">A00420</button>
-                    </div>
-                  </label>
-                </div>
-                <div class="trend-config-fields">
-                  <label class="md-label trend-plot-control">
-                    <span>Metric</span>
-                    <select class="md-input" id="home-trenda-metric">
-                      {% for metric in trenda_metrics %}
-                        <option value="{{ metric }}" {% if metric == '% >= Q30' %}selected{% endif %}>{{ metric }}</option>
-                      {% endfor %}
-                    </select>
-                  </label>
-                  <label class="md-label trend-plot-control">
-                    <span>Pipeline</span>
-                    <div id="home-pipeline-filters" class="pipeline-filter-group">
-                      <label><input type="checkbox" value="Somatic" checked> Somatic</label>
-                      <label><input type="checkbox" value="Germline" checked> Germline</label>
-                      <label><input type="checkbox" value="cfDNA" checked> cfDNA</label>
-                      <label><input type="checkbox" value="Mixed" checked> Mixed</label>
-                    </div>
-                  </label>
-                </div>
-              </td>
-              <td class="trend-config-legend-cell">
-                <table class="color-legend" aria-label="Plot legend">
-                  <tbody>
-                    <tr>
-                      <td class="legend-symbol-cell"><span class="legend-dot" style="background: #22c55e;"></span></td>
-                      <td>Green: within range (mean ±2 SD)</td>
-                    </tr>
-                    <tr>
-                      <td class="legend-symbol-cell"><span class="legend-dot" style="background: #dc2626;"></span></td>
-                      <td>Red: low (&lt; mean -2 SD)</td>
-                    </tr>
-                    <tr>
-                      <td class="legend-symbol-cell"><span class="legend-dot" style="background: #0ea5e9;"></span></td>
-                      <td>Blue: high (&gt; mean +2 SD)</td>
-                    </tr>
-                    <tr>
-                      <td class="legend-symbol-cell"><span class="legend-symbol">○</span></td>
-                      <td>Circle: standard Pool ID format (`Pool_XXXX`)</td>
-                    </tr>
-                    <tr>
-                      <td class="legend-symbol-cell"><span class="legend-symbol">◆</span></td>
-                      <td>Diamond: non-standard Pool ID format</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="trend-control-grid" aria-label="TrendA plot controls and legend">
+          <div class="trend-control-card trend-search-card">
+            <div class="plot-search-wrap">
+              <span class="metric-label">Search plotted points</span>
+              <div class="search-input-wrap">
+                <input id="home-point-search" type="text" placeholder="Run / Pool / Date" />
+                <button id="home-clear-point-search-btn" class="clear-search-btn" title="Clear search">×</button>
+              </div>
+            </div>
+          </div>
+          <label class="md-label trend-control-card trend-sequencer-card trend-sequencer-control">
+            <span>Sequencer</span>
+            <div class="home-machine-tabs" id="home-machine-tabs">
+              <button type="button" class="machine-tab active" data-machine="LH00575">LH00575</button>
+              <button type="button" class="machine-tab" data-machine="A00420">A00420</button>
+            </div>
+          </label>
+          <div class="trend-control-slot trend-yield-g-slot">
+            <label id="home-yield-g-kit-control" style="display:none;" class="md-label trend-control-card trend-yield-g-card trend-sequencer-control">
+              <span>Yield G kit</span>
+              <div class="home-machine-tabs" id="home-yield-g-kit-tabs">
+                <button type="button" class="machine-tab active" data-yield-g-reagent="1.5b">1.5B</button>
+                <button type="button" class="machine-tab" data-yield-g-reagent="sp300">SP300</button>
+                <button type="button" class="machine-tab" data-yield-g-reagent="s1300">S1300</button>
+              </div>
+              <span class="trend-control-hint">Only applies to Yield G</span>
+            </label>
+          </div>
+          <label class="md-label trend-control-card trend-metric-card trend-plot-control">
+            <span>Metric</span>
+            <select class="md-input" id="home-trenda-metric">
+              {% for metric in trenda_metrics %}
+                <option value="{{ metric }}" {% if metric == '% >= Q30' %}selected{% endif %}>{{ metric }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="md-label trend-control-card trend-pipeline-card trend-plot-control">
+            <span>Pipeline</span>
+            <div id="home-pipeline-filters" class="pipeline-filter-group">
+              <label><input type="checkbox" value="Somatic" checked> Somatic</label>
+              <label><input type="checkbox" value="Germline" checked> Germline</label>
+              <label><input type="checkbox" value="cfDNA" checked> cfDNA</label>
+              <label><input type="checkbox" value="Mixed" checked> Mixed</label>
+            </div>
+          </label>
+          <label class="md-label trend-control-card trend-side-card trend-plot-control">
+            <span>Side</span>
+            <div id="home-side-filters" class="pipeline-filter-group">
+              <label><input type="checkbox" value="A" checked> A</label>
+              <label><input type="checkbox" value="B" checked> B</label>
+            </div>
+          </label>
+          <div class="trend-control-card trend-legend-card">
+            <table class="color-legend" aria-label="Plot legend">
+              <tbody>
+                <tr>
+                  <td class="legend-symbol-cell"><span class="legend-dot" style="background: #009E73;"></span></td>
+                  <td>Teal: within range</td>
+                </tr>
+                <tr>
+                  <td class="legend-symbol-cell"><span class="legend-dot" style="background: #CC79A7;"></span></td>
+                  <td>Purple: low</td>
+                </tr>
+                <tr>
+                  <td class="legend-symbol-cell"><span class="legend-symbol" style="display:inline-block;width:18px;border-top:2px dashed #0072B2;vertical-align:middle;"></span></td>
+                  <td>Blue dotted line: mean</td>
+                </tr>
+                <tr>
+                  <td class="legend-symbol-cell"><span class="legend-symbol">○</span></td>
+                  <td>Circle: standard Pool ID format (`Pool_XXXX`)</td>
+                </tr>
+                <tr>
+                  <td class="legend-symbol-cell"><span class="legend-symbol">◆</span></td>
+                  <td>Diamond: non-standard Pool ID format</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
         <div class="trend-plot-frame">
           <div class="trend-plot-shell">
             <div id="home-trenda-plot" class="trend-plot"></div>
@@ -559,11 +606,13 @@
       <div class="home-table-toolbar">
         <label class="md-label home-pool-search">
           <span class="sr-only">Search pools</span>
-          <input class="md-input" type="search" id="home-pool-search" placeholder="Search pools, runs, status, pipeline" />
+          <input class="md-input" type="search" id="home-pool-search" placeholder="Search pools, runs, Last Run dates, status" />
         </label>
         <div class="home-table-actions">
           {{ mdui.md_button("Plot selected", variant="outlined", size="sm", type="button", attrs='id="home-plot-selected"') }}
-          {{ mdui.md_button("Plot all", variant="outlined", size="sm", type="button", attrs='id="home-plot-visible"') }}
+          {{ mdui.md_button("Plot visible", variant="outlined", size="sm", type="button", attrs='id="home-plot-visible"') }}
+          {{ mdui.md_button("Plot all data", variant="outlined", size="sm", type="button", attrs='id="home-plot-all-data"') }}
+          {{ mdui.md_button("Export selected", variant="outlined", size="sm", type="button", attrs='id="home-export-selected"') }}
           {{ mdui.md_button("Clear selected", variant="outlined", size="sm", type="button", attrs='id="home-clear-selected"') }}
         </div>
       </div>
@@ -585,7 +634,7 @@
             {% for p in pools %}
             {% set t = p.trend or {} %}
             <tr
-              data-search="{{ (p.pool_code ~ ' ' ~ (p.status or '') ~ ' ' ~ (p.pipeline or '') ~ ' ' ~ (p.run_folder_id or ''))|lower }}"
+              data-search="{{ p|home_pool_search_text }}"
               data-pool="{{ p.pool_code }}"
               data-pool-id="{{ p.id }}"
               data-status="{{ p.status or '' }}"
@@ -593,6 +642,7 @@
               data-run="{{ p.run_folder_id or '' }}"
               data-samples="{{ p.sample_count or 0 }}"
               data-last="{{ p.last_run_at.isoformat() if p.last_run_at else '' }}"
+              data-last-search="{{ p.last_run_at|last_run_search_terms }}"
               data-q30="{{ t.get('% >= Q30') if t.get('% >= Q30') is not none else '' }}"
               data-error="{{ t.get('Error Rate') if t.get('Error Rate') is not none else '' }}"
               data-yield="{{ t.get('Yield G') if t.get('Yield G') is not none else '' }}"
@@ -628,11 +678,16 @@
           const pointSearch = document.getElementById('home-point-search');
           const clearPointSearchBtn = document.getElementById('home-clear-point-search-btn');
           const plotSelectedBtn = document.getElementById('home-plot-selected');
-          const plotAllBtn = document.getElementById('home-plot-visible');
+          const plotVisibleBtn = document.getElementById('home-plot-visible');
+          const plotAllDataBtn = document.getElementById('home-plot-all-data');
+          const exportSelectedBtn = document.getElementById('home-export-selected');
           const clearSelectedBtn = document.getElementById('home-clear-selected');
           const statusEl = document.getElementById('home-status');
           const machineTabs = document.getElementById('home-machine-tabs');
+          const yieldGKitControl = document.getElementById('home-yield-g-kit-control');
+          const yieldGKitTabs = document.getElementById('home-yield-g-kit-tabs');
           const pipelineFilters = document.getElementById('home-pipeline-filters');
+          const sideFilters = document.getElementById('home-side-filters');
           const plotEl = document.getElementById('home-trenda-plot');
           const zoomInBtn = document.getElementById('home-zoom-in');
           const zoomOutBtn = document.getElementById('home-zoom-out');
@@ -644,14 +699,45 @@
           const poolDetailUrlTemplate = "{{ request.url_for('pool_detail', pool_id=0) }}";
           const trendRows = {{ trenda_rows|tojson }};
           const trendMetrics = {{ trenda_metrics|tojson }};
-          if (!table || !metricSelect || !pointSearch || !clearPointSearchBtn || !plotSelectedBtn || !plotAllBtn || !statusEl || !machineTabs || !plotEl || !zoomInBtn || !zoomOutBtn || !resetZoomBtn || !panLeftBtn || !panRightBtn || !panUpBtn || !panDownBtn) return;
+          if (!table || !searchPool || !metricSelect || !pointSearch || !clearPointSearchBtn || !plotSelectedBtn || !plotVisibleBtn || !plotAllDataBtn || !exportSelectedBtn || !statusEl || !machineTabs || !plotEl || !zoomInBtn || !zoomOutBtn || !resetZoomBtn || !panLeftBtn || !panRightBtn || !panUpBtn || !panDownBtn) return;
 
           const tbody = table.querySelector('tbody');
           const rows = Array.from(tbody.querySelectorAll('tr'));
+          const originalRows = [...rows];
           const numericKeys = new Set(['samples', 'q30', 'error', 'yield', 'occupied']);
           let sortState = { key: 'pool', dir: 'asc' };
           let lastDefaultXRange = null;
           let lastDefaultYRange = null;
+          const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+          // Controls the initial vertical zoom for the home TrendA plot.
+          // The clinical-style colouring still uses +/-2 SD; this only decides
+          // how much surrounding SD context is visible when the plot first loads.
+          const HOME_TRENDA_VISIBLE_SD_STEPS = 5;
+          const HOME_TRENDA_MIN_ZOOM_X_SPAN_MS = 7 * ONE_DAY_MS;
+          const HOME_TRENDA_MIN_ZOOM_Y_FRACTION = 0.01;
+          const HOME_TRENDA_DEFAULT_MACHINE = 'LH00575';
+          const HOME_Q30_METRIC = '% >= Q30';
+          const HOME_Q30_ACCEPTANCE_MIN = 85;
+          const HOME_READ_PF_METRIC = '% Read Pf';
+          const HOME_READ_PF_SOURCE_METRIC = 'Reads PF%';
+          const HOME_READ_PF_LEGACY_SOURCE_METRIC = 'Reads Pf%';
+          const HOME_READ_PF_ACCEPTANCE_MIN = 75;
+          const HOME_ERROR_RATE_METRIC = 'Error Rate';
+          const HOME_ERROR_RATE_ACCEPTANCE_MAX = 1;
+          const HOME_ERROR_RATE_GUIDE_MAX = 10;
+          const HOME_ERROR_RATE_VISIBLE_MAX = 0.25;
+          const HOME_ALIGNED_METRIC = '% Aligned';
+          const HOME_ALIGNED_MIN = 0.66;
+          const HOME_ALIGNED_MAX = 2.66;
+          const HOME_YIELD_G_METRIC = 'Yield G';
+          const HOME_YIELD_G_ACCEPTANCE_BY_REAGENT = { '1.5b': 500, sp300: 200, s1300: 500 };
+          const CLINICALLY_VALIDATED_METRICS = new Set([
+            HOME_Q30_METRIC,
+            HOME_YIELD_G_METRIC,
+            HOME_ERROR_RATE_METRIC,
+            HOME_ALIGNED_METRIC,
+            HOME_READ_PF_METRIC,
+          ]);
 
           const poolIdByCode = {};
           const machineGroups = trendRows.reduce((acc, row) => {
@@ -669,10 +755,11 @@
             }
           });
 
-          let activeMachine = 'LH00575';
+          let activeMachine = HOME_TRENDA_DEFAULT_MACHINE;
           if (!machineGroups[activeMachine]) {
             activeMachine = Object.keys(machineGroups)[0] || activeMachine;
           }
+          let activeYieldGReagent = '1.5b';
 
           function asNumber(value) {
             const n = Number.parseFloat(value || '');
@@ -685,10 +772,66 @@
             return (row.dataset[key] || '').toLowerCase();
           }
 
+          function normalizeSearchText(value) {
+            return String(value || '').trim().toLowerCase();
+          }
+
+          const MONTH_SEARCH_RE = /\b(jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|aug|august|sep|sept|september|oct|october|nov|november|dec|december)\b/;
+
+          function isDateLikePoolSearch(value) {
+            const q = normalizeSearchText(value);
+            if (!q) return false;
+            if (/^(pool|run|status|pipeline|sample|samples):/.test(q)) return false;
+            if (/^(date|last|last-run|last_run|lastrun):/.test(q)) return true;
+            if (/^(19|20)\d{2}$/.test(q)) return true;
+            if (/^(19|20)\d{2}[-/.]\d{1,2}([-/\.]\d{1,2})?$/.test(q)) return true;
+            if (/^\d{1,2}[-/.]\d{1,2}([-/\.]\d{2,4})?$/.test(q)) return true;
+            return MONTH_SEARCH_RE.test(q) && /\d/.test(q);
+          }
+
+          function searchFieldText(row, field) {
+            if (field === 'last') return normalizeSearchText(`${row.dataset.last || ''} ${row.dataset.lastSearch || ''}`);
+            if (field === 'pool') return normalizeSearchText(row.dataset.pool);
+            if (field === 'run') return normalizeSearchText(row.dataset.run);
+            if (field === 'status') return normalizeSearchText(row.dataset.status);
+            if (field === 'pipeline') return normalizeSearchText(row.dataset.pipeline);
+            if (field === 'samples') return normalizeSearchText(row.dataset.samples);
+            return normalizeSearchText(`${row.dataset.search || ''} ${row.dataset.lastSearch || ''}`);
+          }
+
+          function searchTokenMatches(row, token) {
+            const fieldMatch = token.match(/^(date|last|last-run|last_run|lastrun|pool|run|status|pipeline|sample|samples):(.+)$/);
+            if (fieldMatch) {
+              const fieldAliases = {
+                date: 'last',
+                last: 'last',
+                'last-run': 'last',
+                last_run: 'last',
+                lastrun: 'last',
+                sample: 'samples',
+                samples: 'samples',
+              };
+              const field = fieldAliases[fieldMatch[1]] || fieldMatch[1];
+              return searchFieldText(row, field).includes(fieldMatch[2]);
+            }
+            if (isDateLikePoolSearch(token)) {
+              return searchFieldText(row, 'last').includes(token);
+            }
+            return searchFieldText(row, 'all').includes(token);
+          }
+
+          function poolRowMatchesSearch(row, query) {
+            const q = normalizeSearchText(query);
+            if (!q) return true;
+            const tokens = q.split(/\s+/).filter(Boolean);
+            if (!tokens.length) return true;
+            return tokens.every((token) => searchTokenMatches(row, token));
+          }
+
           function applyPoolSearch() {
-            const q = (searchPool.value || '').trim().toLowerCase();
+            const q = searchPool.value || '';
             rows.forEach((row) => {
-              row.hidden = q && !(row.dataset.search || '').includes(q);
+              row.hidden = !poolRowMatchesSearch(row, q);
             });
           }
 
@@ -733,6 +876,12 @@
             return String(x);
           }
 
+          function metricDisplayValue(metric, value) {
+            const formatted = fmt(value);
+            if (formatted === 'No data') return formatted;
+            return isYieldGMetric(metric) ? `${formatted} Gb` : formatted;
+          }
+
           function setStatus(msg) {
             statusEl.textContent = msg;
           }
@@ -757,10 +906,22 @@
             return String(value || 'Unknown').trim().toLowerCase();
           }
 
+          function normalizeSide(value) {
+            return String(value || 'Unknown').trim().toLowerCase();
+          }
+
+          function normalizeReagent(value) {
+            const reagent = String(value || 'Unknown').trim().toLowerCase();
+            if (reagent.includes('1.5b')) return '1.5b';
+            if (reagent.includes('sp300')) return 'sp300';
+            if (reagent.includes('s1300')) return 's1300';
+            return reagent;
+          }
+
           const pipelineLineColors = {
             somatic: '#8b5cf6',
             germline: '#0ea5e9',
-            cfdna: '#f59e0b',
+            cfdna: '#0072B2',
             mixed: '#10b981',
             demo: '#6b7280',
             unknown: '#475569',
@@ -795,10 +956,499 @@
             return types.length ? types.join(', ') : 'no pipelines';
           }
 
+          const sideLabels = {
+            a: 'Side A',
+            b: 'Side B',
+          };
+
+          function selectedSideTypes() {
+            if (!sideFilters) return new Set(Object.keys(sideLabels));
+            return new Set(
+              Array.from(sideFilters.querySelectorAll('input[type=checkbox]'))
+                .filter((input) => input.checked)
+                .map((input) => normalizeSide(input.value))
+                .filter((value) => Object.keys(sideLabels).includes(value))
+            );
+          }
+
+          function selectedSideLabel() {
+            const sides = Array.from(selectedSideTypes()).map((value) => sideLabels[value] || value);
+            if (sides.length === Object.keys(sideLabels).length) {
+              return 'both sides';
+            }
+            return sides.length ? sides.join(', ') : 'no sides';
+          }
+
+          const reagentLabels = {
+            '1.5b': '1.5B',
+            sp300: 'SP300',
+            s1300: 'S1300',
+          };
+
+          function selectedReagentTypes() {
+            return new Set(Object.keys(reagentLabels));
+          }
+
+          function selectedReagentLabel() {
+            return 'all reagents';
+          }
+
+          function isQ30Metric(metric) {
+            return String(metric || '').trim() === HOME_Q30_METRIC;
+          }
+
+          function isReadPfMetric(metric) {
+            const value = String(metric || '').trim();
+            return value === HOME_READ_PF_METRIC
+              || value === HOME_READ_PF_SOURCE_METRIC
+              || value === HOME_READ_PF_LEGACY_SOURCE_METRIC;
+          }
+
+          function isPercentAlignedMetric(metric) {
+            return String(metric || '').trim() === HOME_ALIGNED_METRIC;
+          }
+
+          function isErrorRateMetric(metric) {
+            return String(metric || '').trim() === HOME_ERROR_RATE_METRIC;
+          }
+
+          function isYieldGMetric(metric) {
+            return String(metric || '').trim() === HOME_YIELD_G_METRIC;
+          }
+
+          function isClinicallyValidatedMetric(metric) {
+            return CLINICALLY_VALIDATED_METRICS.has(String(metric || '').trim());
+          }
+
+          function q30Passes(value) {
+            const numeric = Number(value);
+            return Number.isFinite(numeric) && numeric > HOME_Q30_ACCEPTANCE_MIN;
+          }
+
+          // % >= Q30 LJ colours use fixed acceptance: blue &gt;85%, vermillion &le;85%
+
+          function readPfPasses(value) {
+            const numeric = Number(value);
+            return Number.isFinite(numeric) && numeric > HOME_READ_PF_ACCEPTANCE_MIN;
+          }
+
+          function metricValue(row, metric) {
+            if (isReadPfMetric(metric)) {
+              return row[HOME_READ_PF_METRIC]
+                ?? row[HOME_READ_PF_SOURCE_METRIC]
+                ?? row[HOME_READ_PF_LEGACY_SOURCE_METRIC];
+            }
+            return row[metric];
+          }
+
+          function alignedPasses(value) {
+            const numeric = Number(value);
+            return Number.isFinite(numeric)
+              && numeric >= HOME_ALIGNED_MIN
+              && numeric <= HOME_ALIGNED_MAX;
+          }
+
+          function errorRatePasses(value) {
+            const numeric = Number(value);
+            return Number.isFinite(numeric) && numeric < HOME_ERROR_RATE_ACCEPTANCE_MAX;
+          }
+
+          function yieldGAcceptanceMinForReagent(reagent) {
+            return HOME_YIELD_G_ACCEPTANCE_BY_REAGENT[normalizeReagent(reagent)] ?? null;
+          }
+
+          function yieldGPasses(value, reagent) {
+            const numeric = Number(value);
+            const acceptanceMin = yieldGAcceptanceMinForReagent(reagent);
+            return Number.isFinite(numeric)
+              && acceptanceMin !== null
+              && numeric > acceptanceMin;
+          }
+
+          function applyStaticLowerBoundPercentLayout(layout, values, acceptanceMin) {
+            const numericValues = (values || [])
+              .map((value) => Number(value))
+              .filter((value) => Number.isFinite(value));
+
+            let sd = null;
+            let mean = null;
+            if (numericValues.length >= 2) {
+              mean = numericValues.reduce((a, b) => a + b, 0) / numericValues.length;
+              const variance = numericValues.reduce((a, b) => a + ((b - mean) ** 2), 0) / numericValues.length;
+              sd = Math.sqrt(variance);
+            } else if (numericValues.length === 1) {
+              mean = numericValues[0];
+            }
+
+            const levels = [{
+              label: `Acceptance > ${acceptanceMin}%`,
+              val: acceptanceMin,
+              color: '#0f172a',
+              dash: 'solid',
+              step: 0,
+            }];
+            if (mean !== null) {
+              levels.push({
+                label: 'Mean',
+                val: mean,
+                color: '#0072B2',
+                dash: 'dash',
+                step: 0,
+              });
+            }
+
+            if (sd !== null && sd !== 0) {
+              const maxBelow = Math.ceil((acceptanceMin - 0) / sd);
+              const maxAbove = Math.ceil((100 - acceptanceMin) / sd);
+              const maxSteps = Math.max(maxBelow, maxAbove);
+
+              for (let n = -maxSteps; n <= maxSteps; n += 1) {
+                if (n === 0) continue;
+
+                const val = acceptanceMin + n * sd;
+                if (val < 0 || val > 100) continue;
+
+                const color = '#4B5563';
+                const dash = 'dot';
+                const distance = Math.abs(n * sd);
+                const label = `${n > 0 ? '+' : '-'}${distance.toFixed(2)} from cutoff: ${val.toFixed(2)}`;
+                levels.push({ label, val, color, dash, step: n });
+              }
+            }
+
+            layout.shapes.push({
+              type: 'rect',
+              xref: 'paper',
+              x0: 0,
+              x1: 1,
+              yref: 'y',
+              y0: 0,
+              y1: acceptanceMin,
+              fillcolor: '#CC79A7',
+              opacity: 0.18,
+              line: { width: 0 },
+            });
+            layout.shapes.push({
+              type: 'rect',
+              xref: 'paper',
+              x0: 0,
+              x1: 1,
+              yref: 'y',
+              y0: acceptanceMin,
+              y1: 100,
+              fillcolor: '#009E73',
+              opacity: 0.18,
+              line: { width: 0 },
+            });
+
+            for (const l of levels) {
+              layout.shapes.push({
+                type: 'line',
+                xref: 'paper',
+                x0: 0,
+                x1: 1,
+                y0: l.val,
+                y1: l.val,
+                line: { color: l.color, width: 2.4, dash: l.dash },
+              });
+              const isMeanLabel = String(l.label || '').startsWith('Mean');
+              if (l.label && !isMeanLabel) {
+                layout.annotations.push({
+                  xref: 'paper',
+                  x: 1.01,
+                  xanchor: 'left',
+                  yref: 'y',
+                  y: l.val,
+                  text: l.label,
+                  showarrow: false,
+                  font: { size: 11, color: l.color },
+                  align: 'left',
+                });
+              }
+            }
+
+            layout.yaxis.range = [Math.max(0, acceptanceMin - 5), 100];
+          }
+
+          function applyStaticQ30Layout(layout, values) {
+            applyStaticLowerBoundPercentLayout(layout, values, HOME_Q30_ACCEPTANCE_MIN);
+          }
+
+          function applyStaticReadPfLayout(layout, values) {
+            applyStaticLowerBoundPercentLayout(layout, values, HOME_READ_PF_ACCEPTANCE_MIN);
+          }
+
+          function applyStaticErrorRateLayout(layout, values) {
+            const numericValues = (values || [])
+              .map((value) => Number(value))
+              .filter((value) => Number.isFinite(value));
+
+            if (numericValues.length) {
+              const meanY = numericValues.reduce((a, b) => a + b, 0) / numericValues.length;
+              const paddedUpperBound = Math.max(HOME_ERROR_RATE_VISIBLE_MAX, meanY + 0.01);
+              layout.yaxis.range = [0, Math.min(HOME_ERROR_RATE_VISIBLE_MAX, paddedUpperBound)];
+            } else {
+              layout.yaxis.range = [0, HOME_ERROR_RATE_VISIBLE_MAX];
+            }
+            layout.yaxis.autorange = false;
+
+            layout.shapes.push({
+              type: 'rect',
+              xref: 'paper',
+              x0: 0,
+              x1: 1,
+              yref: 'y',
+              y0: 0,
+              y1: HOME_ERROR_RATE_ACCEPTANCE_MAX,
+              fillcolor: '#009E73',
+              opacity: 0.18,
+              line: { width: 0 },
+            });
+            layout.shapes.push({
+              type: 'rect',
+              xref: 'paper',
+              x0: 0,
+              x1: 1,
+              yref: 'y',
+              y0: HOME_ERROR_RATE_ACCEPTANCE_MAX,
+              y1: 100,
+              fillcolor: '#CC79A7',
+              opacity: 0.18,
+              line: { width: 0 },
+            });
+            layout.shapes.push({
+              type: 'line',
+              xref: 'paper',
+              x0: 0,
+              x1: 1,
+              y0: HOME_ERROR_RATE_ACCEPTANCE_MAX,
+              y1: HOME_ERROR_RATE_ACCEPTANCE_MAX,
+              line: { color: '#0f172a', width: 2.4, dash: 'solid' },
+            });
+            layout.annotations.push({
+              xref: 'paper',
+              x: 1.01,
+              xanchor: 'left',
+              yref: 'y',
+              y: HOME_ERROR_RATE_ACCEPTANCE_MAX,
+              text: `Acceptance < ${HOME_ERROR_RATE_ACCEPTANCE_MAX}%`,
+              showarrow: false,
+              font: { size: 11, color: '#0f172a' },
+              align: 'left',
+            });
+
+          }
+
+          function applyStaticAlignedLayout(layout, values) {
+            const numericValues = (values || [])
+              .map((value) => Number(value))
+              .filter((value) => Number.isFinite(value));
+
+            layout.shapes.push({
+              type: 'rect',
+              xref: 'paper',
+              x0: 0,
+              x1: 1,
+              yref: 'y',
+              y0: 0,
+              y1: HOME_ALIGNED_MIN,
+              fillcolor: '#CC79A7',
+              opacity: 0.18,
+              line: { width: 0 },
+            });
+            layout.shapes.push({
+              type: 'rect',
+              xref: 'paper',
+              x0: 0,
+              x1: 1,
+              yref: 'y',
+              y0: HOME_ALIGNED_MIN,
+              y1: HOME_ALIGNED_MAX,
+              fillcolor: '#009E73',
+              opacity: 0.18,
+              line: { width: 0 },
+            });
+            layout.shapes.push({
+              type: 'rect',
+              xref: 'paper',
+              x0: 0,
+              x1: 1,
+              yref: 'y',
+              y0: HOME_ALIGNED_MAX,
+              y1: 100,
+              fillcolor: '#CC79A7',
+              opacity: 0.18,
+              line: { width: 0 },
+            });
+
+            const thresholds = [
+              { val: HOME_ALIGNED_MIN },
+              { val: HOME_ALIGNED_MAX },
+            ];
+            for (const threshold of thresholds) {
+              layout.shapes.push({
+                type: 'line',
+                xref: 'paper',
+                x0: 0,
+                x1: 1,
+                y0: threshold.val,
+                y1: threshold.val,
+                line: { color: '#0f172a', width: 2.4, dash: 'solid' },
+              });
+              layout.annotations.push({
+                xref: 'paper',
+                x: 1.1,
+                xanchor: 'left',
+                yref: 'y',
+                y: threshold.val,
+                text: threshold.val === HOME_ALIGNED_MIN
+                  ? `Lower range: ${HOME_ALIGNED_MIN}%`
+                  : `Upper range: ${HOME_ALIGNED_MAX}%`,
+                showarrow: false,
+                font: { size: 11, color: '#0f172a' },
+                align: 'left',
+                yshift: threshold.val === HOME_ALIGNED_MIN ? -10 : 10,
+              });
+            }
+
+            const rangeValues = [...numericValues, HOME_ALIGNED_MIN, HOME_ALIGNED_MAX];
+            if (rangeValues.length) {
+              const minY = Math.min(...rangeValues);
+              const maxY = Math.max(...rangeValues);
+              const pad = Math.max((maxY - minY) * 0.08, 0.1);
+              layout.yaxis.range = [minY - pad, maxY + pad];
+            }
+          }
+
+          function applyStaticYieldGLayout(layout, values, reagent) {
+            const numericValues = (values || [])
+              .map((value) => Number(value))
+              .filter((value) => Number.isFinite(value));
+            const acceptanceMin = yieldGAcceptanceMinForReagent(reagent);
+            const reagentLabel = reagentLabels[normalizeReagent(reagent)] || String(reagent || '').trim() || 'Reagent';
+
+            let sd = null;
+            let mean = null;
+            if (numericValues.length >= 2) {
+              mean = numericValues.reduce((a, b) => a + b, 0) / numericValues.length;
+              const variance = numericValues.reduce((a, b) => a + ((b - mean) ** 2), 0) / numericValues.length;
+              sd = Math.sqrt(variance);
+            } else if (numericValues.length === 1) {
+              mean = numericValues[0];
+            }
+
+            const guideValues = [acceptanceMin];
+            if (mean !== null) {
+              guideValues.push(mean);
+            }
+            const yMax = 1000;
+
+            layout.shapes.push({
+              type: 'rect',
+              xref: 'paper',
+              x0: 0,
+              x1: 1,
+              yref: 'y',
+              y0: 0,
+              y1: acceptanceMin,
+              fillcolor: '#CC79A7',
+              opacity: 0.18,
+              line: { width: 0 },
+            });
+            layout.shapes.push({
+              type: 'rect',
+              xref: 'paper',
+              x0: 0,
+              x1: 1,
+              yref: 'y',
+              y0: acceptanceMin,
+              y1: yMax,
+              fillcolor: '#009E73',
+              opacity: 0.18,
+              line: { width: 0 },
+            });
+
+            layout.shapes.push({
+              type: 'line',
+              xref: 'paper',
+              x0: 0,
+              x1: 1,
+              y0: acceptanceMin,
+              y1: acceptanceMin,
+              line: { color: '#0f172a', width: 2.4, dash: 'solid' },
+            });
+            layout.annotations.push({
+              xref: 'paper',
+              x: 1.01,
+              xanchor: 'left',
+              yref: 'y',
+              y: acceptanceMin,
+              text: `${reagentLabel} acceptance > ${acceptanceMin} Gb`,
+              showarrow: false,
+              font: { size: 11, color: '#0f172a' },
+              align: 'left',
+            });
+
+            if (mean !== null) {
+              layout.shapes.push({
+                type: 'line',
+                xref: 'paper',
+                x0: 0,
+                x1: 1,
+                y0: mean,
+                y1: mean,
+                line: { color: '#0072B2', width: 2.4, dash: 'dash' },
+              });
+            }
+
+            if (sd !== null && sd !== 0) {
+              const maxBelow = Math.ceil(acceptanceMin / sd);
+              const maxAbove = Math.ceil((yMax - acceptanceMin) / sd);
+              const maxSteps = Math.min(Math.max(maxBelow, maxAbove), 80);
+
+              for (let n = -maxSteps; n <= maxSteps; n += 1) {
+                if (n === 0) continue;
+                const val = acceptanceMin + n * sd;
+                if (val < 0 || val > yMax) continue;
+
+                const color = '#4B5563';
+                const distance = Math.abs(n * sd);
+                const label = `${n > 0 ? '+' : '-'}${distance.toFixed(2)} from cutoff: ${val.toFixed(2)}`;
+                guideValues.push(val);
+                layout.shapes.push({
+                  type: 'line',
+                  xref: 'paper',
+                  x0: 0,
+                  x1: 1,
+                  y0: val,
+                  y1: val,
+                  line: { color, width: 2.1, dash: 'dot' },
+                });
+                layout.annotations.push({
+                  xref: 'paper',
+                  x: 1.01,
+                  xanchor: 'left',
+                  yref: 'y',
+                  y: val,
+                  text: label,
+                  showarrow: false,
+                  font: { size: 11, color },
+                  align: 'left',
+                });
+              }
+            }
+
+            layout.yaxis.range = [0, 1000];
+            layout.yaxis.autorange = false;
+          }
+
           function makeBaselineLayout(metric, machine) {
             const machineRows = machineGroups[machine] || [];
-            const validAll = machineRows
-              .map((row) => Number(row[metric]))
+            const baselineRows = isYieldGMetric(metric)
+              ? machineRows.filter((row) => normalizeReagent(row.reagent_kit) === activeYieldGReagent)
+              : machineRows;
+            const validAll = baselineRows
+              .map((row) => Number(metricValue(row, metric)))
               .filter((v) => Number.isFinite(v));
             let mean = null;
             let sd = null;
@@ -821,16 +1471,26 @@
                 gridcolor: '#eef2f7',
               },
               yaxis: {
-                title: { text: metric, standoff: 18 },
+                title: { text: isYieldGMetric(metric) ? `${metric} (Gb)` : metric, standoff: 18 },
                 automargin: true,
                 gridcolor: '#eef2f7',
               },
-              margin: { t: 60, l: 120, r: 170, b: 130 },
+              margin: { t: 60, l: 120, r: isPercentAlignedMetric(metric) ? 240 : 170, b: 130 },
               plot_bgcolor: '#ffffff',
               paper_bgcolor: '#ffffff',
               shapes: [],
               annotations: [],
             };
+
+            if (isQ30Metric(metric)) {
+              applyStaticQ30Layout(layout, validAll);
+            } else if (isReadPfMetric(metric)) {
+              applyStaticReadPfLayout(layout, validAll);
+            } else if (isPercentAlignedMetric(metric)) {
+              applyStaticAlignedLayout(layout, validAll);
+            } else if (isErrorRateMetric(metric)) {
+              applyStaticErrorRateLayout(layout, validAll);
+            }
 
             if (xNums.length >= 2) {
               const minX = Math.min(...xNums);
@@ -842,30 +1502,77 @@
               ];
             }
 
-            if (mean !== null) {
+            if (!isQ30Metric(metric) && !isReadPfMetric(metric) && !isYieldGMetric(metric) && mean !== null) {
               const levels = [];
-              if (sd !== null && sd !== 0) {
-                const maxGuideSteps = 12;
-                for (let n = -maxGuideSteps; n <= maxGuideSteps; n += 1) {
-                  const val = mean + n * sd;
-                  const absN = Math.abs(n);
-                  const color = n === 0
-                    ? '#f59e0b'
-                    : absN === 1
-                      ? '#f97316'
-                      : absN === 2
-                        ? '#16a34a'
-                        : absN === 3
-                          ? '#15803d'
-                          : '#94a3b8';
-                  const dash = n === 0 ? 'dash' : 'dot';
-                  const label = n === 0
-                    ? 'Mean'
-                    : `${n > 0 ? '+' : ''}${n} SD`;
-                  levels.push({ label, val, color, dash, step: n });
+              if ((sd !== null && sd !== 0) || isErrorRateMetric(metric)) {
+                if (isPercentAlignedMetric(metric)) {
+                  const maxBelow = Math.ceil((mean - 0) / sd);
+                  const maxAbove = Math.ceil((100 - mean) / sd);
+                  const maxGuideSteps = Math.max(maxBelow, maxAbove);
+
+                  for (let n = -maxGuideSteps; n <= maxGuideSteps; n += 1) {
+                    const val = mean + n * sd;
+                    if (val < 0 || val > 100) continue;
+
+                    const label = n === 0
+                      ? 'Observed mean'
+                      : `${n > 0 ? '+' : ''}${n} SD`;
+
+                    const color = n === 0 ? '#0072B2' : '#4B5563';
+                    const dash = n === 0 ? 'dash' : 'dot';
+
+                    levels.push({ label, val, color, dash, step: n });
+                  }
+
+                  const alignedRangeValues = [
+                    ...validAll,
+                    HOME_ALIGNED_MIN,
+                    HOME_ALIGNED_MAX,
+                    0,
+                    100,
+                  ].filter((value) => Number.isFinite(value));
+
+                  if (alignedRangeValues.length) {
+                    const minY = Math.min(...alignedRangeValues);
+                    const maxY = Math.max(...alignedRangeValues);
+                    const pad = Math.max((maxY - minY) * 0.04, 0.05);
+                    layout.yaxis.range = [Math.max(0, minY - pad), maxY + pad];
+                  }
+                } else if (isErrorRateMetric(metric)) {
+                  levels.push({ label: 'Mean', val: mean, color: '#0072B2', dash: 'dash', step: 0 });
+                  const maxBelow = Math.ceil((HOME_ERROR_RATE_ACCEPTANCE_MAX - 0) / sd);
+                  const maxAbove = Math.ceil((HOME_ERROR_RATE_GUIDE_MAX - HOME_ERROR_RATE_ACCEPTANCE_MAX) / sd);
+                  const maxGuideSteps = Math.max(maxBelow, maxAbove);
+
+                  // Error Rate guides use the sample SD, but they are anchored
+                  // to the fixed acceptance cutoff rather than the data mean.
+                  for (let n = -maxGuideSteps; n <= maxGuideSteps; n += 1) {
+                    if (n === 0) continue;
+                    const val = HOME_ERROR_RATE_ACCEPTANCE_MAX + n * sd;
+                    if (val < 0 || val > HOME_ERROR_RATE_GUIDE_MAX) continue;
+
+                    const distance = Math.abs(n * sd);
+                    const label = `${n > 0 ? '+' : '-'}${distance.toFixed(2)} from cutoff`;
+                    const color = '#4B5563';
+                    levels.push({ label, val, color, dash: 'dot', step: n });
+                  }
+                } else if (sd !== null && sd !== 0) {
+                  const maxGuideSteps = 12;
+                  for (let n = -maxGuideSteps; n <= maxGuideSteps; n += 1) {
+                    const val = mean + n * sd;
+                    const absN = Math.abs(n);
+                    const color = n === 0
+                      ? '#0072B2'
+                      : '#4B5563';
+                    const dash = n === 0 ? 'dash' : 'dot';
+                    const label = n === 0
+                      ? 'Mean'
+                      : `${n > 0 ? '+' : ''}${n} SD`;
+                    levels.push({ label, val, color, dash, step: n });
+                  }
                 }
               } else {
-                levels.push({ label: 'Mean', val: mean, color: '#f59e0b', dash: 'dash', step: 0 });
+                levels.push({ label: 'Mean', val: mean, color: '#0072B2', dash: 'dash', step: 0 });
               }
               for (const l of levels) {
                 layout.shapes.push({
@@ -875,24 +1582,27 @@
                   x1: 1,
                   y0: l.val,
                   y1: l.val,
-                  line: { color: l.color, width: 1.4, dash: l.dash },
-                });
-                if (l.label) {
-                  layout.annotations.push({
-                    xref: 'paper',
-                    x: 1.01,
-                    xanchor: 'left',
-                    yref: 'y',
-                    y: l.val,
-                    text: `${l.label}: ${Number.isFinite(l.val) ? l.val.toFixed(2) : 'N/A'}`,
-                    showarrow: false,
-                    font: { size: 11, color: l.color },
-                    align: 'left',
-                  });
+                  line: { color: l.color, width: 2.4, dash: l.dash },
+	                });
+	                if (l.label) {
+	                  const guideValueText = Number.isFinite(l.val)
+	                    ? `${l.val.toFixed(2)}${isPercentAlignedMetric(metric) && l.label === 'Observed mean' ? '%' : ''}`
+	                    : 'N/A';
+	                  layout.annotations.push({
+	                    xref: 'paper',
+	                    x: 1.01,
+	                    xanchor: 'left',
+	                    yref: 'y',
+	                    y: l.val,
+	                    text: `${l.label}: ${guideValueText}`,
+	                    showarrow: false,
+	                    font: { size: 11, color: l.color },
+	                    align: 'left',
+	                  });
                 }
               }
               const visibleLines = levels
-                .filter((level) => Math.abs(Number(level.step || 0)) <= 3)
+                .filter((level) => Math.abs(Number(level.step || 0)) <= HOME_TRENDA_VISIBLE_SD_STEPS)
                 .map((level) => Number(level.val))
                 .filter((value) => Number.isFinite(value));
               if (visibleLines.length) {
@@ -915,13 +1625,17 @@
                 const label = String(annotation.text || '').split(':')[0].trim();
                 if (label === 'Mean') return true;
                 const match = label.match(/^([+-]?\d+)\s+SD$/);
-                return match ? Math.abs(Number(match[1])) <= 3 : false;
+                return match ? Math.abs(Number(match[1])) <= HOME_TRENDA_VISIBLE_SD_STEPS : false;
               })
               .map((annotation) => Number(annotation.y))
               .filter((value) => Number.isFinite(value));
-            if (!guideValues.length) return;
-            const minY = Math.min(...guideValues);
-            const maxY = Math.max(...guideValues);
+            const allValues = [
+              ...(Array.isArray(yValues) ? yValues.filter((value) => Number.isFinite(Number(value))).map(Number) : []),
+              ...guideValues,
+            ];
+            if (!allValues.length) return;
+            const minY = Math.min(...allValues);
+            const maxY = Math.max(...allValues);
             if (minY === maxY) {
               const pad = Math.max(Math.abs(minY) * 0.02, 1);
               layout.yaxis.range = [minY - pad, maxY + pad];
@@ -933,7 +1647,11 @@
           function renderEmptyPlot(plotEl, machine) {
             const metric = metricSelect.value || trendMetrics[0];
             const layout = makeBaselineLayout(metric, machine);
-            layout.title = `${machine} TrendA — ${metric}`;
+            if (isYieldGMetric(metric)) {
+              applyStaticYieldGLayout(layout, [], activeYieldGReagent);
+            }
+            const yieldGReagentTitle = isYieldGMetric(metric) ? ` — ${reagentLabels[activeYieldGReagent] || activeYieldGReagent}` : '';
+            layout.title = `${machine} TrendA — ${metric}${yieldGReagentTitle}`;
             layout.annotations = [{
               xref: 'paper',
               yref: 'paper',
@@ -955,9 +1673,53 @@
 
           updateMachineButtons();
 
+          function updateYieldGKitButtons() {
+            if (!yieldGKitTabs) return;
+            yieldGKitTabs.querySelectorAll('[data-yield-g-reagent]').forEach((button) => {
+              button.classList.toggle('active', button.dataset.yieldGReagent === activeYieldGReagent);
+            });
+          }
+
+          function updateYieldGKitControlVisibility() {
+            const show = isYieldGMetric(metricSelect.value);
+            if (yieldGKitControl) {
+              yieldGKitControl.style.display = show ? '' : 'none';
+            }
+            updateYieldGKitButtons();
+          }
+
+          function updateReagentControlsForMetric() {
+            updateYieldGKitControlVisibility();
+          }
+
+          updateReagentControlsForMetric();
+
+          function currentSelectedTrendRows(poolSet) {
+            const metric = metricSelect.value || trendMetrics[0];
+            const machineRows = machineGroups[activeMachine] || [];
+            const selectedRows = machineRows.filter((row) => poolSet.has(normalizePoolId(row.pool_id)));
+            const visiblePipelines = selectedPipelineTypes();
+            const visibleSides = selectedSideTypes();
+
+            if (isYieldGMetric(metric)) {
+              return selectedRows.filter((row) =>
+                visiblePipelines.has(normalizePipeline(row.pipeline))
+                && visibleSides.has(normalizeSide(row.side))
+                && normalizeReagent(row.reagent_kit) === activeYieldGReagent
+              );
+            }
+
+            const visibleReagents = selectedReagentTypes();
+            return selectedRows.filter((row) =>
+              visiblePipelines.has(normalizePipeline(row.pipeline))
+              && visibleSides.has(normalizeSide(row.side))
+              && visibleReagents.has(normalizeReagent(row.reagent_kit))
+            );
+          }
+
           function plotCurrentMachine(poolSet) {
-            const rows = machineGroups[activeMachine] || [];
-            const selectedRows = rows.filter((row) => poolSet.has(normalizePoolId(row.pool_id)));
+            const machineRows = machineGroups[activeMachine] || [];
+            const selectedRows = machineRows.filter((row) => poolSet.has(normalizePoolId(row.pool_id)));
             if (!selectedRows.length) {
               renderEmptyPlot(plotEl, activeMachine);
               return {
@@ -968,8 +1730,7 @@
               };
             }
 
-            const visiblePipelines = selectedPipelineTypes();
-            const visibleRows = selectedRows.filter((row) => visiblePipelines.has(normalizePipeline(row.pipeline)));
+            const visibleRows = currentSelectedTrendRows(poolSet);
             if (!visibleRows.length) {
               renderEmptyPlot(plotEl, activeMachine);
               return {
@@ -982,21 +1743,23 @@
 
             const metric = metricSelect.value || trendMetrics[0];
             const x = visibleRows.map((r) => parseRunDate(r.run_date));
-            const y = visibleRows.map((r) => r[metric]);
-            const machineRows = machineGroups[activeMachine] || [];
-            const validAll = machineRows
-              .map((r) => Number(r[metric]))
+            const y = visibleRows.map((r) => metricValue(r, metric));
+            const baselineRows = isYieldGMetric(metric)
+              ? machineRows.filter((r) => normalizeReagent(r.reagent_kit) === activeYieldGReagent)
+              : machineRows;
+            const validAll = baselineRows
+              .map((r) => Number(metricValue(r, metric)))
               .filter((v) => Number.isFinite(v));
             const poolOk = visibleRows.map((r) => /^Pool_\d{4}$/.test(String(r.pool_id || "")));
             const q = (pointSearch.value || "").trim().toLowerCase();
             const matchMask = visibleRows.map((r, i) => {
               if (!q) return true;
-              const hay = `${r.run_name || ""} ${r.pool_id || ""} ${r.run_date || ""} ${fmt(y[i])}`.toLowerCase();
+              const hay = `${r.run_name || ""} ${r.pool_id || ""} ${r.run_date || ""} ${metricDisplayValue(metric, y[i])}`.toLowerCase();
               return hay.includes(q);
             });
             const validSelected = y.map((v) => Number(v)).filter((v) => Number.isFinite(v));
             const hover = visibleRows.map((r) =>
-              `Run: ${r.run_name}<br>Pool: ${r.pool_id}<br>Pipeline: ${r.pipeline || 'Unknown'}<br>Date: ${r.run_date}<br>${metric}: ${fmt(r[metric])}`
+              `Run: ${r.run_name}<br>Pool: ${r.pool_id}<br>Pipeline: ${r.pipeline || 'Unknown'}<br>Side: ${r.side || 'Unknown'}<br>Reagent: ${r.reagent_kit || 'Unknown'}<br>Date: ${r.run_date}<br>${metric}: ${metricDisplayValue(metric, metricValue(r, metric))}`
             );
 
             let mean = null;
@@ -1009,7 +1772,7 @@
 
             const trace = {
               x: visibleRows.map((r) => parseRunDate(r.run_date)),
-              y: visibleRows.map((r) => r[metric]),
+              y: visibleRows.map((r) => metricValue(r, metric)),
               type: 'scatter',
               mode: 'markers',
               marker: {
@@ -1017,12 +1780,16 @@
                 symbol: visibleRows.map((_, i) => poolOk[i] ? 'circle' : 'diamond'),
                 color: visibleRows.map((r, i) => {
                   if (!matchMask[i]) return '#cbd5e1';
-                  const v = Number(r[metric]);
+                  const v = Number(metricValue(r, metric));
                   if (!Number.isFinite(v)) return '#9ca3af';
+                  if (isQ30Metric(metric)) return q30Passes(v) ? '#009E73' : '#CC79A7';
+                  if (isReadPfMetric(metric)) return readPfPasses(v) ? '#009E73' : '#CC79A7';
+                  if (isPercentAlignedMetric(metric)) return alignedPasses(v) ? '#009E73' : '#CC79A7';
+                  if (isYieldGMetric(metric)) return yieldGPasses(v, activeYieldGReagent) ? '#009E73' : '#CC79A7';
+                  if (!isClinicallyValidatedMetric(metric)) return '#94a3b8';
                   if (mean === null || sd === null) return '#9ca3af';
-                  if (v < mean - 2 * sd) return '#dc2626';
-                  if (v > mean + 2 * sd) return '#0ea5e9';
-                  return '#22c55e';
+                  if (v < mean - 2 * sd) return '#CC79A7';
+                  return '#009E73';
                 }),
                 line: {
                   color: visibleRows.map((_, i) => matchMask[i] ? '#0f172a' : '#94a3b8'),
@@ -1030,7 +1797,7 @@
                 },
               },
               text: visibleRows.map((r) =>
-                `Run: ${r.run_name}<br>Pool: ${r.pool_id}<br>Pipeline: ${r.pipeline || 'Unknown'}<br>Date: ${r.run_date}<br>${metric}: ${fmt(r[metric])}`
+                `Run: ${r.run_name}<br>Pool: ${r.pool_id}<br>Pipeline: ${r.pipeline || 'Unknown'}<br>Side: ${r.side || 'Unknown'}<br>Reagent: ${r.reagent_kit || 'Unknown'}<br>Date: ${r.run_date}<br>${metric}: ${metricDisplayValue(metric, metricValue(r, metric))}`
               ),
               hoverinfo: 'text',
               customdata: visibleRows.map((r) => normalizePoolId(r.pool_id || '')),
@@ -1040,7 +1807,15 @@
             const traces = [trace];
 
             const layout = makeBaselineLayout(metric, activeMachine);
-            layout.title = `${activeMachine} TrendA — ${metric} (${visibleRows.length} run${visibleRows.length === 1 ? '' : 's'})`;
+            if (isYieldGMetric(metric)) {
+              applyStaticYieldGLayout(layout, y, activeYieldGReagent);
+            }
+            const yieldGReagentTitle = isYieldGMetric(metric) ? ` — ${reagentLabels[activeYieldGReagent] || activeYieldGReagent}` : '';
+            layout.title = `${activeMachine} TrendA — ${metric}${yieldGReagentTitle} (${visibleRows.length} run${visibleRows.length === 1 ? '' : 's'})`;
+            if (isErrorRateMetric(metric)) {
+              layout.yaxis.range = [0, HOME_ERROR_RATE_VISIBLE_MAX];
+              layout.yaxis.autorange = false;
+            }
 
             const xNums = x
               .map((d) => Date.parse(d))
@@ -1048,7 +1823,7 @@
             const yNums = y
               .map((v) => Number(v))
               .filter((v) => Number.isFinite(v));
-            if (yNums.length >= 1) {
+            if (yNums.length >= 1 && !isQ30Metric(metric) && !isReadPfMetric(metric) && !isErrorRateMetric(metric) && !isYieldGMetric(metric)) {
               applyContinuousYRange(layout, yNums);
             }
             if (xNums.length >= 1) {
@@ -1130,19 +1905,78 @@
           }
 
           function plotCurrentSelection(poolSet) {
+            updateReagentControlsForMetric();
             const result = plotCurrentMachine(poolSet);
             const metric = metricSelect.value || trendMetrics[0];
             const pipelineLabel = selectedPipelineLabel();
+            const sideLabel = selectedSideLabel();
+            const reagentLabel = isYieldGMetric(metric) ? (reagentLabels[activeYieldGReagent] || activeYieldGReagent) : selectedReagentLabel();
             if (result.traceCount) {
-              setStatus(`Plotted ${result.traceCount} run(s) on ${activeMachine} · Metric: ${metric} · ${pipelineLabel} · Matches: ${result.matched}${result.nonStandardPools ? ` · Non-standard Pool_ID: ${result.nonStandardPools}` : ''}`);
+              setStatus(`Plotted ${result.traceCount} run(s) on ${activeMachine} · Metric: ${metric} · ${pipelineLabel} · ${sideLabel} · ${reagentLabel} · Matches: ${result.matched}${result.nonStandardPools ? ` · Non-standard Pool_ID: ${result.nonStandardPools}` : ''}`);
               statusEl.classList.remove('no-data');
             } else if (poolSet.size) {
-              setStatus(`No selected pools match ${pipelineLabel}.`);
+              setStatus(`No selected pools match ${pipelineLabel}, ${sideLabel}, and ${reagentLabel}.`);
               statusEl.classList.add('no-data');
             } else {
               setStatus('Select one or more pools to plot.');
               statusEl.classList.add('no-data');
             }
+          }
+
+          function csvCell(value) {
+            if (value === null || value === undefined) return '';
+            const text = String(value);
+            if (/[",\n\r]/.test(text)) {
+              return `"${text.replace(/"/g, '""')}"`;
+            }
+            return text;
+          }
+
+          function exportSelectedMetrics() {
+            const poolSet = selectedPools();
+            if (!poolSet.size) {
+              setStatus('Select one or more pools to export.');
+              statusEl.classList.add('no-data');
+              return;
+            }
+
+            const rowsForExport = currentSelectedTrendRows(poolSet);
+            if (!rowsForExport.length) {
+              setStatus('No selected pools match the current sequencer, pipeline, side, and reagent filters.');
+              statusEl.classList.add('no-data');
+              return;
+            }
+
+            const columns = [
+              ['Machine', 'machine'],
+              ['Run Name', 'run_name'],
+              ['Run Date', 'run_date'],
+              ['Pool ID', 'pool_id'],
+              ['Pipeline', 'pipeline'],
+              ['Side', 'side'],
+              ['Reagent Kit', 'reagent_kit'],
+              ['Samplesheet Match', 'samplesheet_match'],
+              ...trendMetrics.map((metric) => [metric, metric]),
+            ];
+            const csvLines = [
+              columns.map(([label]) => csvCell(label)).join(','),
+              ...rowsForExport.map((row) =>
+                columns.map(([, key]) => csvCell(row[key])).join(',')
+              ),
+            ];
+            const blob = new Blob([csvLines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            const dateStamp = new Date().toISOString().slice(0, 10);
+            link.href = url;
+            link.download = `marsgenlab-trenda-selected-${activeMachine}-${dateStamp}.csv`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
+
+            setStatus(`Exported ${rowsForExport.length} selected run metric row${rowsForExport.length === 1 ? '' : 's'} from ${activeMachine}.`);
+            statusEl.classList.remove('no-data');
           }
 
           machineTabs.querySelectorAll('[data-machine]').forEach((button) => {
@@ -1153,8 +1987,33 @@
             });
           });
 
+          if (yieldGKitTabs) {
+            yieldGKitTabs.querySelectorAll('[data-yield-g-reagent]').forEach((button) => {
+              button.addEventListener('click', () => {
+                activeYieldGReagent = normalizeReagent(button.dataset.yieldGReagent);
+                updateYieldGKitButtons();
+                plotCurrentSelection(selectedPools());
+              });
+            });
+          }
+
           function setAllPoolChecks(checked) {
             table.querySelectorAll('.home-pool-check').forEach((checkbox) => {
+              checkbox.checked = checked;
+            });
+          }
+
+          function setVisiblePoolChecks(checked) {
+            rows.forEach((row) => {
+              const checkbox = row.querySelector('.home-pool-check');
+              if (!checkbox) return;
+              checkbox.checked = checked && !row.hidden;
+            });
+          }
+
+          function setFilterChecks(container, checked) {
+            if (!container) return;
+            container.querySelectorAll('input[type=checkbox]').forEach((checkbox) => {
               checkbox.checked = checked;
             });
           }
@@ -1164,23 +2023,37 @@
             plotCurrentSelection(pools);
           });
 
-          plotAllBtn.addEventListener('click', () => {
+          plotVisibleBtn.addEventListener('click', () => {
+            setVisiblePoolChecks(true);
+            updatePlotFromSelection();
+          });
+
+          plotAllDataBtn.addEventListener('click', () => {
             setAllPoolChecks(true);
             updatePlotFromSelection();
           });
+
+          exportSelectedBtn.addEventListener('click', exportSelectedMetrics);
 
           clearSelectedBtn.addEventListener('click', () => {
             setAllPoolChecks(false);
             updatePlotFromSelection();
           });
 
-          metricSelect.addEventListener('change', updatePlotFromSelection);
+          metricSelect.addEventListener('change', () => {
+            updateReagentControlsForMetric();
+            updatePlotFromSelection();
+          });
           if (pipelineFilters) {
             pipelineFilters.querySelectorAll('input[type=checkbox]').forEach((checkbox) => {
               checkbox.addEventListener('change', updatePlotFromSelection);
             });
           }
-
+          if (sideFilters) {
+            sideFilters.querySelectorAll('input[type=checkbox]').forEach((checkbox) => {
+              checkbox.addEventListener('change', updatePlotFromSelection);
+            });
+          }
           pointSearch.addEventListener('input', () => {
             clearPointSearchBtn.style.display = pointSearch.value ? 'inline-flex' : 'none';
             updatePlotFromSelection();
@@ -1223,19 +2096,42 @@
             return [start, end];
           }
 
+          function numericRangeSpan(range) {
+            if (!Array.isArray(range) || range.length !== 2) return null;
+            const start = Number(range[0]);
+            const end = Number(range[1]);
+            const span = Math.abs(end - start);
+            return Number.isFinite(span) && span > 0 ? span : null;
+          }
+
+          function getYZoomMinSpan(yRange) {
+            const defaultSpan = numericRangeSpan(lastDefaultYRange);
+            const currentSpan = numericRangeSpan(yRange);
+            const referenceSpan = defaultSpan || currentSpan || 1;
+            return Math.max(referenceSpan * HOME_TRENDA_MIN_ZOOM_Y_FRACTION, Number.EPSILON);
+          }
+
+          function zoomNumericRange(range, factor, minSpan) {
+            const [start, end] = range;
+            const span = end - start;
+            if (!Number.isFinite(span) || span <= 0) return range;
+
+            // Zoom symmetrically around the current viewport centre so both
+            // axes feel anchored to the same point as the user steps in/out.
+            const center = start + span / 2;
+            const newSpan = Math.max(minSpan, span * factor);
+            return [center - newSpan / 2, center + newSpan / 2];
+          }
+
           function adjustZoom(factor) {
             const xRange = getCurrentXRange();
             const yRange = getCurrentYRange();
             if (!xRange || !yRange) return;
-            const [start, end] = xRange;
-            const width = end - start;
-            const newWidth = Math.max(7 * 24 * 60 * 60 * 1000, Math.min(width * factor, width * 10));
-            const center = start + width / 2;
-            const newStart = center - newWidth / 2;
-            const newEnd = center + newWidth / 2;
+            const [newStart, newEnd] = zoomNumericRange(xRange, factor, HOME_TRENDA_MIN_ZOOM_X_SPAN_MS);
+            const [newYStart, newYEnd] = zoomNumericRange(yRange, factor, getYZoomMinSpan(yRange));
             Plotly.relayout(plotEl, {
               'xaxis.range': [new Date(newStart).toISOString(), new Date(newEnd).toISOString()],
-              'yaxis.range': yRange,
+              'yaxis.range': [newYStart, newYEnd],
             });
           }
 
@@ -1253,17 +2149,26 @@
             });
           }
 
-          function resetZoom() {
-            if (!lastDefaultXRange || !lastDefaultYRange) return;
-            Plotly.relayout(plotEl, {
-              'xaxis.range': lastDefaultXRange,
-              'yaxis.range': lastDefaultYRange,
-            });
+          function resetHomeTrendPlot() {
+            searchPool.value = '';
+            pointSearch.value = '';
+            clearPointSearchBtn.style.display = 'none';
+
+            setFilterChecks(pipelineFilters, true);
+            setFilterChecks(sideFilters, true);
+
+            sortState = { key: 'pool', dir: 'asc' };
+            rows.splice(0, rows.length, ...originalRows);
+            originalRows.forEach((row) => tbody.appendChild(row));
+
+            applyPoolSearch();
+            setVisiblePoolChecks(true);
+            updatePlotFromSelection();
           }
 
           zoomInBtn.addEventListener('click', () => adjustZoom(0.8));
           zoomOutBtn.addEventListener('click', () => adjustZoom(1.25));
-          resetZoomBtn.addEventListener('click', resetZoom);
+          resetZoomBtn.addEventListener('click', resetHomeTrendPlot);
           panLeftBtn.addEventListener('click', () => panPlot(-0.2, 0));
           panRightBtn.addEventListener('click', () => panPlot(0.2, 0));
           panUpBtn.addEventListener('click', () => panPlot(0, 0.2));
@@ -1273,7 +2178,7 @@
             checkbox.addEventListener('change', updatePlotFromSelection);
           });
 
-          plotAllBtn.click();
+          plotVisibleBtn.click();
         })();
       </script>
         </div>

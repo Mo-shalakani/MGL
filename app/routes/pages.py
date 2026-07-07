@@ -51,7 +51,7 @@ TRENDA_HOME_METRICS = [
     "Yield G",
     "Error Rate",
     "% Aligned",
-    "Reads Pf",
+    "% Read Pf",
     "Cluster Count",
     "Cluster Count Pf",
     "First Cycle Intensity",
@@ -59,6 +59,31 @@ TRENDA_HOME_METRICS = [
     "Reads",
     "Projected Yield G",
 ]
+
+CLINICALLY_VALIDATED_TRENDA_METRICS = {
+    "% >= Q30",
+    "Yield G",
+    "Error Rate",
+    "% Aligned",
+    "% Read Pf",
+}
+
+TRENDA_YIELD_G_ACCEPTANCE_BY_REAGENT = {
+    "1.5b": 500,
+    "sp300": 200,
+    "s1300": 500,
+}
+
+
+def _normalize_trenda_reagent(value: object) -> str:
+    reagent = str(value or "").strip().lower()
+    if "1.5b" in reagent:
+        return "1.5b"
+    if "sp300" in reagent:
+        return "sp300"
+    if "s1300" in reagent:
+        return "s1300"
+    return reagent or "unknown"
 
 
 def _json_safe_value(value):
@@ -156,11 +181,9 @@ def _build_trenda_lj_stats_by_machine(rows: list[dict]) -> dict[str, dict[str, d
 
 def _calculate_trenda_overall_performance(row: dict, stats: dict[str, dict[str, float] | None]) -> dict[str, str]:
     low = 0
-    high = 0
     used = 0
     for metric in TRENDA_HOME_METRICS:
-        stat = stats.get(metric)
-        if not stat:
+        if metric not in CLINICALLY_VALIDATED_TRENDA_METRICS:
             continue
         value = row.get(metric)
         if isinstance(value, bool):
@@ -168,41 +191,54 @@ def _calculate_trenda_overall_performance(row: dict, stats: dict[str, dict[str, 
         if not isinstance(value, (int, float)) or math.isnan(value):
             continue
         used += 1
-        if stat.get("sd") == 0:
+
+        if metric == "% Aligned":
+            numeric_value = float(value)
+            if numeric_value < 0.66 or numeric_value > 2.66:
+                low += 1
             continue
-        z = (float(value) - stat["mean"]) / stat["sd"]
-        if z <= -2:
-            low += 1
-        elif z >= 2:
-            high += 1
+
+        if metric == "% >= Q30":
+            if float(value) <= 85:
+                low += 1
+            continue
+
+        if metric == "Error Rate":
+            if float(value) > 1:
+                low += 1
+            continue
+
+        if metric == "% Read Pf":
+            if float(value) <= 75:
+                low += 1
+            continue
+
+        if metric == "Yield G":
+            reagent = _normalize_trenda_reagent(row.get("reagent_kit"))
+            acceptance_min = TRENDA_YIELD_G_ACCEPTANCE_BY_REAGENT.get(reagent)
+            if acceptance_min is None:
+                used -= 1
+                continue
+            if float(value) <= acceptance_min:
+                low += 1
+            continue
+
     if not used:
         return {
             "label": "No data",
             "cls": "lj-nd",
-            "title": "No numeric metrics available for comparison.",
+            "title": "No validated TrendA metrics available for comparison.",
         }
-    if not low and not high:
-        return {
-            "label": "Within range",
-            "cls": "lj-ok",
-            "title": "Within ±2SD across available metrics.",
-        }
-    if low and not high:
+    if low:
         return {
             "label": "Low",
             "cls": "lj-low",
-            "title": f"{low} metric(s) below -2SD.",
-        }
-    if high and not low:
-        return {
-            "label": "High",
-            "cls": "lj-high",
-            "title": f"{high} metric(s) above +2SD.",
+            "title": f"{low} validated metric(s) outside the acceptable range.",
         }
     return {
-        "label": "High & Low",
-        "cls": "lj-mixed",
-        "title": f"{low} low and {high} high metric outlier(s).",
+        "label": "Within range",
+        "cls": "lj-ok",
+        "title": "Within the accepted range across available metrics.",
     }
 
 
