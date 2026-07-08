@@ -33,6 +33,7 @@ services:
       # UID. Copy it into /tmp on startup so python -m trenda can regenerate
       # cleaned_file.csv and HTML pages without a post-rebuild chown.
       TRENDA_ROOT: /tmp/trenda-runtime
+      TRENDA_DATA_ROOT: /tmp/trenda-runtime
       TRENDA_OUTPUT_ROOT: /tmp/trenda-runtime
     depends_on:
       db:

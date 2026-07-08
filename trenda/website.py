@@ -1454,9 +1454,25 @@ def _output_root(output_dir=None) -> Path:
     return root
 
 
+def _data_root(input_csv=None, output_root=None) -> Path:
+    """Return the directory TrendA reads its cleaned CSV from.
+
+    Teaching note:
+    - ``TRENDA_OUTPUT_ROOT`` is where generated HTML/CSV artifacts are written.
+    - ``TRENDA_DATA_ROOT`` lets container deployments read ``cleaned_file.csv``
+      from a writable runtime directory without assuming the source checkout is
+      writable.
+    """
+    if input_csv:
+        return Path(input_csv).parent
+    root = Path(os.getenv("TRENDA_DATA_ROOT") or output_root or PACKAGE_ROOT)
+    return root
+
+
 def main(input_csv=None, output_dir=None):
     root = _output_root(output_dir)
-    input_path = Path(input_csv) if input_csv else root / IN_CSV
+    data_root = _data_root(input_csv, root)
+    input_path = Path(input_csv) if input_csv else data_root / IN_CSV
     if not input_path.exists():
         raise FileNotFoundError(f"Input CSV not found: {input_path}")
 
