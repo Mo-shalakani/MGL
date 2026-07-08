@@ -241,8 +241,10 @@ def test_home_template_has_side_filter_for_trenda_plot() -> None:
     assert '<span>Side</span>' in template_text
     assert 'value="A" checked' in template_text
     assert 'value="B" checked' in template_text
+    assert 'value="No data" checked' in template_text
     assert "const sideFilters = document.getElementById('home-side-filters')" in template_text
     assert "function selectedSideTypes" in template_text
+    assert "return side === 'a' || side === 'b' ? side : 'no data';" in template_text
     assert "visibleSides.has(normalizeSide(row.side))" in template_text
     assert "Side: ${r.side || 'Unknown'}" in template_text
 
@@ -260,9 +262,10 @@ def test_home_template_removes_global_reagent_filter_for_trenda_plot() -> None:
     assert "if (reagent.includes('1.5b')) return '1.5b';" in template_text
     assert "if (reagent.includes('sp300')) return 'sp300';" in template_text
     assert "if (reagent.includes('s1300')) return 's1300';" in template_text
-    assert "function selectedReagentTypes() {\n            return new Set(Object.keys(reagentLabels));\n          }" in template_text
     assert "function selectedReagentLabel() {\n            return 'all reagents';\n          }" in template_text
-    assert "visibleReagents.has(normalizeReagent(row.reagent_kit))" in template_text
+    assert "const visibleReagents = selectedReagentTypes();" not in template_text
+    assert "visibleReagents.has(normalizeReagent(row.reagent_kit))" not in template_text
+    assert "normalizeReagent(row.reagent_kit) === activeYieldGReagent" in template_text
     assert "Reagent: ${r.reagent_kit || 'Unknown'}" in template_text
 
 
@@ -316,24 +319,13 @@ def test_home_template_removes_compare_runs_heading() -> None:
     assert "<h2>Compare runs</h2>" not in template_text
 
 
-def test_mock_trenda_examples_use_real_reagents_and_mostly_standard_pool_ids() -> None:
+def test_mock_trenda_seed_uses_real_reagents_and_mostly_standard_pool_ids() -> None:
     root = Path(__file__).resolve().parents[1]
     seed_script = (root / "scripts" / "seed_mock_pools.py").read_text(encoding="utf-8")
-    run_plots = (root / "trenda" / "run_plots.html").read_text(encoding="utf-8")
 
     assert 'MOCK_REAGENT_KITS = ["1.5B 300c", "SP300", "S1300"]' in seed_script
     assert "NON_STANDARD_POOL_EVERY = 25" in seed_script
     assert "def _mock_pool_code" in seed_script
-
-    assert "2B 300c" not in run_plots
-    assert '"reagent_kit": "1.5B 300c"' in run_plots
-    assert '"reagent_kit": "SP300"' in run_plots
-    assert '"reagent_kit": "S1300"' in run_plots
-
-    standard_pool_ids = set(re.findall(r'"pool_id": "(Pool_[0-9]{4})"', run_plots))
-    non_standard_pool_ids = set(re.findall(r'"pool_id": "(Pool_MOCK[0-9]{6})"', run_plots))
-    assert len(standard_pool_ids) > len(non_standard_pool_ids) * 10
-    assert non_standard_pool_ids
 
 
 def test_home_reset_button_restores_current_plot_context() -> None:

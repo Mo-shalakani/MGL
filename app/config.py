@@ -75,15 +75,6 @@ class Settings:
     # Teaching note: this is where InterOp files (e.g., InterOp/, RunInfo.xml) live.
     # For local development we often keep these under a project-relative "runs/" folder.
     interop_root: str = os.getenv("INTEROP_ROOT", "runs")
-    # TrendA generated report root.
-    # Teaching note:
-    # - TrendA's extraction pipeline writes static HTML pages plus a tidy CSV.
-    # - MarsGenLab serves the generated HTML pages behind the usual auth layer
-    #   while keeping the TrendA source and output in this repository.
-    # - Docker images copy ./trenda to /app/trenda; direct local runs can use
-    #   the project-relative ./trenda folder.
-    trenda_root: str = os.getenv("TRENDA_ROOT", "trenda")
-
     # Background watcher for run completion
     # Teaching note: watcher checks for RTAComplete.txt in run folders and, when found,
     # triggers InterOp import and advances status to 'pipeline'.

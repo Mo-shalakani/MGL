@@ -27,7 +27,6 @@ from ..services.technical_transfer import (
     TechnicalTransferError,
     submit_pool_transfers,
 )
-from ..services.trenda import render_trenda_page_html, resolve_trenda_page_path
 from ..services.vpanel_genelist_export import export_pool_vpanel_genelists
 from ..vpanel_labels import (
     canonical_allowed_panel_label_versioned,
@@ -107,10 +106,9 @@ def _load_trenda_rows_for_ui(db: Session, *, pool_code: str | None = None) -> li
     """Return DB-backed TrendA rows for integrated MarsGenLab screens.
 
     Teaching note:
-    - This uses the same mapping as ``python -m trenda`` so embedded plots and
-      generated TrendA pages do not drift into two different definitions.
-    - Home page integration intentionally includes every machine in MGL; the
-      standalone TrendA export still keeps its LH00575 default.
+    - This uses the integrated TrendA DB mapping directly, so home and pool
+      overview plots are always based on the current MarsGenLab database.
+    - Integrated TrendA intentionally includes every machine in MGL.
     """
     rows = db.execute(text(MGL_TRENDA_SQL)).mappings().all()
     df = build_trenda_dataframe(rows, machine_filter=None)
@@ -1102,38 +1100,6 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
     resp.headers["Cache-Control"] = "no-store"
     resp.set_cookie(CSRF_COOKIE_NAME, csrf_token, httponly=False, samesite="Lax")
     return resp
-
-
-@router.get("/trenda")
-def trenda(request: Request, user = Depends(require_auth)):
-    """Open the original TrendA landing page from the MarsGenLab nav."""
-    from fastapi.responses import RedirectResponse
-
-    return RedirectResponse(
-        url=str(request.url_for("trenda_page", page_name="page1_runs.html")),
-        status_code=302,
-    )
-
-
-@router.get("/trenda/{page_name}", name="trenda_page")
-def trenda_page(page_name: str, user = Depends(require_auth)):
-    """Serve one generated TrendA HTML page behind MarsGenLab authentication."""
-    from fastapi import HTTPException
-    from fastapi.responses import FileResponse, HTMLResponse
-
-    page_path = resolve_trenda_page_path(page_name)
-    if page_path is None:
-        raise HTTPException(status_code=404, detail="TrendA page not found")
-
-    rendered_html = render_trenda_page_html(page_name, page_path)
-    if rendered_html is not None:
-        response = HTMLResponse(rendered_html)
-        response.headers["Cache-Control"] = "no-store"
-        return response
-
-    response = FileResponse(str(page_path), media_type="text/html")
-    response.headers["Cache-Control"] = "no-store"
-    return response
 
 
 @router.post("/pools/generate")

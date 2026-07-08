@@ -526,6 +526,7 @@
             <div id="home-side-filters" class="pipeline-filter-group">
               <label><input type="checkbox" value="A" checked> A</label>
               <label><input type="checkbox" value="B" checked> B</label>
+              <label><input type="checkbox" value="No data" checked> No data</label>
             </div>
           </label>
           <div class="trend-control-card trend-legend-card">
@@ -907,7 +908,8 @@
           }
 
           function normalizeSide(value) {
-            return String(value || 'Unknown').trim().toLowerCase();
+            const side = String(value || '').trim().toLowerCase();
+            return side === 'a' || side === 'b' ? side : 'no data';
           }
 
           function normalizeReagent(value) {
@@ -959,6 +961,7 @@
           const sideLabels = {
             a: 'Side A',
             b: 'Side B',
+            'no data': 'No data',
           };
 
           function selectedSideTypes() {
@@ -974,7 +977,7 @@
           function selectedSideLabel() {
             const sides = Array.from(selectedSideTypes()).map((value) => sideLabels[value] || value);
             if (sides.length === Object.keys(sideLabels).length) {
-              return 'both sides';
+              return 'all sides';
             }
             return sides.length ? sides.join(', ') : 'no sides';
           }
@@ -1709,11 +1712,9 @@
               );
             }
 
-            const visibleReagents = selectedReagentTypes();
             return selectedRows.filter((row) =>
               visiblePipelines.has(normalizePipeline(row.pipeline))
               && visibleSides.has(normalizeSide(row.side))
-              && visibleReagents.has(normalizeReagent(row.reagent_kit))
             );
           }
 

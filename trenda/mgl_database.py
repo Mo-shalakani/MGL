@@ -3,9 +3,7 @@ from collections.abc import Iterable, Mapping
 from datetime import date, datetime
 from decimal import Decimal
 import json
-import os
 import re
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -13,13 +11,12 @@ from sqlalchemy import text
 
 
 """
-Build TrendA input CSVs from the MarsGenLab database.
+Build integrated TrendA rows from the MarsGenLab database.
 
 Teaching note:
-- TrendA's web pages already expect a tidy CSV with one row per sequencing run.
-- MGL already imports the authoritative pool/run/sample/InterOp information into
-  Postgres, so the safest integration is to export that DB state into the same
-  CSV shape instead of re-discovering run folders from the filesystem.
+- MGL already imports authoritative pool/run/sample/InterOp information into
+  Postgres, so the integrated TrendA home and pool plots read directly from
+  database rows instead of a generated CSV or standalone TrendA pages.
 """
 
 
@@ -242,19 +239,12 @@ def _run_name(record: Mapping[str, Any]) -> str:
     )
 
 
-def _machine_filter_from_env() -> str | None:
-    raw = os.getenv("TRENDA_MACHINE", "LH00575").strip()
-    if not raw or raw.lower() in {"*", "all", "any"}:
-        return None
-    return raw
-
-
 def build_trenda_dataframe(
     records: Iterable[Mapping[str, Any]],
     *,
     machine_filter: str | None = None,
 ) -> pd.DataFrame:
-    """Convert MGL DB rows into the CSV shape consumed by ``website.py``."""
+    """Convert MGL DB rows into the integrated TrendA plotting shape."""
     rows: list[dict[str, Any]] = []
     for record in records:
         run_name = _run_name(record)
@@ -300,36 +290,3 @@ def build_trenda_dataframe(
     if not df.empty and "Date" in df.columns:
         df = df.sort_values(by="Date", ascending=True, na_position="last")
     return df
-
-
-def export_trenda_csv_from_mgl(
-    output_csv: str | Path,
-    *,
-    total_summary_csv: str | Path | None = None,
-) -> Path:
-    """Query MGL's database and write TrendA's ``cleaned_file.csv``.
-
-    ``total_summary_csv`` is optional compatibility output for people used to
-    seeing the old two-stage TrendA CSV pipeline.
-    """
-    from app.db import SessionLocal
-
-    output_path = Path(output_csv)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    db = SessionLocal()
-    try:
-        rows = db.execute(text(MGL_TRENDA_SQL)).mappings().all()
-        machine_filter = _machine_filter_from_env()
-        df = build_trenda_dataframe(rows, machine_filter=machine_filter)
-        df.to_csv(output_path, index=False)
-        if total_summary_csv is not None:
-            total_path = Path(total_summary_csv)
-            total_path.parent.mkdir(parents=True, exist_ok=True)
-            df.to_csv(total_path, index=False)
-    finally:
-        db.close()
-
-    machine_note = _machine_filter_from_env() or "all machines"
-    print(f"1. Exported {len(df)} MGL run rows ({machine_note}) to {output_path}")
-    return output_path
