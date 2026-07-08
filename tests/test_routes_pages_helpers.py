@@ -151,6 +151,56 @@ def test_normalize_vpanel_gene_query_enforces_and_semantics() -> None:
     assert params == {"gene_0": "BRCA1", "gene_1": "TP53"}
 
 
+def test_trenda_overall_performance_is_low_when_aligned_value_falls_outside_fixed_range() -> None:
+    result = pages._calculate_trenda_overall_performance(
+        {"% Aligned": 3.0},
+        {"% Aligned": {"mean": 1.7, "sd": 0.5}},
+    )
+
+    assert result["label"] == "Low"
+    assert result["cls"] == "lj-low"
+
+
+def test_trenda_overall_performance_is_low_when_error_rate_is_above_threshold() -> None:
+    result = pages._calculate_trenda_overall_performance(
+        {"Error Rate": 1.2},
+        {"Error Rate": {"mean": 0.6, "sd": 0.2}},
+    )
+
+    assert result["label"] == "Low"
+    assert result["cls"] == "lj-low"
+
+
+def test_trenda_overall_performance_ignores_non_validated_metric_outliers() -> None:
+    result = pages._calculate_trenda_overall_performance(
+        {"Cluster Count": 999999999},
+        {"Cluster Count": {"mean": 1.0, "sd": 1.0}},
+    )
+
+    assert result["label"] == "No data"
+    assert result["cls"] == "lj-nd"
+
+
+def test_trenda_overall_performance_checks_read_pf_threshold() -> None:
+    result = pages._calculate_trenda_overall_performance(
+        {"% Read Pf": 72.0},
+        {},
+    )
+
+    assert result["label"] == "Low"
+    assert result["cls"] == "lj-low"
+
+
+def test_trenda_overall_performance_checks_yield_g_by_reagent() -> None:
+    result = pages._calculate_trenda_overall_performance(
+        {"Yield G": 199.0, "reagent_kit": "SP300"},
+        {},
+    )
+
+    assert result["label"] == "Low"
+    assert result["cls"] == "lj-low"
+
+
 def test_load_brca_gene_report_means_uses_overall_mean_cov_file_value(tmp_path: Path) -> None:
     report_path = tmp_path / "sample.gene-report.tsv"
     overall_cov_path = tmp_path / "sample.qc-coverage-region-1_overall_mean_cov.csv"

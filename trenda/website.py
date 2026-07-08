@@ -15,7 +15,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parent
 
 # Metrics you want available for Page1/Compare (only those that exist in CSV are used)
 FORCE_METRICS = [
-    "% >= Q30", "Yield G", "Error Rate", "% Aligned", "Reads Pf",
+    "% >= Q30", "Yield G", "Error Rate", "% Aligned", "% Read Pf",
     "Cluster Count", "Cluster Count Pf", "First Cycle Intensity", "% Occupied",
     "Reads", "Projected Yield G"
 ]
@@ -48,6 +48,17 @@ def _guess_metrics(df: pd.DataFrame) -> List[str]:
 
 def load_rows_from_csv(path: str):
     df = pd.read_csv(path)
+
+    # InterOp CSVs store Reads Pf as a raw count. TrendA displays the
+    # pass-filter percentage derived from total Reads, leaving the CSV intact.
+    if "Reads Pf" in df.columns and "Reads" in df.columns:
+        reads_pf = pd.to_numeric(df["Reads Pf"], errors="coerce")
+        reads = pd.to_numeric(df["Reads"], errors="coerce")
+        df["% Read Pf"] = ((reads_pf / reads) * 100).where(reads > 0)
+    elif "Reads PF%" in df.columns:
+        df["% Read Pf"] = df["Reads PF%"]
+    elif "Reads Pf%" in df.columns:
+        df["% Read Pf"] = df["Reads Pf%"]
 
     if "Run Name" not in df.columns:
         df["Run Name"] = df.get("Pool ID", "").astype(str)
@@ -978,16 +989,19 @@ def write_compare(rows, metrics, out_path):
 
     const layout = {
       title: `Compare (${selected.length} runs) — ${metric}`,
+      dragmode: "zoom",
       xaxis: {
         title: { text: "Run date", standoff: 18 },
         type: "date",
         tickformat: "%d/%m/%Y",
         automargin: true,
+        fixedrange: false,
         gridcolor: "#eef2f7"
       },
       yaxis: {
         title: { text: metric, standoff: 18 },
         automargin: true,
+        fixedrange: false,
         gridcolor: "#eef2f7"
       },
       margin: { t: 60, l: 120, r: 120, b: 85 },
@@ -998,16 +1012,22 @@ def write_compare(rows, metrics, out_path):
     };
 
     // Add small date padding so edge points/labels are not cramped.
+    // The padded range is also reused for the SD guide lines so they are
+    // tied to the same x-axis that the data points use during zooming.
     const xNums = x
       .map(d => Date.parse(d))
       .filter(n => Number.isFinite(n));
-    if (xNums.length >= 2) {
+    let guideX0 = x[0];
+    let guideX1 = x[x.length - 1];
+    if (xNums.length) {
       const minX = Math.min(...xNums);
       const maxX = Math.max(...xNums);
       const padMs = Math.max((maxX - minX) * 0.04, 2 * 24 * 60 * 60 * 1000); // >=2 days
+      guideX0 = new Date(minX - padMs).toISOString();
+      guideX1 = new Date(maxX + padMs).toISOString();
       layout.xaxis.range = [
-        new Date(minX - padMs).toISOString(),
-        new Date(maxX + padMs).toISOString(),
+        guideX0,
+        guideX1,
       ];
     }
 
@@ -1026,9 +1046,10 @@ def write_compare(rows, metrics, out_path):
       for (const l of levels) {
         layout.shapes.push({
           type: "line",
-          xref: "paper",
-          x0: 0,
-          x1: 1,
+          xref: "x",
+          yref: "y",
+          x0: guideX0,
+          x1: guideX1,
           y0: l.val,
           y1: l.val,
           line: { color: l.color, width: 1.8, dash: l.dash },
@@ -1053,7 +1074,11 @@ def write_compare(rows, metrics, out_path):
       }
     }
 
-    Plotly.newPlot("plot", [trace], layout, {displayModeBar: true});
+    Plotly.newPlot("plot", [trace], layout, {
+      displayModeBar: true,
+      scrollZoom: true,
+      doubleClick: "reset"
+    });
     // Add click handler after each plot update
     document.getElementById('plot').on('plotly_click', function(data){
       const point = data.points[0];

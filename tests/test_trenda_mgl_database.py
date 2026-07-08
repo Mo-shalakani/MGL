@@ -14,6 +14,8 @@ def test_build_trenda_dataframe_maps_mgl_interop_rows() -> None:
                 "target_beds": "Haemoncv3, RMH200Solidv3",
                 "vpanels": "Haemoncv3, RMH200Solidv3",
                 "cluster_count_pf": Decimal("2329958055"),
+                "reads": Decimal("200"),
+                "reads_pf": Decimal("150"),
                 "percent_gt_q30": Decimal("93.48"),
                 "extras": {},
             }
@@ -29,6 +31,7 @@ def test_build_trenda_dataframe_maps_mgl_interop_rows() -> None:
     assert row["Reagent Kit"] == "No data"
     assert row["Samplesheet Match"] == "RMH,HAEM (MGL DB)"
     assert row["Cluster Count Pf"] == 2329958055.0
+    assert row["% Read Pf"] == 75.0
     assert row["% >= Q30"] == 93.48
 
 
@@ -40,7 +43,7 @@ def test_build_trenda_dataframe_prefers_interop_extras_when_present() -> None:
                 "interop_run_folder": "20260604_LH00575_0258_B22JNGGLT1",
                 "pipeline": "Germline",
                 "target_beds": "GaleasHereditary",
-                "extras": {"side": "B", "reagent_kit": "1.5B 300c"},
+                "extras": {"side": "B", "reagent_kit": "SP300"},
             }
         ]
     )
@@ -48,7 +51,7 @@ def test_build_trenda_dataframe_prefers_interop_extras_when_present() -> None:
     row = df.iloc[0].to_dict()
     assert row["Pipeline"] == "Germline"
     assert row["Side"] == "B"
-    assert row["Reagent Kit"] == "1.5B 300c"
+    assert row["Reagent Kit"] == "SP300"
     assert row["Samplesheet Match"] == "GaleasHereditary (MGL DB)"
 
 

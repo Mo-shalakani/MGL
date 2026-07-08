@@ -1,15 +1,4 @@
 from __future__ import annotations
-
-"""
-Build TrendA input CSVs from the MarsGenLab database.
-
-Teaching note:
-- TrendA's web pages already expect a tidy CSV with one row per sequencing run.
-- MGL already imports the authoritative pool/run/sample/InterOp information into
-  Postgres, so the safest integration is to export that DB state into the same
-  CSV shape instead of re-discovering run folders from the filesystem.
-"""
-
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime
 from decimal import Decimal
@@ -21,6 +10,19 @@ from typing import Any
 
 import pandas as pd
 from sqlalchemy import text
+
+
+"""
+Build TrendA input CSVs from the MarsGenLab database.
+
+Teaching note:
+- TrendA's web pages already expect a tidy CSV with one row per sequencing run.
+- MGL already imports the authoritative pool/run/sample/InterOp information into
+  Postgres, so the safest integration is to export that DB state into the same
+  CSV shape instead of re-discovering run folders from the filesystem.
+"""
+
+
 
 
 TRENDA_COLUMNS = [
@@ -42,7 +44,7 @@ TRENDA_COLUMNS = [
     "Projected Yield G",
     "Yield G",
     "Reads",
-    "Reads Pf",
+    "% Read Pf",
     "% Aligned",
 ]
 
@@ -128,6 +130,20 @@ def _as_number(value: Any) -> float | int | None:
         return float(text_value)
     except ValueError:
         return None
+
+
+def _as_pf_percent(reads_pf: Any, reads: Any) -> float | None:
+    """Return Reads Pf as a percent for TrendA display.
+
+    InterOp imports provide ``Reads Pf`` as a raw read count. The TrendA graph
+    should show the pass-filter rate, so derive that rate at the UI/export
+    mapping boundary without mutating the original imported value.
+    """
+    reads_pf_num = _as_number(reads_pf)
+    reads_num = _as_number(reads)
+    if reads_pf_num is None or reads_num is None or reads_num <= 0:
+        return None
+    return (float(reads_pf_num) / float(reads_num)) * 100.0
 
 
 def _as_extras(value: Any) -> dict[str, Any]:
@@ -272,7 +288,7 @@ def build_trenda_dataframe(
                 "Projected Yield G": _as_number(record.get("projected_yield_g")),
                 "Yield G": _as_number(record.get("yield_g")),
                 "Reads": _as_number(record.get("reads")),
-                "Reads Pf": _as_number(record.get("reads_pf")),
+                "% Read Pf": _as_pf_percent(record.get("reads_pf"), record.get("reads")),
                 "% Aligned": _as_number(record.get("percent_aligned")),
             }
         )
