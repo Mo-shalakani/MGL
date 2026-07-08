@@ -100,8 +100,8 @@ class Settings:
     remote_password: str = os.getenv("REMOTE_SSH_PASSWORD", "")
     # SSH timeouts for remote submission/execution. Defaults are intentionally generous
     # for busy schedulers and wrapper startup latency.
-    remote_connect_timeout_seconds: int = int(os.getenv("REMOTE_SSH_CONNECT_TIMEOUT_SECONDS", "300"))
-    remote_command_timeout_seconds: int = int(os.getenv("REMOTE_SSH_COMMAND_TIMEOUT_SECONDS", "300"))
+    remote_connect_timeout_seconds: int = int(os.getenv("REMOTE_SSH_CONNECT_TIMEOUT_SECONDS", "600"))
+    remote_command_timeout_seconds: int = int(os.getenv("REMOTE_SSH_COMMAND_TIMEOUT_SECONDS", "600"))
     # Absolute path of the pipeline wrapper script on the remote host
     # The app will invoke this over SSH with: python3 <REMOTE_SCRIPT_PATH> <POOL_ID> <PIPELINE_TYPE>
     remote_script_path: str = os.getenv(
