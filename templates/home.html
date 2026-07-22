@@ -605,10 +605,31 @@
         </div>
       </div>
       <div class="home-table-toolbar">
+        {% set pg = pagination or {} %}
         <label class="md-label home-pool-search">
           <span class="sr-only">Search pools</span>
           <input class="md-input" type="search" id="home-pool-search" placeholder="Search pools, runs, Last Run dates, status" />
         </label>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <p class="muted" style="margin:0;">
+            {% if pg.total_pools %}
+              Showing {{ pg.start_item }}-{{ pg.end_item }} of {{ pg.total_pools }} pools
+            {% else %}
+              No pools found
+            {% endif %}
+          </p>
+          {% if pg.has_prev and pg.prev_url %}
+            {{ mdui.md_link_button("Previous", pg.prev_url, variant="outlined", size="sm") }}
+          {% else %}
+            {{ mdui.md_link_button("Previous", "#", variant="outlined", size="sm", attrs='aria-disabled="true" tabindex="-1" style="pointer-events:none; opacity:.5;"') }}
+          {% endif %}
+          <span class="muted">Page {{ pg.page or 1 }} of {{ pg.total_pages or 1 }}</span>
+          {% if pg.has_next and pg.next_url %}
+            {{ mdui.md_link_button("Next", pg.next_url, variant="outlined", size="sm") }}
+          {% else %}
+            {{ mdui.md_link_button("Next", "#", variant="outlined", size="sm", attrs='aria-disabled="true" tabindex="-1" style="pointer-events:none; opacity:.5;"') }}
+          {% endif %}
+        </div>
         <div class="home-table-actions">
           {{ mdui.md_button("Plot selected", variant="outlined", size="sm", type="button", attrs='id="home-plot-selected"') }}
           {{ mdui.md_button("Plot visible", variant="outlined", size="sm", type="button", attrs='id="home-plot-visible"') }}
