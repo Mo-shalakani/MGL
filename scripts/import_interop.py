@@ -24,6 +24,8 @@ from typing import Any, Dict, Iterable
 from sqlalchemy import create_engine, text
 import json
 
+from app.services.run_parameters import parse_reagent_kit_for_run
+
 
 METRICS = [
     "cluster_count",
@@ -162,6 +164,7 @@ def import_run(root: Path, run_name: str, engine, pool_code: str | None = None) 
         sdata, extras = _extract_summary(total if total is not None else summary)
         fields = {**{k: sdata.get(k) for k in METRICS}, "extras": _json_dumps(extras)}
         fields.update({"run_id": int(rid), "run_folder": run_name})
+        fields["reagent_kit"] = parse_reagent_kit_for_run(root, run_name)
         # Upsert by run_folder
         conn.execute(
             text(
@@ -169,11 +172,11 @@ def import_run(root: Path, run_name: str, engine, pool_code: str | None = None) 
                 INSERT INTO mdx.interop_run_summary (
                     run_id, run_folder, cluster_count, cluster_count_pf, error_rate, first_cycle_intensity,
                     percent_aligned, percent_gt_q30, percent_occupancy_proxy, percent_occupied,
-                    projected_yield_g, reads, reads_pf, yield_g, extras
+                    projected_yield_g, reads, reads_pf, yield_g, reagent_kit, extras
                 ) VALUES (
                     :run_id, :run_folder, :cluster_count, :cluster_count_pf, :error_rate, :first_cycle_intensity,
                     :percent_aligned, :percent_gt_q30, :percent_occupancy_proxy, :percent_occupied,
-                    :projected_yield_g, :reads, :reads_pf, :yield_g, CAST(:extras AS jsonb)
+                    :projected_yield_g, :reads, :reads_pf, :yield_g, :reagent_kit, CAST(:extras AS jsonb)
                 )
                 ON CONFLICT (run_folder) DO UPDATE SET
                     run_id=EXCLUDED.run_id,
@@ -189,6 +192,7 @@ def import_run(root: Path, run_name: str, engine, pool_code: str | None = None) 
                     reads=EXCLUDED.reads,
                     reads_pf=EXCLUDED.reads_pf,
                     yield_g=EXCLUDED.yield_g,
+                    reagent_kit=COALESCE(EXCLUDED.reagent_kit, mdx.interop_run_summary.reagent_kit),
                     extras=COALESCE(mdx.interop_run_summary.extras, '{}'::jsonb) || EXCLUDED.extras
                 """
             ),

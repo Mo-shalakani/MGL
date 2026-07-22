@@ -512,9 +512,9 @@ def seed_mock_pools(
                     "percent_occupied_lower_limit": metrics["percent_occupied"] - rng.uniform(0.05, 0.25),
                     "percent_occupied_upper_limit": metrics["percent_occupied"] + rng.uniform(0.05, 0.25),
                     "side": plan["run_name"].split("_")[-1][0],
-                    "reagent_kit": _mock_reagent_kit(int(plan["suffix"])),
                     "mock_seed": True,
                 }
+                reagent_kit = _mock_reagent_kit(int(plan["suffix"]))
                 interop_rows.append(
                     {
                         "run_id": run_id,
@@ -531,6 +531,7 @@ def seed_mock_pools(
                         "reads": metrics["reads"],
                         "reads_pf": metrics["reads_pf"],
                         "yield_g": metrics["yield_g"],
+                        "reagent_kit": reagent_kit,
                         "extras": extras,
                         "created_at": plan["run_date"] + timedelta(hours=18),
                     }

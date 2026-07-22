@@ -69,6 +69,7 @@ WITH pool_runs AS (
         irs.reads,
         irs.reads_pf,
         irs.yield_g,
+        irs.reagent_kit,
         irs.extras,
         irs.created_at AS interop_created_at,
         ROW_NUMBER() OVER (
@@ -253,10 +254,11 @@ def build_trenda_dataframe(
 
         extras = _as_extras(record.get("extras"))
         side = _first_extra(extras, ("side", "Side")) or _side_from_run_name(run_name)
-        reagent_kit = _first_extra(
-            extras,
-            ("reagent_kit", "reagent_kit_name", "Reagent Kit", "reagent"),
-        ) or "No data"
+        reagent_kit = (
+            _as_text(record.get("reagent_kit"))
+            or _first_extra(extras, ("reagent_kit", "reagent_kit_name", "Reagent Kit", "reagent"))
+            or "No data"
+        )
 
         rows.append(
             {

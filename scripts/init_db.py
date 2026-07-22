@@ -955,6 +955,7 @@ CREATE TABLE IF NOT EXISTS mdx.interop_run_summary (
   reads NUMERIC,
   reads_pf NUMERIC,
   yield_g NUMERIC,
+  reagent_kit VARCHAR(200),
   extras JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

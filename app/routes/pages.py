@@ -24,6 +24,7 @@ from ..services.mcodes_resolver import (
     normalize_uploaded_any_tumour_type,
 )
 from ..services.sample_classification import is_technical_sample
+from ..services.run_parameters import parse_reagent_kit_from_run_parameters
 from ..services.technical_transfer import (
     TechnicalTransferError,
     submit_pool_transfers,
@@ -1670,7 +1671,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
                 """
                 SELECT run_folder, cluster_count_pf, error_rate, first_cycle_intensity,
                        percent_aligned, percent_gt_q30, percent_occupied, projected_yield_g,
-                       reads, reads_pf, yield_g, extras, created_at
+                       reads, reads_pf, yield_g, reagent_kit, extras, created_at
                 FROM mdx.interop_run_summary
                 WHERE run_folder = :rf
                 ORDER BY created_at DESC
@@ -1688,6 +1689,7 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
                 except Exception:
                     rs_extras = {}
             run_summary["extras"] = rs_extras
+            run_summary["reagent_kit"] = run_summary.get("reagent_kit") or rs_extras.get("reagent_kit") or rs_extras.get("Reagent Kit")
             pf_percent = rs_extras.get("percent_pf")
             if pf_percent is None:
                 try:
@@ -3673,6 +3675,7 @@ async def upload_samplesheet_root(
     # and parse RunInfo.xml read cycles for Mixed overrides.
     # Only run for UI uploads; supports multiple run folders if present.
     run_read_cycles_by_name: dict[str, dict[int, int]] = {}
+    reagent_kit_by_run_name: dict[str, str] = {}
     try:
         settings = get_settings()
         run_root = Path(settings.interop_root)
@@ -3728,6 +3731,9 @@ async def upload_samplesheet_root(
             if not exp:
                 xml_errors.append(f"ExperimentName not found in RunParameters.xml for run '{rn}'")
                 continue
+            reagent_kit = parse_reagent_kit_from_run_parameters(rp)
+            if reagent_kit:
+                reagent_kit_by_run_name[str(rn)] = reagent_kit
             if exp != effective_pool_code:
                 xml_errors.append(f"Run '{rn}' ExperimentName='{exp}' does not match Pool_ID='{effective_pool_code}'")
             if is_mixed_upload:
@@ -3958,6 +3964,19 @@ async def upload_samplesheet_root(
             )
             # Denormalized pointer on pool to this run (latest seen wins)
             db.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": rn, "pid": target_pool_id})
+            reagent_kit = reagent_kit_by_run_name.get(str(rn))
+            if reagent_kit:
+                db.execute(
+                    text(
+                        """
+                        UPDATE mdx.interop_run_summary
+                        SET reagent_kit = :reagent_kit
+                        WHERE run_folder = :run_folder
+                          AND reagent_kit IS DISTINCT FROM :reagent_kit
+                        """
+                    ),
+                    {"run_folder": rn, "reagent_kit": reagent_kit},
+                )
 
         def _sample_key(row: dict) -> tuple[str, str]:
             run_name = str(row.get("run_id") or "").strip()

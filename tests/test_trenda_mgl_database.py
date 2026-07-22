@@ -55,6 +55,22 @@ def test_build_trenda_dataframe_prefers_interop_extras_when_present() -> None:
     assert row["Samplesheet Match"] == "GaleasHereditary (MGL DB)"
 
 
+def test_build_trenda_dataframe_prefers_reagent_column_over_extras() -> None:
+    df = build_trenda_dataframe(
+        [
+            {
+                "pool_code": "Pool_4018",
+                "run_name": "20260605_LH00575_0259_A22JNKLT1",
+                "reagent_kit": "S1300",
+                "extras": {"reagent_kit": "SP300"},
+            }
+        ]
+    )
+
+    row = df.iloc[0].to_dict()
+    assert row["Reagent Kit"] == "S1300"
+
+
 def test_build_trenda_dataframe_can_filter_by_machine() -> None:
     df = build_trenda_dataframe(
         [

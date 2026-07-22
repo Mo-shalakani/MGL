@@ -13,6 +13,7 @@ from ..db import get_db
 from ..config import get_settings
 from ..security.api_key import require_api_key
 from ..services.sample_classification import is_technical_sample
+from ..services.run_parameters import parse_reagent_kit_from_run_parameters
 from ..vpanel_labels import (
     canonical_target_bed_base,
     is_somatic_wgs_override_row,
@@ -740,7 +741,8 @@ def import_interop(
     if callable(total):
         total = total()
     s = _pack(total if total is not None else summary)
-    s.update({"run_id": int(rid), "run_folder": run_name})
+    reagent_kit = parse_reagent_kit_from_run_parameters(run_path / "RunParameters.xml")
+    s.update({"run_id": int(rid), "run_folder": run_name, "reagent_kit": reagent_kit})
     # Ensure JSON strings for jsonb parameters
     s["extras"] = json_dumps(s.get("extras") or {})
     db.execute(
@@ -749,11 +751,11 @@ def import_interop(
             INSERT INTO mdx.interop_run_summary (
                 run_id, run_folder, cluster_count, cluster_count_pf, error_rate, first_cycle_intensity,
                 percent_aligned, percent_gt_q30, percent_occupancy_proxy, percent_occupied,
-                projected_yield_g, reads, reads_pf, yield_g, extras
+                projected_yield_g, reads, reads_pf, yield_g, reagent_kit, extras
             ) VALUES (
                 :run_id, :run_folder, :cluster_count, :cluster_count_pf, :error_rate, :first_cycle_intensity,
                 :percent_aligned, :percent_gt_q30, :percent_occupancy_proxy, :percent_occupied,
-                :projected_yield_g, :reads, :reads_pf, :yield_g, CAST(:extras AS jsonb)
+                :projected_yield_g, :reads, :reads_pf, :yield_g, :reagent_kit, CAST(:extras AS jsonb)
             )
             ON CONFLICT (run_folder) DO UPDATE SET
                 run_id=EXCLUDED.run_id,
@@ -769,6 +771,7 @@ def import_interop(
                 reads=EXCLUDED.reads,
                 reads_pf=EXCLUDED.reads_pf,
                 yield_g=EXCLUDED.yield_g,
+                reagent_kit=COALESCE(EXCLUDED.reagent_kit, mdx.interop_run_summary.reagent_kit),
                 extras=COALESCE(mdx.interop_run_summary.extras, '{}'::jsonb) || EXCLUDED.extras
             """
         ),

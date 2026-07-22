@@ -31,6 +31,8 @@ import csv
 
 from sqlalchemy import create_engine, text
 
+from app.services.run_parameters import parse_reagent_kit_for_run, parse_reagent_kit_from_run_parameters
+
 
 CSV_TO_DB = {
     "Cluster Count": "cluster_count",
@@ -131,7 +133,7 @@ def import_lanes(conn, run_folder: str, lane_rows: List[Dict[str, Any]], run_id:
     return inserted
 
 
-def import_total(conn, run_folder: str, total_rows: List[Dict[str, Any]], run_id: int) -> int:
+def import_total(conn, run_folder: str, total_rows: List[Dict[str, Any]], run_id: int, reagent_kit: str | None = None) -> int:
     if not total_rows:
         return 0
     r = total_rows[0]
@@ -139,6 +141,7 @@ def import_total(conn, run_folder: str, total_rows: List[Dict[str, Any]], run_id
         "run_id": run_id,
         "run_folder": run_folder,
         **{dbk: _to_float(r.get(csvk)) for csvk, dbk in CSV_TO_DB.items()},
+        "reagent_kit": reagent_kit,
         "extras": "{}",
     }
     conn.execute(
@@ -147,11 +150,11 @@ def import_total(conn, run_folder: str, total_rows: List[Dict[str, Any]], run_id
             INSERT INTO mdx.interop_run_summary (
               run_id, run_folder, cluster_count, cluster_count_pf, error_rate, first_cycle_intensity,
               percent_aligned, percent_gt_q30, percent_occupancy_proxy, percent_occupied,
-              projected_yield_g, reads, reads_pf, yield_g, extras
+              projected_yield_g, reads, reads_pf, yield_g, reagent_kit, extras
             ) VALUES (
               :run_id, :run_folder, :cluster_count, :cluster_count_pf, :error_rate, :first_cycle_intensity,
               :percent_aligned, :percent_gt_q30, :percent_occupancy_proxy, :percent_occupied,
-              :projected_yield_g, :reads, :reads_pf, :yield_g, CAST(:extras AS jsonb)
+              :projected_yield_g, :reads, :reads_pf, :yield_g, :reagent_kit, CAST(:extras AS jsonb)
             )
             ON CONFLICT (run_folder) DO UPDATE SET
               run_id=EXCLUDED.run_id,
@@ -166,7 +169,8 @@ def import_total(conn, run_folder: str, total_rows: List[Dict[str, Any]], run_id
               projected_yield_g=EXCLUDED.projected_yield_g,
               reads=EXCLUDED.reads,
               reads_pf=EXCLUDED.reads_pf,
-              yield_g=EXCLUDED.yield_g
+              yield_g=EXCLUDED.yield_g,
+              reagent_kit=COALESCE(EXCLUDED.reagent_kit, mdx.interop_run_summary.reagent_kit)
             """
         ),
         payload,
@@ -180,6 +184,8 @@ def main() -> None:
     p.add_argument("--lane-file", required=True, help="Path to lane-level CSV (df of summary(..., level='lane'))")
     p.add_argument("--total-file", help="Path to total summary CSV (df of summary(..., level='total'))")
     p.add_argument("--pool-code", help="Pool code to associate with this run (creates if missing)")
+    p.add_argument("--root", default=os.getenv("INTEROP_ROOT") or os.getenv("RUNS_WATCH_ROOT") or "/data/runs", help="Run folders root for RunParameters.xml reagent parsing")
+    p.add_argument("--run-parameters-file", help="Explicit RunParameters.xml path for reagent parsing")
     args = p.parse_args()
 
     db_url = _norm_url(os.getenv("DATABASE_URL", "postgresql:///mdx?host=/tmp"))
@@ -215,8 +221,13 @@ def main() -> None:
             conn.execute(text("UPDATE mdx.runs SET pool_id=:p WHERE run_name=:r AND (pool_id IS DISTINCT FROM :p)"), {"p": pool_id, "r": args.run_folder})
             conn.execute(text("UPDATE mdx.pools SET run_folder_id=:rf WHERE id=:pid AND (run_folder_id IS DISTINCT FROM :rf)"), {"rf": args.run_folder, "pid": pool_id})
 
+        reagent_kit = (
+            parse_reagent_kit_from_run_parameters(Path(args.run_parameters_file))
+            if args.run_parameters_file
+            else parse_reagent_kit_for_run(Path(args.root), args.run_folder)
+        )
         lanes_upserted = import_lanes(conn, args.run_folder, lanes, int(rid))
-        totals_upserted = import_total(conn, args.run_folder, totals, int(rid))
+        totals_upserted = import_total(conn, args.run_folder, totals, int(rid), reagent_kit)
 
     print({
         "run_folder": args.run_folder,
@@ -224,6 +235,7 @@ def main() -> None:
         "lanes_upserted": lanes_upserted,
         "total_rows_in": len(totals),
         "total_upserted": totals_upserted,
+        "reagent_kit": reagent_kit,
     })
 
 
