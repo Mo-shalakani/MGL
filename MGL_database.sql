@@ -378,5 +378,19 @@ SELECT
 FROM samples s
 LEFT JOIN runs r ON r.id = s.run_id;
 
+-- === Compatibility migrations =============================================
+-- Teaching note:
+-- - Alembic is the canonical path for evolving an existing database.
+-- - This standalone SQL file is sometimes used manually, so keep lightweight
+--   guarded upgrades here too. The guard avoids failing older databases where
+--   InterOp tables have not been created by the app initializer yet.
+DO $$
+BEGIN
+  IF to_regclass('mdx.interop_run_summary') IS NOT NULL THEN
+    ALTER TABLE mdx.interop_run_summary
+      ADD COLUMN IF NOT EXISTS reagent_kit VARCHAR(200);
+  END IF;
+END$$;
+
 -- ===========================================================================
 -- End of schema
