@@ -30,6 +30,29 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
         {{ mdui.md_button("Generate Pool", variant="filled", size="sm", type="submit") }}
       </form>
+      {% set pg = pagination or {} %}
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin: 0 0 8px 0; flex-wrap:wrap;">
+        <p class="muted" style="margin:0;">
+          {% if pg.total_pools %}
+            Showing {{ pg.start_item }}-{{ pg.end_item }} of {{ pg.total_pools }} pools
+          {% else %}
+            No pools found
+          {% endif %}
+        </p>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          {% if pg.has_prev and pg.prev_url %}
+            {{ mdui.md_link_button("Previous", pg.prev_url, variant="outlined", size="sm") }}
+          {% else %}
+            {{ mdui.md_link_button("Previous", "#", variant="outlined", size="sm", attrs='aria-disabled="true" tabindex="-1" style="pointer-events:none; opacity:.5;"') }}
+          {% endif %}
+          <span class="muted">Page {{ pg.page or 1 }} of {{ pg.total_pages or 1 }}</span>
+          {% if pg.has_next and pg.next_url %}
+            {{ mdui.md_link_button("Next", pg.next_url, variant="outlined", size="sm") }}
+          {% else %}
+            {{ mdui.md_link_button("Next", "#", variant="outlined", size="sm", attrs='aria-disabled="true" tabindex="-1" style="pointer-events:none; opacity:.5;"') }}
+          {% endif %}
+        </div>
+      </div>
       <div class="table-scroll table-scroll--home" role="region" aria-label="Pools">
         <table class="table table--home table--sticky">
           <thead>
