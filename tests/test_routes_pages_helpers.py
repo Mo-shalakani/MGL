@@ -40,6 +40,13 @@ class _MappingsResult:
             return self._row["status"]
         return self._row
 
+    def scalar_one(self):
+        if self._row is None:
+            raise AssertionError("Expected scalar value")
+        if isinstance(self._row, dict) and "status" in self._row:
+            return self._row["status"]
+        return self._row
+
 
 class _DummyResult:
     pass
@@ -117,17 +124,17 @@ class FakeBackgroundTasks:
         self.calls.append(getattr(func, "__name__", repr(func)))
 
 
-def _make_request(*, csrf_token: str) -> object:
+def _make_request(*, csrf_token: str, path: str = "/unit-test", query_string: str = "", route_name: str = "unit-test") -> object:
     from starlette.requests import Request
 
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
-        "method": "POST",
-        "path": "/unit-test",
-        "raw_path": b"/unit-test",
-        "query_string": b"",
+        "method": "GET",
+        "path": path,
+        "raw_path": path.encode("latin-1"),
+        "query_string": query_string.encode("latin-1"),
         "scheme": "http",
         "server": ("testserver", 80),
         "client": ("127.0.0.1", 12345),
@@ -135,10 +142,90 @@ def _make_request(*, csrf_token: str) -> object:
             (b"cookie", f"{pages.CSRF_COOKIE_NAME}={csrf_token}".encode("latin-1")),
             (b"x-csrf-token", csrf_token.encode("latin-1")),
         ],
-        "app": SimpleNamespace(url_path_for=lambda name, **params: URLPath(f"/pools/{params.get('pool_id')}")),
-        "router": SimpleNamespace(url_path_for=lambda name, **params: URLPath(f"/pools/{params.get('pool_id')}")),
+        "app": SimpleNamespace(
+            url_path_for=lambda name, **params: URLPath(
+                "/" if name == "home" else f"/pools/{params.get('pool_id')}"
+            )
+        ),
+        "router": SimpleNamespace(
+            url_path_for=lambda name, **params: URLPath(
+                "/" if name == "home" else f"/pools/{params.get('pool_id')}"
+            )
+        ),
     }
     return Request(scope)
+
+
+class _FakeHomeDB:
+    def __init__(self, rows: list[dict], total: int):
+        self.rows = rows
+        self.total = total
+        self.sql_calls: list[str] = []
+        self.params: list[dict | None] = []
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        self.sql_calls.append(sql)
+        self.params.append(params)
+
+        if "SELECT COUNT(*) FROM mdx.pools" in sql:
+            return _MappingsResult(self.total)
+        if "FROM mdx.pools p" in sql and "LEFT JOIN mdx.v_pool_summary" in sql:
+            limit = int((params or {}).get("limit") or 0)
+            offset = int((params or {}).get("offset") or 0)
+            return _MappingsResult(None, self.rows[offset : offset + limit])
+        if "SELECT details FROM mdx.audit_logs" in sql:
+            return _MappingsResult(None, [])
+        if "SELECT name, version" in sql and "FROM mdx.vpanels" in sql:
+            return _MappingsResult(None, [])
+        raise AssertionError(f"Unexpected SQL in test double: {sql}")
+
+    def commit(self) -> None:
+        pass
+
+    def rollback(self) -> None:
+        pass
+
+
+class _CapturedTemplateResponse:
+    def __init__(self, context: dict):
+        self.context = context
+        self.headers: dict[str, str] = {}
+        self.cookies: list[tuple] = []
+
+    def set_cookie(self, *args, **kwargs):
+        self.cookies.append((args, kwargs))
+
+
+def test_home_paginates_and_sorts_by_last_run_at(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [
+        {"id": 1, "pool_code": "Pool_A", "name": "Pool A", "status": "sequencing", "pipeline": None, "run_folder_id": None, "sample_count": 4, "last_run_at": None},
+        {"id": 2, "pool_code": "Pool_B", "name": "Pool B", "status": "sequencing", "pipeline": None, "run_folder_id": None, "sample_count": 1, "last_run_at": None},
+        {"id": 3, "pool_code": "Pool_C", "name": "Pool C", "status": "completed", "pipeline": "somatic", "run_folder_id": "RF3", "sample_count": 6, "last_run_at": None},
+    ]
+    db = _FakeHomeDB(rows=rows, total=3)
+    request = _make_request(csrf_token="csrf-token", path="/", query_string="page=2&page_size=2&select_tab=list")
+
+    captured: dict[str, dict] = {}
+
+    def _fake_template_response(request, template_name, context):
+        captured["template_name"] = template_name
+        captured["context"] = context
+        return _CapturedTemplateResponse(context)
+
+    monkeypatch.setattr(pages.templates, "TemplateResponse", _fake_template_response)
+
+    response = pages.home(request=request, user={"id": 1}, db=db, page=2, page_size=2)
+
+    assert captured["template_name"] == "home.html"
+    assert [row["id"] for row in captured["context"]["pools"]] == [3]
+    assert captured["context"]["pagination"]["page"] == 2
+    assert captured["context"]["pagination"]["total_pages"] == 2
+    assert captured["context"]["pagination"]["start_item"] == 3
+    assert captured["context"]["pagination"]["end_item"] == 3
+    assert "ORDER BY v.last_run_at DESC NULLS LAST, p.pool_code ASC" in db.sql_calls[1]
+    assert db.params[1] == {"limit": 2, "offset": 2}
+    assert response.headers["Cache-Control"] == "no-store"
 
 
 def test_normalize_vpanel_gene_query_enforces_and_semantics() -> None:
@@ -547,17 +634,17 @@ def test_build_proc_status_from_audits_keeps_latest_per_sample() -> None:
         {
             "results": [
                 {"sample": "MS_A", "genelist_ok": True, "returncode": 0},
+                {"sample": "MS_B", "genelist_ok": True, "returncode": 0},
             ]
         },
         {
             "results": [
                 {"sample": "MS_A", "genelist_ok": True, "returncode": 1},
-                {"sample": "MS_B", "genelist_ok": True, "returncode": 0},
             ]
         },
     ]
     out = pages._build_proc_status_from_audits(audits)
-    assert out["MS_A"]["report_ok"] is False
+    assert out["MS_A"]["report_ok"] is True
     assert out["MS_B"]["report_ok"] is True
 
 

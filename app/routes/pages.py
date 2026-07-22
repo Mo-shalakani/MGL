@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, Form, BackgroundTasks
+from fastapi import APIRouter, Depends, Request, Form, BackgroundTasks, Query
 from fastapi import UploadFile, File
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -8,8 +8,10 @@ from pathlib import Path
 from datetime import datetime
 from io import BytesIO
 import csv
+import math
 import re
 import zipfile
+from urllib.parse import urlencode
 
 from ..db import get_db
 from ..config import get_settings
@@ -768,10 +770,22 @@ def _generate_pool_tracker_xlsx(db: Session, pool_id: int, pool_code: str) -> Pa
 
 
 @router.get("/")
-def home(request: Request, user = Depends(require_auth), db: Session = Depends(get_db)):
+def home(
+    request: Request,
+    user = Depends(require_auth),
+    db: Session = Depends(get_db),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+):
     # Landing page: show pools summary with run folder and basic counts
     # Teaching note:
     # - Keep the homepage light; detailed run stats are available on pool page dropdown.
+    # - Paginate the landing list so the homepage stays responsive as the pool
+    #   count grows.
+    total_pools = int(db.execute(text("SELECT COUNT(*) FROM mdx.pools")).scalar_one() or 0)
+    total_pages = max(1, math.ceil(total_pools / page_size) if total_pools else 1)
+    page = min(page, total_pages)
+    offset = (page - 1) * page_size
     sql = """
         SELECT
           p.id,
@@ -784,11 +798,36 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
           v.last_run_at
         FROM mdx.pools p
         LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
-        ORDER BY p.pool_code
-        LIMIT 50
+        ORDER BY v.last_run_at DESC NULLS LAST, p.pool_code ASC
+        LIMIT :limit OFFSET :offset
     """
-    rows = db.execute(text(sql))
-    pools = [dict(r._mapping) for r in rows]
+    rows = db.execute(text(sql), {"limit": page_size, "offset": offset}).mappings().all()
+    pools = [dict(r) for r in rows]
+
+    def _page_url(target_page: int) -> str:
+        params: list[tuple[str, str]] = [
+            (k, v)
+            for k, v in request.query_params.multi_items()
+            if k not in {"page", "page_size"}
+        ]
+        params.append(("page", str(target_page)))
+        params.append(("page_size", str(page_size)))
+        return f"{request.url_for('home')}?{urlencode(params, doseq=True)}"
+
+    start_item = offset + 1 if pools else 0
+    end_item = offset + len(pools)
+    pagination = {
+        "page": page,
+        "page_size": page_size,
+        "total_pools": total_pools,
+        "total_pages": total_pages,
+        "start_item": start_item,
+        "end_item": end_item,
+        "has_prev": page > 1,
+        "has_next": page < total_pages,
+        "prev_url": _page_url(page - 1) if page > 1 else None,
+        "next_url": _page_url(page + 1) if page < total_pages else None,
+    }
 
     # Load Virtual Panels (vpanels) for management tab
     try:
@@ -879,6 +918,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
             "csrf_token": csrf_token,
             "message": msg,
             "mcodes_notice": mcodes_notice,
+            "pagination": pagination,
         },
     )
     resp.headers["Cache-Control"] = "no-store"
