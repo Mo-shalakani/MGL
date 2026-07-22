@@ -1027,7 +1027,8 @@
                 y1: level.value,
                 line: { color: level.color, width: 1.6, dash: level.dash },
 	              });
-	              if (level.label) {
+	              const hideMeanLabel = isErrorRateMetric(metric) && String(level.label || '') === 'Mean';
+	              if (level.label && !hideMeanLabel) {
 	                const guideValueText = isPercentAlignedMetric(metric) && level.label === 'Observed mean'
 	                  ? `${formatMetricValue(level.value)}%`
 	                  : formatMetricValue(level.value);

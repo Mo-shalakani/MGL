@@ -19,6 +19,10 @@ runfolder*.csv
 docker/db/data/*
 !docker/db/data/.gitkeep
 
+# Local database restore safety dumps
+before_restore_*_pg_dumpall.sql.gz
+current_before_*_pg_dumpall.sql.gz
+
 # Local samplesheets (keep folder, ignore files)
 Samplesheets/*
 !Samplesheets/.gitkeep

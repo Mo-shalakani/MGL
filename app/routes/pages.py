@@ -981,7 +981,7 @@ def home(request: Request, user = Depends(require_auth), db: Session = Depends(g
           v.last_run_at
         FROM mdx.pools p
         LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
-        ORDER BY v.last_run_at DESC NULLS LAST, p.pool_code ASC
+        ORDER BY v.last_run_at ASC NULLS LAST, p.pool_code ASC
         LIMIT 5000
     """
     rows = db.execute(text(sql))
@@ -1455,9 +1455,9 @@ def pool_detail(pool_id: int, request: Request, user = Depends(require_auth), db
     # Sorting: whitelist fields to avoid SQL injection
     qp = request.query_params
     sort_key = (qp.get("sort") or "updated_at").lower()
-    sort_dir = (qp.get("dir") or "desc").lower()
+    sort_dir = (qp.get("dir") or "asc").lower()
     if sort_dir not in ("asc", "desc"):
-        sort_dir = "desc"
+        sort_dir = "asc"
     sortable = {
         "sample_id": "s.sample_id",
         "molecular_sample_id": "s.molecular_sample_id",

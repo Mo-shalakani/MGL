@@ -730,6 +730,7 @@
           const HOME_ALIGNED_METRIC = '% Aligned';
           const HOME_ALIGNED_MIN = 0.66;
           const HOME_ALIGNED_MAX = 2.66;
+          const HOME_ALIGNED_VISIBLE_PAD = 0.20;
           const HOME_YIELD_G_METRIC = 'Yield G';
           const HOME_YIELD_G_ACCEPTANCE_BY_REAGENT = { '1.5b': 500, sp300: 200, s1300: 500 };
           const CLINICALLY_VALIDATED_METRICS = new Set([
@@ -1056,6 +1057,31 @@
             return Number.isFinite(numeric) && numeric < HOME_ERROR_RATE_ACCEPTANCE_MAX;
           }
 
+          function passFailGuideColor(passes) {
+            return passes ? '#009E73' : '#CC79A7';
+          }
+
+          function lowerBoundGuideColor(value, acceptanceMin) {
+            return passFailGuideColor(Number(value) > acceptanceMin);
+          }
+
+          function upperBoundGuideColor(value, acceptanceMax) {
+            return passFailGuideColor(Number(value) < acceptanceMax);
+          }
+
+          function rangeGuideColor(value, minValue, maxValue) {
+            const numeric = Number(value);
+            return passFailGuideColor(Number.isFinite(numeric) && numeric >= minValue && numeric <= maxValue);
+          }
+
+          function applyAlignedClinicalYRange(layout) {
+            layout.yaxis.range = [
+              HOME_ALIGNED_MIN - HOME_ALIGNED_VISIBLE_PAD,
+              HOME_ALIGNED_MAX + HOME_ALIGNED_VISIBLE_PAD,
+            ];
+            layout.yaxis.autorange = false;
+          }
+
           function yieldGAcceptanceMinForReagent(reagent) {
             return HOME_YIELD_G_ACCEPTANCE_BY_REAGENT[normalizeReagent(reagent)] ?? null;
           }
@@ -1111,11 +1137,11 @@
                 const val = acceptanceMin + n * sd;
                 if (val < 0 || val > 100) continue;
 
-                const color = '#4B5563';
+                const color = lowerBoundGuideColor(val, acceptanceMin);
                 const dash = 'dot';
                 const distance = Math.abs(n * sd);
                 const label = `${n > 0 ? '+' : '-'}${distance.toFixed(2)} from cutoff: ${val.toFixed(2)}`;
-                levels.push({ label, val, color, dash, step: n });
+                levels.push({ label, val, color, dash, step: n, opacity: 0.55, width: 1.6 });
               }
             }
 
@@ -1152,7 +1178,8 @@
                 x1: 1,
                 y0: l.val,
                 y1: l.val,
-                line: { color: l.color, width: 2.4, dash: l.dash },
+                line: { color: l.color, width: l.width || 2.4, dash: l.dash },
+                opacity: l.opacity || 1,
               });
               const isMeanLabel = String(l.label || '').startsWith('Mean');
               if (l.label && !isMeanLabel) {
@@ -1414,7 +1441,7 @@
                 const val = acceptanceMin + n * sd;
                 if (val < 0 || val > yMax) continue;
 
-                const color = '#4B5563';
+                const color = lowerBoundGuideColor(val, acceptanceMin);
                 const distance = Math.abs(n * sd);
                 const label = `${n > 0 ? '+' : '-'}${distance.toFixed(2)} from cutoff: ${val.toFixed(2)}`;
                 guideValues.push(val);
@@ -1425,7 +1452,8 @@
                   x1: 1,
                   y0: val,
                   y1: val,
-                  line: { color, width: 2.1, dash: 'dot' },
+                  line: { color, width: 1.5, dash: 'dot' },
+                  opacity: 0.55,
                 });
                 layout.annotations.push({
                   xref: 'paper',
@@ -1521,10 +1549,18 @@
                       ? 'Observed mean'
                       : `${n > 0 ? '+' : ''}${n} SD`;
 
-                    const color = n === 0 ? '#0072B2' : '#4B5563';
+                    const color = n === 0 ? '#0072B2' : rangeGuideColor(val, HOME_ALIGNED_MIN, HOME_ALIGNED_MAX);
                     const dash = n === 0 ? 'dash' : 'dot';
 
-                    levels.push({ label, val, color, dash, step: n });
+                    levels.push({
+                      label,
+                      val,
+                      color,
+                      dash,
+                      step: n,
+                      opacity: n === 0 ? 1 : 0.55,
+                      width: n === 0 ? 2.4 : 1.6,
+                    });
                   }
 
                   const alignedRangeValues = [
@@ -1543,21 +1579,23 @@
                   }
                 } else if (isErrorRateMetric(metric)) {
                   levels.push({ label: 'Mean', val: mean, color: '#0072B2', dash: 'dash', step: 0 });
-                  const maxBelow = Math.ceil((HOME_ERROR_RATE_ACCEPTANCE_MAX - 0) / sd);
-                  const maxAbove = Math.ceil((HOME_ERROR_RATE_GUIDE_MAX - HOME_ERROR_RATE_ACCEPTANCE_MAX) / sd);
-                  const maxGuideSteps = Math.max(maxBelow, maxAbove);
+                  if (sd !== null && sd !== 0) {
+                    const maxBelow = Math.ceil((HOME_ERROR_RATE_ACCEPTANCE_MAX - 0) / sd);
+                    const maxAbove = Math.ceil((HOME_ERROR_RATE_GUIDE_MAX - HOME_ERROR_RATE_ACCEPTANCE_MAX) / sd);
+                    const maxGuideSteps = Math.max(maxBelow, maxAbove);
 
-                  // Error Rate guides use the sample SD, but they are anchored
-                  // to the fixed acceptance cutoff rather than the data mean.
-                  for (let n = -maxGuideSteps; n <= maxGuideSteps; n += 1) {
-                    if (n === 0) continue;
-                    const val = HOME_ERROR_RATE_ACCEPTANCE_MAX + n * sd;
-                    if (val < 0 || val > HOME_ERROR_RATE_GUIDE_MAX) continue;
+                    // Error Rate guides use the sample SD, but they are anchored
+                    // to the fixed acceptance cutoff rather than the data mean.
+                    for (let n = -maxGuideSteps; n <= maxGuideSteps; n += 1) {
+                      if (n === 0) continue;
+                      const val = HOME_ERROR_RATE_ACCEPTANCE_MAX + n * sd;
+                      if (val < 0 || val > HOME_ERROR_RATE_GUIDE_MAX) continue;
 
-                    const distance = Math.abs(n * sd);
-                    const label = `${n > 0 ? '+' : '-'}${distance.toFixed(2)} from cutoff`;
-                    const color = '#4B5563';
-                    levels.push({ label, val, color, dash: 'dot', step: n });
+                      const distance = Math.abs(n * sd);
+                      const label = `${n > 0 ? '+' : '-'}${distance.toFixed(2)} from cutoff`;
+                      const color = upperBoundGuideColor(val, HOME_ERROR_RATE_ACCEPTANCE_MAX);
+                      levels.push({ label, val, color, dash: 'dot', step: n, opacity: 0.55, width: 1.6 });
+                    }
                   }
                 } else if (sd !== null && sd !== 0) {
                   const maxGuideSteps = 12;
@@ -1566,12 +1604,20 @@
                     const absN = Math.abs(n);
                     const color = n === 0
                       ? '#0072B2'
-                      : '#4B5563';
+                      : '#94a3b8';
                     const dash = n === 0 ? 'dash' : 'dot';
                     const label = n === 0
                       ? 'Mean'
                       : `${n > 0 ? '+' : ''}${n} SD`;
-                    levels.push({ label, val, color, dash, step: n });
+                    levels.push({
+                      label,
+                      val,
+                      color,
+                      dash,
+                      step: n,
+                      opacity: n === 0 ? 1 : 0.45,
+                      width: n === 0 ? 2.4 : 1.5,
+                    });
                   }
                 }
               } else {
@@ -1585,30 +1631,34 @@
                   x1: 1,
                   y0: l.val,
                   y1: l.val,
-                  line: { color: l.color, width: 2.4, dash: l.dash },
-	                });
-	                if (l.label) {
-	                  const guideValueText = Number.isFinite(l.val)
-	                    ? `${l.val.toFixed(2)}${isPercentAlignedMetric(metric) && l.label === 'Observed mean' ? '%' : ''}`
-	                    : 'N/A';
-	                  layout.annotations.push({
-	                    xref: 'paper',
-	                    x: 1.01,
-	                    xanchor: 'left',
-	                    yref: 'y',
-	                    y: l.val,
-	                    text: `${l.label}: ${guideValueText}`,
-	                    showarrow: false,
-	                    font: { size: 11, color: l.color },
-	                    align: 'left',
-	                  });
+                  line: { color: l.color, width: l.width || 2.4, dash: l.dash },
+                  opacity: l.opacity || 1,
+                });
+                const hideMeanLabel = isErrorRateMetric(metric) && String(l.label || '') === 'Mean';
+                if (l.label && !hideMeanLabel) {
+                  const guideValueText = Number.isFinite(l.val)
+                    ? `${l.val.toFixed(2)}${isPercentAlignedMetric(metric) && l.label === 'Observed mean' ? '%' : ''}`
+                    : 'N/A';
+                  layout.annotations.push({
+                    xref: 'paper',
+                    x: 1.01,
+                    xanchor: 'left',
+                    yref: 'y',
+                    y: l.val,
+                    text: `${l.label}: ${guideValueText}`,
+                    showarrow: false,
+                    font: { size: 11, color: l.color },
+                    align: 'left',
+                  });
                 }
               }
               const visibleLines = levels
                 .filter((level) => Math.abs(Number(level.step || 0)) <= HOME_TRENDA_VISIBLE_SD_STEPS)
                 .map((level) => Number(level.val))
                 .filter((value) => Number.isFinite(value));
-              if (visibleLines.length) {
+              if (isPercentAlignedMetric(metric)) {
+                applyAlignedClinicalYRange(layout);
+              } else if (visibleLines.length) {
                 const minY = Math.min(...visibleLines);
                 const maxY = Math.max(...visibleLines);
                 if (minY === maxY) {
@@ -1773,7 +1823,7 @@
 
             const trace = {
               x: visibleRows.map((r) => parseRunDate(r.run_date)),
-              y: visibleRows.map((r) => metricValue(r, metric)),
+              y: y,
               type: 'scatter',
               mode: 'markers',
               marker: {
@@ -1824,7 +1874,7 @@
             const yNums = y
               .map((v) => Number(v))
               .filter((v) => Number.isFinite(v));
-            if (yNums.length >= 1 && !isQ30Metric(metric) && !isReadPfMetric(metric) && !isErrorRateMetric(metric) && !isYieldGMetric(metric)) {
+            if (yNums.length >= 1 && !isQ30Metric(metric) && !isReadPfMetric(metric) && !isPercentAlignedMetric(metric) && !isErrorRateMetric(metric) && !isYieldGMetric(metric)) {
               applyContinuousYRange(layout, yNums);
             }
             if (xNums.length >= 1) {
@@ -1874,6 +1924,10 @@
                   new Date(defaultEnd).toISOString(),
                 ];
               }
+            }
+
+            if (isPercentAlignedMetric(metric)) {
+              applyAlignedClinicalYRange(layout);
             }
 
             Plotly.newPlot(plotEl, traces, layout, {displayModeBar: false, responsive: true});
