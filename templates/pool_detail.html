@@ -868,6 +868,23 @@
             return '#94a3b8';
           }
 
+          function passFailGuideColor(passes) {
+            return passes ? '#009E73' : '#CC79A7';
+          }
+
+          function lowerBoundGuideColor(value, acceptanceMin) {
+            return passFailGuideColor(Number(value) > acceptanceMin);
+          }
+
+          function upperBoundGuideColor(value, acceptanceMax) {
+            return passFailGuideColor(Number(value) < acceptanceMax);
+          }
+
+          function rangeGuideColor(value, minValue, maxValue) {
+            const numeric = Number(value);
+            return passFailGuideColor(Number.isFinite(numeric) && numeric >= minValue && numeric <= maxValue);
+          }
+
           function computeMetricStatus(value, rows, metric) {
             if (!isClinicallyValidatedMetric(metric)) {
               return { label: 'Not validated', cls: 'status-not-validated' };
@@ -1001,7 +1018,13 @@
                 if (isQ30Metric(metric) && (value < 0 || value > 100)) continue;
                 if (isPercentAlignedMetric(metric) && (value < 0 || value > 100)) continue;
                 if (isErrorRateMetric(metric) && (value < 0 || value > HOME_ERROR_RATE_GUIDE_MAX)) continue;
-                const color = '#4B5563';
+                const color = isQ30Metric(metric)
+                  ? lowerBoundGuideColor(value, HOME_Q30_ACCEPTANCE_MIN)
+                  : (isPercentAlignedMetric(metric)
+                    ? rangeGuideColor(value, HOME_ALIGNED_MIN, HOME_ALIGNED_MAX)
+                    : (isErrorRateMetric(metric)
+                      ? upperBoundGuideColor(value, HOME_ERROR_RATE_ACCEPTANCE_MAX)
+                      : '#94a3b8'));
                 levels.push({
                   label: isQ30Metric(metric)
                     ? `${n > 0 ? '+' : ''}${n} SD`
@@ -1070,7 +1093,7 @@
             const levels = [{
               label: `Acceptance > ${acceptanceMin}%`,
               val: acceptanceMin,
-              color: '#0f172a',
+              color: '#009E73',
               dash: 'solid',
               step: 0,
             }];
@@ -1095,7 +1118,7 @@
                 const val = acceptanceMin + n * sd;
                 if (val < 0 || val > 100) continue;
 
-                const color = '#4B5563';
+                const color = lowerBoundGuideColor(val, acceptanceMin);
                 const distance = Math.abs(n * sd);
                 const label = `${n > 0 ? '+' : '-'}${distance.toFixed(2)} from cutoff: ${val.toFixed(2)}`;
                 levels.push({ label, val, color, dash: 'dot', step: n });
@@ -1212,7 +1235,7 @@
               x1: 1,
               y0: acceptanceMin,
               y1: acceptanceMin,
-              line: { color: '#0f172a', width: 2.4, dash: 'solid' },
+              line: { color: '#009E73', width: 2.4, dash: 'solid' },
             });
             layout.annotations.push({
               xref: 'paper',
@@ -1222,7 +1245,7 @@
               y: acceptanceMin,
               text: `${reagentLabel} acceptance > ${acceptanceMin} Gb`,
               showarrow: false,
-              font: { size: 11, color: '#0f172a' },
+              font: { size: 11, color: '#009E73' },
               align: 'left',
             });
 
@@ -1248,7 +1271,7 @@
                 const val = acceptanceMin + n * sd;
                 if (val < 0 || val > yMax) continue;
 
-                const color = '#4B5563';
+                const color = lowerBoundGuideColor(val, acceptanceMin);
                 const distance = Math.abs(n * sd);
                 const label = `${n > 0 ? '+' : '-'}${distance.toFixed(2)} from cutoff: ${val.toFixed(2)}`;
                 guideValues.push(val);
@@ -1380,7 +1403,7 @@
                 x1: 1,
                 y0: HOME_Q30_ACCEPTANCE_MIN,
                 y1: HOME_Q30_ACCEPTANCE_MIN,
-                line: { color: '#0f172a', width: 2.4, dash: 'solid' },
+                line: { color: '#009E73', width: 2.4, dash: 'solid' },
               });
               layout.annotations.push({
                 xref: 'paper',
@@ -1390,7 +1413,7 @@
                 y: HOME_Q30_ACCEPTANCE_MIN,
                 text: `Acceptance > ${HOME_Q30_ACCEPTANCE_MIN}%`,
                 showarrow: false,
-                font: { size: 11, color: '#0f172a' },
+                font: { size: 11, color: '#009E73' },
                 align: 'left',
               });
               return [...values, HOME_Q30_ACCEPTANCE_MIN];
@@ -1430,7 +1453,7 @@
                 x1: 1,
                 y0: HOME_ERROR_RATE_ACCEPTANCE_MAX,
                 y1: HOME_ERROR_RATE_ACCEPTANCE_MAX,
-                line: { color: '#0f172a', width: 2.4, dash: 'solid' },
+                line: { color: '#009E73', width: 2.4, dash: 'solid' },
               });
               layout.annotations.push({
                 xref: 'paper',
@@ -1440,7 +1463,7 @@
                 y: HOME_ERROR_RATE_ACCEPTANCE_MAX,
                 text: `Acceptance < ${HOME_ERROR_RATE_ACCEPTANCE_MAX}%`,
                 showarrow: false,
-                font: { size: 11, color: '#0f172a' },
+                font: { size: 11, color: '#009E73' },
                 align: 'left',
               });
               return [...values, HOME_ERROR_RATE_ACCEPTANCE_MAX, 0, HOME_ERROR_RATE_GUIDE_MAX];
@@ -1636,6 +1659,7 @@
               const metricRows = rowsForMetricContext(allMachineRows, metric);
               const overviewRows = getOverviewRows(metricRows);
               const validRows = overviewRows.filter((row) => metricValue(row, metric) !== null && metricValue(row, metric) !== undefined);
+              const baselineRows = metricRows.filter((row) => metricValue(row, metric) !== null && metricValue(row, metric) !== undefined);
               const selectedValue = selectedRow ? metricValue(selectedRow, metric) : null;
               const status = computeMetricStatus(selectedValue, metricRows, metric);
               summaryEl.innerHTML = `<span class="trend-card-value">${formatMetricValue(selectedValue)}</span><span class="trend-card-status ${status.cls}">${status.label}</span>`;
@@ -1685,9 +1709,10 @@
                 shapes: [],
                 annotations: [],
               };
-              const guideValues = addSdGuides(layout, validRows, metric);
-              const thresholdValues = addMetricThresholds(layout, validRows, metric);
-              applyContinuousYRange(layout, yVals, [...guideValues, ...thresholdValues], metric);
+              const guideValues = addSdGuides(layout, baselineRows, metric);
+              const thresholdValues = addMetricThresholds(layout, baselineRows, metric);
+              const baselineYVals = baselineRows.map((row) => metricValue(row, metric));
+              applyContinuousYRange(layout, baselineYVals, [...guideValues, ...thresholdValues], metric);
               Plotly.newPlot(plotContainer, traces, layout, { displayModeBar: false, responsive: true });
             });
           }

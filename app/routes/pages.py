@@ -75,6 +75,12 @@ TRENDA_YIELD_G_ACCEPTANCE_BY_REAGENT = {
     "s1300": 500,
 }
 
+MONTH_SEARCH_RE = re.compile(
+    r"\b(jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|"
+    r"aug|august|sep|sept|september|oct|october|nov|november|dec|december)\b",
+    re.I,
+)
+
 
 def _normalize_trenda_reagent(value: object) -> str:
     reagent = str(value or "").strip().lower()
@@ -102,6 +108,149 @@ def _json_safe_value(value):
     except Exception:
         pass
     return value
+
+
+def _home_search_text(*parts: object) -> str:
+    return " ".join(str(part or "").strip().lower() for part in parts if str(part or "").strip())
+
+
+def _home_date_search_terms(value: object) -> str:
+    if not value:
+        return ""
+    terms: list[str] = []
+    dt: datetime | None = None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        raw = str(value or "").strip()
+        if raw:
+            terms.append(raw)
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except Exception:
+            dt = None
+    if dt is not None:
+        short_year = str(dt.year)[-2:]
+        terms.extend(
+            [
+                dt.isoformat(),
+                dt.strftime("%Y-%m-%d %H:%M"),
+                dt.strftime("%Y-%m-%d"),
+                dt.strftime("%d/%m/%Y %H:%M"),
+                dt.strftime("%d/%m/%Y"),
+                dt.strftime("%d-%m-%Y %H:%M"),
+                dt.strftime("%d-%m-%Y"),
+                dt.strftime("%d %b %Y"),
+                dt.strftime("%d %B %Y"),
+                f"{dt.day}/{dt.month}/{dt.year}",
+                f"{dt.day}/{dt.month}/{short_year}",
+                f"{dt.day}-{dt.month}-{dt.year}",
+                f"{dt.day}-{dt.month}-{short_year}",
+            ]
+        )
+    return _home_search_text(*terms)
+
+
+def _is_date_like_home_search(value: str) -> bool:
+    q = (value or "").strip().lower()
+    if not q:
+        return False
+    if re.match(r"^(pool|run|status|pipeline|sample|samples):", q):
+        return False
+    if re.match(r"^(date|last|last-run|last_run|lastrun):", q):
+        return True
+    if re.match(r"^(19|20)\d{2}$", q):
+        return True
+    if re.match(r"^(19|20)\d{2}[-/.]\d{1,2}([-/\.]\d{1,2})?$", q):
+        return True
+    if re.match(r"^\d{1,2}[-/.]\d{1,2}([-/\.]\d{2,4})?$", q):
+        return True
+    return bool(MONTH_SEARCH_RE.search(q) and re.search(r"\d", q))
+
+
+def _home_pool_field_text(pool: dict, field: str) -> str:
+    if field == "last":
+        return _home_date_search_terms(pool.get("last_run_at"))
+    if field == "pool":
+        return _home_search_text(pool.get("pool_code"))
+    if field == "run":
+        return _home_search_text(pool.get("run_folder_id"))
+    if field == "status":
+        return _home_search_text(pool.get("status"))
+    if field == "pipeline":
+        return _home_search_text(pool.get("pipeline"))
+    if field in {"sample", "samples"}:
+        return _home_search_text(pool.get("sample_count"))
+    return _home_search_text(
+        pool.get("pool_code"),
+        pool.get("status"),
+        pool.get("pipeline"),
+        pool.get("run_folder_id"),
+        pool.get("sample_count"),
+        _home_date_search_terms(pool.get("last_run_at")),
+    )
+
+
+def _home_trenda_field_text(row: dict, field: str) -> str:
+    if field == "last":
+        return _home_date_search_terms(row.get("run_date"))
+    if field == "pool":
+        return _home_search_text(row.get("pool_id"))
+    if field == "run":
+        return _home_search_text(row.get("run_name"))
+    if field == "pipeline":
+        return _home_search_text(row.get("pipeline"))
+    return _home_search_text(
+        row.get("machine"),
+        row.get("run_name"),
+        row.get("run_date"),
+        _home_date_search_terms(row.get("run_date")),
+        row.get("pool_id"),
+        row.get("pipeline"),
+        row.get("side"),
+        row.get("reagent_kit"),
+        row.get("samplesheet_match"),
+        *(row.get(metric) for metric in TRENDA_HOME_METRICS),
+    )
+
+
+def _home_token_matches(pool: dict | None, trend_row: dict | None, token: str) -> bool:
+    field_match = re.match(r"^(date|last|last-run|last_run|lastrun|pool|run|status|pipeline|sample|samples):(.+)$", token)
+    field_aliases = {
+        "date": "last",
+        "last-run": "last",
+        "last_run": "last",
+        "lastrun": "last",
+        "sample": "samples",
+    }
+    if field_match:
+        field = field_aliases.get(field_match.group(1), field_match.group(1))
+        needle = field_match.group(2)
+        return (
+            (pool is not None and needle in _home_pool_field_text(pool, field))
+            or (trend_row is not None and needle in _home_trenda_field_text(trend_row, field))
+        )
+    if _is_date_like_home_search(token):
+        return (
+            (pool is not None and token in _home_pool_field_text(pool, "last"))
+            or (trend_row is not None and token in _home_trenda_field_text(trend_row, "last"))
+        )
+    return (
+        (pool is not None and token in _home_pool_field_text(pool, "all"))
+        or (trend_row is not None and token in _home_trenda_field_text(trend_row, "all"))
+    )
+
+
+def _home_matches_query(pool: dict | None, trend_rows: list[dict], query: str) -> bool:
+    q = (query or "").strip().lower()
+    if not q:
+        return True
+    tokens = [token for token in re.split(r"\s+", q) if token]
+    if not tokens:
+        return True
+    if not trend_rows:
+        return all(_home_token_matches(pool, None, token) for token in tokens)
+    return any(all(_home_token_matches(pool, row, token) for token in tokens) for row in trend_rows)
 
 
 def _load_trenda_rows_for_ui(db: Session, *, pool_code: str | None = None) -> list[dict]:
@@ -973,16 +1122,15 @@ def home(
     db: Session = Depends(get_db),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
+    q: str = Query("", alias="q"),
+    sort: str = Query("last"),
+    dir: str = Query("asc"),
 ):
     # Landing page: show pools summary with run folder and basic counts
     # Teaching note:
     # - Keep the homepage light; detailed run stats are available on pool page dropdown.
     # - Paginate the landing list so the homepage stays responsive as the pool
     #   count grows.
-    total_pools = int(db.execute(text("SELECT COUNT(*) FROM mdx.pools")).scalar_one() or 0)
-    total_pages = max(1, math.ceil(total_pools / page_size) if total_pools else 1)
-    page = min(page, total_pages)
-    offset = (page - 1) * page_size
     sql = """
         SELECT
           p.id,
@@ -996,11 +1144,65 @@ def home(
         FROM mdx.pools p
         LEFT JOIN mdx.v_pool_summary v ON v.id = p.id
         ORDER BY v.last_run_at ASC NULLS LAST, p.pool_code ASC
-        LIMIT :limit OFFSET :offset
     """
-    rows = db.execute(text(sql), {"limit": page_size, "offset": offset}).mappings().all()
-    pools = [dict(r) for r in rows]
-    trenda_rows = _load_trenda_rows_for_ui(db)
+    rows = db.execute(text(sql)).mappings().all()
+    all_pools = [dict(r) for r in rows]
+    pool_id_by_code = {
+        str(pool.get("pool_code") or ""): str(pool.get("id") or "")
+        for pool in all_pools
+        if pool.get("pool_code") and pool.get("id")
+    }
+    all_trenda_rows = _load_trenda_rows_for_ui(db)
+    trenda_by_pool: dict[str, list[dict]] = {}
+    for row in all_trenda_rows:
+        pool_code = str(row.get("pool_id") or "").strip()
+        if pool_code:
+            trenda_by_pool.setdefault(pool_code, []).append(row)
+
+    search_query = (q or "").strip()
+    if search_query:
+        all_pools = [
+            pool
+            for pool in all_pools
+            if _home_matches_query(pool, trenda_by_pool.get(str(pool.get("pool_code") or ""), []), search_query)
+        ]
+    trenda_rows = all_trenda_rows
+
+    sort_key = (sort or "last").strip().lower()
+    if sort_key not in {"pool", "status", "pipeline", "run", "samples", "last"}:
+        sort_key = "last"
+    sort_dir = "desc" if (dir or "").strip().lower() == "desc" else "asc"
+
+    def _pool_sort_value(pool: dict):
+        if sort_key == "pool":
+            return str(pool.get("pool_code") or "").lower()
+        if sort_key == "status":
+            return str(pool.get("status") or "").lower()
+        if sort_key == "pipeline":
+            return str(pool.get("pipeline") or "").lower()
+        if sort_key == "run":
+            return str(pool.get("run_folder_id") or "").lower()
+        if sort_key == "samples":
+            try:
+                return int(pool.get("sample_count") or 0)
+            except Exception:
+                return 0
+        return pool.get("last_run_at")
+
+    non_null_pools = [pool for pool in all_pools if _pool_sort_value(pool) not in (None, "")]
+    null_pools = [pool for pool in all_pools if _pool_sort_value(pool) in (None, "")]
+    non_null_pools.sort(
+        key=lambda pool: (_pool_sort_value(pool), str(pool.get("pool_code") or "").lower()),
+        reverse=sort_dir == "desc",
+    )
+    null_pools.sort(key=lambda pool: str(pool.get("pool_code") or "").lower())
+    all_pools = non_null_pools + null_pools
+
+    total_pools = len(all_pools)
+    total_pages = max(1, math.ceil(total_pools / page_size) if total_pools else 1)
+    page = min(page, total_pages)
+    offset = (page - 1) * page_size
+    pools = all_pools[offset:offset + page_size]
     latest_trenda = _latest_trenda_by_pool(trenda_rows)
     lj_stats_by_machine = _build_trenda_lj_stats_by_machine(trenda_rows)
     for p in pools:
@@ -1041,6 +1243,8 @@ def home(
         "has_next": page < total_pages,
         "prev_url": _page_url(page - 1) if page > 1 else None,
         "next_url": _page_url(page + 1) if page < total_pages else None,
+        "sort_key": sort_key,
+        "sort_dir": sort_dir,
     }
 
     # Load Virtual Panels (vpanels) for management tab
@@ -1131,6 +1335,8 @@ def home(
             "vpanels": vpanels,
             "allowed_panel_choices": allowed_panel_choices,
             "vp_gene_query": (request.query_params.get("vp_genes") or ""),
+            "pool_search_query": search_query,
+            "pool_id_by_code": pool_id_by_code,
             "csrf_token": csrf_token,
             "message": msg,
             "mcodes_notice": mcodes_notice,

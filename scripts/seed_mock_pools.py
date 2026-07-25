@@ -68,6 +68,8 @@ TUMOUR_TYPES = [
 DEFAULT_POOLS_PER_WEEK = 5
 MOCK_REAGENT_KITS = ["1.5B 300c", "SP300", "S1300"]
 NON_STANDARD_POOL_EVERY = 25
+MOCK_TOTAL_READS = 2.74e9
+MOCK_TOTAL_CLUSTER_COUNT = 2.74e9
 
 
 def _weighted_choice(rng: random.Random, weighted: list[tuple[str, int]]) -> str:
@@ -191,13 +193,19 @@ def _mock_reagent_kit(suffix: int) -> str:
 
 
 def _mock_interop_summary(rng: random.Random) -> dict[str, float]:
-    reads = rng.uniform(2.65e9, 2.82e9)
-    percent_pf = rng.uniform(80.5, 86.5)
-    reads_pf = reads * percent_pf / 100.0
+    # Keep total reads and total cluster count fixed for load-test TrendA rows.
+    # PF metrics remain independent: Reads PF is a count derived from read PF
+    # rate, while Cluster Count PF is a count derived from cluster PF rate.
+    reads = MOCK_TOTAL_READS
+    cluster_count = MOCK_TOTAL_CLUSTER_COUNT
+    percent_read_pf = rng.uniform(80.5, 86.5)
+    percent_cluster_pf = rng.uniform(78.5, 87.5)
+    reads_pf = reads * percent_read_pf / 100.0
+    cluster_count_pf = cluster_count * percent_cluster_pf / 100.0
     yield_g = rng.uniform(505.0, 775.0)
     return {
-        "cluster_count": reads,
-        "cluster_count_pf": reads_pf,
+        "cluster_count": cluster_count,
+        "cluster_count_pf": cluster_count_pf,
         "error_rate": rng.uniform(0.115, 0.205),
         "first_cycle_intensity": rng.uniform(320.0, 520.0),
         "percent_aligned": rng.uniform(0.45, 1.25),
@@ -208,7 +216,8 @@ def _mock_interop_summary(rng: random.Random) -> dict[str, float]:
         "reads": reads,
         "reads_pf": reads_pf,
         "yield_g": yield_g,
-        "percent_pf": percent_pf,
+        "percent_pf": percent_read_pf,
+        "percent_cluster_pf": percent_cluster_pf,
     }
 
 

@@ -606,16 +606,21 @@
       </div>
       <div class="home-table-toolbar">
         {% set pg = pagination or {} %}
-        <label class="md-label home-pool-search">
+        <form method="get" action="{{ request.url_for('home') }}" class="md-label home-pool-search" id="home-pool-search-form">
           <span class="sr-only">Search pools</span>
-          <input class="md-input" type="search" id="home-pool-search" placeholder="Search pools, runs, Last Run dates, status" />
-        </label>
+          <input type="hidden" name="page_size" value="{{ pg.page_size or 50 }}" />
+          <div style="display:flex; gap:8px; align-items:center;">
+            <input class="md-input" type="search" id="home-pool-search" name="q" value="{{ pool_search_query or '' }}" placeholder="Search pools, runs, Last Run dates, status" />
+            {{ mdui.md_button("Search", variant="filled", size="sm", type="submit") }}
+            {{ mdui.md_link_button("Reset", request.url_for('home') ~ '?page_size=' ~ (pg.page_size or 50), variant="outlined", size="sm") }}
+          </div>
+        </form>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <p class="muted" style="margin:0;">
             {% if pg.total_pools %}
-              Showing {{ pg.start_item }}-{{ pg.end_item }} of {{ pg.total_pools }} pools
+              Showing {{ pg.start_item }}-{{ pg.end_item }} of {{ pg.total_pools }} pools{% if pool_search_query %} matching "{{ pool_search_query }}"{% endif %}
             {% else %}
-              No pools found
+              No pools found{% if pool_search_query %} for "{{ pool_search_query }}"{% endif %}
             {% endif %}
           </p>
           {% if pg.has_prev and pg.prev_url %}
@@ -639,16 +644,24 @@
         </div>
       </div>
       <div class="table-scroll table-scroll--home" role="region" aria-label="Pools">
+        {% set sort_key = pg.sort_key or 'last' %}
+        {% set sort_dir = pg.sort_dir or 'asc' %}
+        {% macro home_sort_url(key) -%}
+          {{ request.url_for('home') }}?page=1&page_size={{ pg.page_size or 50 }}{% if pool_search_query %}&q={{ pool_search_query|urlencode }}{% endif %}&sort={{ key }}&dir={{ 'desc' if sort_key == key and sort_dir == 'asc' else 'asc' }}
+        {%- endmacro %}
+        {% macro sort_label(label, key) -%}
+          {{ label }}{% if sort_key == key %} {{ '↓' if sort_dir == 'desc' else '↑' }}{% endif %}
+        {%- endmacro %}
         <table class="table table--home table--sticky" id="home-pools-table">
           <thead>
             <tr>
               <th class="t-select"><span class="sr-only">Select</span></th>
-              <th><button class="table-sort" type="button" data-sort-key="pool">Pool Code</button></th>
-              <th><button class="table-sort" type="button" data-sort-key="status">Status</button></th>
-              <th><button class="table-sort" type="button" data-sort-key="pipeline">Pipeline</button></th>
-              <th><button class="table-sort" type="button" data-sort-key="run">Run Folder</button></th>
-              <th class="t-num"><button class="table-sort" type="button" data-sort-key="samples">Samples</button></th>
-              <th class="t-date"><button class="table-sort" type="button" data-sort-key="last">Last Run</button></th>
+              <th><a class="table-sort" href="{{ home_sort_url('pool') }}">{{ sort_label('Pool Code', 'pool') }}</a></th>
+              <th><a class="table-sort" href="{{ home_sort_url('status') }}">{{ sort_label('Status', 'status') }}</a></th>
+              <th><a class="table-sort" href="{{ home_sort_url('pipeline') }}">{{ sort_label('Pipeline', 'pipeline') }}</a></th>
+              <th><a class="table-sort" href="{{ home_sort_url('run') }}">{{ sort_label('Run Folder', 'run') }}</a></th>
+              <th class="t-num"><a class="table-sort" href="{{ home_sort_url('samples') }}">{{ sort_label('Samples', 'samples') }}</a></th>
+              <th class="t-date"><a class="table-sort" href="{{ home_sort_url('last') }}">{{ sort_label('Last Run', 'last') }}</a></th>
               <th class="t-num">Overall performance</th>
             </tr>
           </thead>
@@ -696,6 +709,7 @@
         (function(){
           const table = document.getElementById('home-pools-table');
           const searchPool = document.getElementById('home-pool-search');
+          const searchPoolForm = document.getElementById('home-pool-search-form');
           const metricSelect = document.getElementById('home-trenda-metric');
           const pointSearch = document.getElementById('home-point-search');
           const clearPointSearchBtn = document.getElementById('home-clear-point-search-btn');
@@ -721,13 +735,13 @@
           const poolDetailUrlTemplate = "{{ request.url_for('pool_detail', pool_id=0) }}";
           const trendRows = {{ trenda_rows|tojson }};
           const trendMetrics = {{ trenda_metrics|tojson }};
+          const initialSearchQuery = {{ (pool_search_query or '')|tojson }};
+          const allPoolIdByCode = {{ pool_id_by_code|tojson }};
           if (!table || !searchPool || !metricSelect || !pointSearch || !clearPointSearchBtn || !plotSelectedBtn || !plotVisibleBtn || !plotAllDataBtn || !exportSelectedBtn || !statusEl || !machineTabs || !plotEl || !zoomInBtn || !zoomOutBtn || !resetZoomBtn || !panLeftBtn || !panRightBtn || !panUpBtn || !panDownBtn) return;
 
           const tbody = table.querySelector('tbody');
           const rows = Array.from(tbody.querySelectorAll('tr'));
           const originalRows = [...rows];
-          const numericKeys = new Set(['samples', 'q30', 'error', 'yield', 'occupied']);
-          let sortState = { key: 'pool', dir: 'asc' };
           let lastDefaultXRange = null;
           let lastDefaultYRange = null;
           const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -763,6 +777,12 @@
           ]);
 
           const poolIdByCode = {};
+          Object.entries(allPoolIdByCode || {}).forEach(([code, id]) => {
+            const normalized = normalizePoolId(code);
+            if (normalized && id) {
+              poolIdByCode[normalized] = String(id);
+            }
+          });
           const machineGroups = trendRows.reduce((acc, row) => {
             const machine = normalizeMachine(row.machine || 'Unknown');
             if (!acc[machine]) acc[machine] = [];
@@ -770,29 +790,69 @@
             return acc;
           }, {});
 
-          rows.forEach((row) => {
-            const code = normalizePoolId(row.dataset.pool || '');
-            const id = String(row.dataset.poolId || '');
-            if (code && id) {
-              poolIdByCode[code] = id;
-            }
-          });
-
           let activeMachine = HOME_TRENDA_DEFAULT_MACHINE;
           if (!machineGroups[activeMachine]) {
             activeMachine = Object.keys(machineGroups)[0] || activeMachine;
           }
           let activeYieldGReagent = '1.5b';
+          let activePlotMode = 'all';
+          let activePlotPoolSet = null;
+          const HOME_TRENDA_PLOT_STATE_KEY = 'marsgenlab.homeTrendPlotState.v2';
+          const HOME_TRENDA_SELECTION_STATE_KEY = 'marsgenlab.homeTrendSelectionState';
+          let activeSelectedPoolSet = null;
 
-          function asNumber(value) {
-            const n = Number.parseFloat(value || '');
-            return Number.isFinite(n) ? n : Number.NEGATIVE_INFINITY;
+          function saveHomeTrendSelectionState() {
+            try {
+              window.sessionStorage.setItem(HOME_TRENDA_SELECTION_STATE_KEY, JSON.stringify({
+                searchQuery: initialSearchQuery || '',
+                pools: Array.from(activeSelectedPoolSet || []),
+              }));
+            } catch (err) {
+              // Browser storage is a convenience only; selection still works for the current page.
+            }
           }
 
-          function sortValue(row, key) {
-            if (key === 'last') return row.dataset.last || '';
-            if (numericKeys.has(key)) return asNumber(row.dataset[key]);
-            return (row.dataset[key] || '').toLowerCase();
+          function loadHomeTrendSelectionState() {
+            try {
+              const raw = window.sessionStorage.getItem(HOME_TRENDA_SELECTION_STATE_KEY);
+              if (!raw) return null;
+              const parsed = JSON.parse(raw);
+              if (!parsed || String(parsed.searchQuery || '') !== String(initialSearchQuery || '')) return null;
+              const pools = Array.isArray(parsed.pools)
+                ? parsed.pools.map((pool) => normalizePoolId(pool)).filter(Boolean)
+                : [];
+              return new Set(pools);
+            } catch (err) {
+              return null;
+            }
+          }
+
+          function saveHomeTrendPlotState() {
+            try {
+              window.sessionStorage.setItem(HOME_TRENDA_PLOT_STATE_KEY, JSON.stringify({
+                searchQuery: initialSearchQuery || '',
+                mode: activePlotMode,
+                pools: Array.from(activePlotPoolSet || []),
+              }));
+            } catch (err) {
+              // Browser storage is a convenience only; plotting should still work without it.
+            }
+          }
+
+          function loadHomeTrendPlotState() {
+            try {
+              const raw = window.sessionStorage.getItem(HOME_TRENDA_PLOT_STATE_KEY);
+              if (!raw) return null;
+              const parsed = JSON.parse(raw);
+              if (!parsed || String(parsed.searchQuery || '') !== String(initialSearchQuery || '')) return null;
+              const mode = ['all', 'search', 'selected'].includes(parsed.mode) ? parsed.mode : 'all';
+              const pools = Array.isArray(parsed.pools)
+                ? parsed.pools.map((pool) => normalizePoolId(pool)).filter(Boolean)
+                : [];
+              return { mode, pools: new Set(pools) };
+            } catch (err) {
+              return null;
+            }
           }
 
           function normalizeSearchText(value) {
@@ -851,24 +911,72 @@
             return tokens.every((token) => searchTokenMatches(row, token));
           }
 
+          function trendRowSearchText(row) {
+            const metricParts = trendMetrics.map((metric) => metricDisplayValue(metric, metricValue(row, metric)));
+            return normalizeSearchText([
+              row.machine,
+              row.run_name,
+              row.run_date,
+              row.pool_id,
+              row.pipeline,
+              row.side,
+              row.reagent_kit,
+              row.samplesheet_match,
+              ...metricParts,
+            ].join(' '));
+          }
+
+          function trendRowFieldText(row, field) {
+            if (field === 'last' || field === 'date') return normalizeSearchText(row.run_date);
+            if (field === 'pool') return normalizeSearchText(row.pool_id);
+            if (field === 'run') return normalizeSearchText(row.run_name);
+            if (field === 'pipeline') return normalizeSearchText(row.pipeline);
+            return trendRowSearchText(row);
+          }
+
+          function trendRowTokenMatches(row, token) {
+            const fieldMatch = token.match(/^(date|last|last-run|last_run|lastrun|pool|run|status|pipeline|sample|samples):(.+)$/);
+            if (fieldMatch) {
+              const fieldAliases = {
+                date: 'last',
+                last: 'last',
+                'last-run': 'last',
+                last_run: 'last',
+                lastrun: 'last',
+                sample: 'samples',
+                samples: 'samples',
+              };
+              const field = fieldAliases[fieldMatch[1]] || fieldMatch[1];
+              return trendRowFieldText(row, field).includes(fieldMatch[2]);
+            }
+            if (isDateLikePoolSearch(token)) {
+              return trendRowFieldText(row, 'last').includes(token);
+            }
+            return trendRowSearchText(row).includes(token);
+          }
+
+          function trendRowMatchesSearch(row, query) {
+            const q = normalizeSearchText(query);
+            if (!q) return true;
+            const tokens = q.split(/\s+/).filter(Boolean);
+            if (!tokens.length) return true;
+            return tokens.every((token) => trendRowTokenMatches(row, token));
+          }
+
+          function searchedTrendRows() {
+            const q = searchPool.value || '';
+            return trendRows.filter((row) => trendRowMatchesSearch(row, q));
+          }
+
+          function searchedTrendPoolSet() {
+            return poolSetFromTrendRows(searchedTrendRows());
+          }
+
           function applyPoolSearch() {
             const q = searchPool.value || '';
             rows.forEach((row) => {
               row.hidden = !poolRowMatchesSearch(row, q);
             });
-          }
-
-          function sortRows(key) {
-            const dir = (sortState.key === key && sortState.dir === 'asc') ? 'desc' : 'asc';
-            sortState = { key, dir };
-            rows.sort((a, b) => {
-              const av = sortValue(a, key);
-              const bv = sortValue(b, key);
-              if (av < bv) return dir === 'asc' ? -1 : 1;
-              if (av > bv) return dir === 'asc' ? 1 : -1;
-              return 0;
-            });
-            rows.forEach((row) => tbody.appendChild(row));
           }
 
           function parseRunDate(value) {
@@ -910,11 +1018,19 @@
           }
 
           function selectedPools() {
+            return new Set(activeSelectedPoolSet || []);
+          }
+
+          function poolSetFromTrendRows(sourceRows) {
             return new Set(
-              Array.from(table.querySelectorAll('.home-pool-check:checked'))
-                .map((el) => normalizePoolId(el.value))
+              (sourceRows || [])
+                .map((row) => normalizePoolId(row.pool_id))
                 .filter(Boolean)
             );
+          }
+
+          function allTrendPoolSet() {
+            return poolSetFromTrendRows(trendRows);
           }
 
           function normalizePoolId(value) {
@@ -1895,8 +2011,8 @@
             const yNums = y
               .map((v) => Number(v))
               .filter((v) => Number.isFinite(v));
-            if (yNums.length >= 1 && !isQ30Metric(metric) && !isReadPfMetric(metric) && !isPercentAlignedMetric(metric) && !isErrorRateMetric(metric) && !isYieldGMetric(metric)) {
-              applyContinuousYRange(layout, yNums);
+            if (validAll.length >= 1 && !isQ30Metric(metric) && !isReadPfMetric(metric) && !isPercentAlignedMetric(metric) && !isErrorRateMetric(metric) && !isYieldGMetric(metric)) {
+              applyContinuousYRange(layout, validAll);
             }
             if (xNums.length >= 1) {
               const maxX = Math.max(...xNums);
@@ -1980,9 +2096,18 @@
             };
           }
 
+          function currentPlotPoolSet() {
+            if (activePlotPoolSet) return activePlotPoolSet;
+            if (activePlotMode === 'search') return searchedTrendPoolSet();
+            if (activePlotMode === 'selected') return selectedPools();
+            return allTrendPoolSet();
+          }
+
           function plotCurrentSelection(poolSet) {
+            activePlotPoolSet = new Set(poolSet || []);
             updateReagentControlsForMetric();
             const result = plotCurrentMachine(poolSet);
+            saveHomeTrendPlotState();
             const metric = metricSelect.value || trendMetrics[0];
             const pipelineLabel = selectedPipelineLabel();
             const sideLabel = selectedSideLabel();
@@ -2059,7 +2184,7 @@
             button.addEventListener('click', () => {
               activeMachine = button.dataset.machine;
               updateMachineButtons();
-              plotCurrentSelection(selectedPools());
+              updatePlotFromSelection();
             });
           });
 
@@ -2068,7 +2193,7 @@
               button.addEventListener('click', () => {
                 activeYieldGReagent = normalizeReagent(button.dataset.yieldGReagent);
                 updateYieldGKitButtons();
-                plotCurrentSelection(selectedPools());
+                updatePlotFromSelection();
               });
             });
           }
@@ -2087,6 +2212,13 @@
             });
           }
 
+          function syncRenderedCheckboxesToSelection() {
+            const selected = activeSelectedPoolSet || new Set();
+            table.querySelectorAll('.home-pool-check').forEach((checkbox) => {
+              checkbox.checked = selected.has(normalizePoolId(checkbox.value));
+            });
+          }
+
           function setFilterChecks(container, checked) {
             if (!container) return;
             container.querySelectorAll('input[type=checkbox]').forEach((checkbox) => {
@@ -2095,25 +2227,39 @@
           }
 
           plotSelectedBtn.addEventListener('click', () => {
-            const pools = selectedPools();
-            plotCurrentSelection(pools);
+            activePlotMode = 'selected';
+            activePlotPoolSet = null;
+            saveHomeTrendSelectionState();
+            plotCurrentSelection(currentPlotPoolSet());
           });
 
           plotVisibleBtn.addEventListener('click', () => {
-            setVisiblePoolChecks(true);
-            updatePlotFromSelection();
+            activePlotMode = 'search';
+            activePlotPoolSet = null;
+            activeSelectedPoolSet = searchedTrendPoolSet();
+            syncRenderedCheckboxesToSelection();
+            saveHomeTrendSelectionState();
+            plotCurrentSelection(currentPlotPoolSet());
           });
 
           plotAllDataBtn.addEventListener('click', () => {
-            setAllPoolChecks(true);
-            updatePlotFromSelection();
+            activePlotMode = 'all';
+            activePlotPoolSet = null;
+            activeSelectedPoolSet = allTrendPoolSet();
+            syncRenderedCheckboxesToSelection();
+            saveHomeTrendSelectionState();
+            plotCurrentSelection(currentPlotPoolSet());
           });
 
           exportSelectedBtn.addEventListener('click', exportSelectedMetrics);
 
           clearSelectedBtn.addEventListener('click', () => {
-            setAllPoolChecks(false);
-            updatePlotFromSelection();
+            activeSelectedPoolSet = new Set();
+            syncRenderedCheckboxesToSelection();
+            saveHomeTrendSelectionState();
+            activePlotMode = 'selected';
+            activePlotPoolSet = null;
+            plotCurrentSelection(new Set());
           });
 
           metricSelect.addEventListener('change', () => {
@@ -2142,14 +2288,25 @@
             pointSearch.focus();
           });
 
-          table.querySelectorAll('.table-sort').forEach((button) => {
-            button.addEventListener('click', () => sortRows(button.dataset.sortKey));
-          });
-          searchPool.addEventListener('input', applyPoolSearch);
-
           function updatePlotFromSelection() {
-            const pools = selectedPools();
-            plotCurrentSelection(pools);
+            plotCurrentSelection(currentPlotPoolSet());
+          }
+
+          function updatePlotFromCheckedSelection() {
+            const nextPoolSet = new Set(activeSelectedPoolSet || []);
+            table.querySelectorAll('.home-pool-check').forEach((checkbox) => {
+              const poolCode = normalizePoolId(checkbox.value);
+              if (!poolCode) return;
+              if (checkbox.checked) {
+                nextPoolSet.add(poolCode);
+              } else {
+                nextPoolSet.delete(poolCode);
+              }
+            });
+            activeSelectedPoolSet = nextPoolSet;
+            saveHomeTrendSelectionState();
+            setStatus(`Selection updated: ${activeSelectedPoolSet.size} pool(s) selected. Use Plot selected to update the graph.`);
+            statusEl.classList.remove('no-data');
           }
 
           function getCurrentXRange() {
@@ -2233,13 +2390,16 @@
             setFilterChecks(pipelineFilters, true);
             setFilterChecks(sideFilters, true);
 
-            sortState = { key: 'pool', dir: 'asc' };
             rows.splice(0, rows.length, ...originalRows);
             originalRows.forEach((row) => tbody.appendChild(row));
 
             applyPoolSearch();
-            setVisiblePoolChecks(true);
-            updatePlotFromSelection();
+            activePlotMode = 'all';
+            activePlotPoolSet = null;
+            activeSelectedPoolSet = allTrendPoolSet();
+            syncRenderedCheckboxesToSelection();
+            saveHomeTrendSelectionState();
+            plotCurrentSelection(currentPlotPoolSet());
           }
 
           zoomInBtn.addEventListener('click', () => adjustZoom(0.8));
@@ -2251,10 +2411,23 @@
           panDownBtn.addEventListener('click', () => panPlot(0, -0.2));
 
           table.querySelectorAll('.home-pool-check').forEach((checkbox) => {
-            checkbox.addEventListener('change', updatePlotFromSelection);
+            checkbox.addEventListener('change', updatePlotFromCheckedSelection);
           });
 
-          plotVisibleBtn.click();
+          const restoredSelectionState = loadHomeTrendSelectionState();
+          activeSelectedPoolSet = restoredSelectionState || (initialSearchQuery ? searchedTrendPoolSet() : allTrendPoolSet());
+          syncRenderedCheckboxesToSelection();
+          saveHomeTrendSelectionState();
+
+          const restoredPlotState = loadHomeTrendPlotState();
+          if (restoredPlotState) {
+            activePlotMode = restoredPlotState.mode;
+            plotCurrentSelection(restoredPlotState.pools);
+          } else {
+            activePlotMode = 'all';
+            activePlotPoolSet = null;
+            plotCurrentSelection(allTrendPoolSet());
+          }
         })();
       </script>
         </div>
