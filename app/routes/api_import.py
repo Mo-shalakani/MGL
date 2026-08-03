@@ -13,6 +13,10 @@ from ..db import get_db
 from ..config import get_settings
 from ..security.api_key import require_api_key
 from ..services.sample_classification import is_technical_sample
+from ..services.samplesheet_hygiene import (
+    find_embedded_newline_columns,
+    sanitize_metadata_value,
+)
 from ..vpanel_labels import (
     canonical_target_bed_base,
     is_somatic_wgs_override_row,
@@ -366,6 +370,22 @@ def import_samplesheet(
     rows = _parse_samplesheet_csv(fp)
     if not rows:
         raise HTTPException(status_code=400, detail="Samplesheet is empty or unreadable")
+    newline_errors: list[str] = []
+    for line_no, row in enumerate(rows, start=2):
+        newline_cols = find_embedded_newline_columns(row)
+        if newline_cols:
+            newline_errors.append(
+                f"Line {line_no}: embedded line break detected in column(s): "
+                f"{', '.join(newline_cols)}"
+            )
+    if newline_errors:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Samplesheet contains embedded line breaks inside cell values. "
+                + " ".join(newline_errors)
+            ),
+        )
 
     # Resolve pool code (normalize to canonical 'Pool_' prefix casing)
     pc = req.pool_code or rows[0].get("pool_id") or rows[0].get("proj_id")
@@ -496,7 +516,7 @@ def import_samplesheet(
             if k == "__orig_headers" or k in used_keys:
                 continue
             md[k] = {
-                "value": (v if v is not None else ""),
+                "value": sanitize_metadata_value(v),
                 "source": orig_map.get(k, k),
                 "source_norm": k,
             }
@@ -1245,7 +1265,7 @@ def import_full(
             if k == "__orig_headers" or k in used_keys:
                 continue
             md[k] = {
-                "value": (v if v is not None else ""),
+                "value": sanitize_metadata_value(v),
                 "source": orig_map.get(k, k),
                 "source_norm": k,
             }
