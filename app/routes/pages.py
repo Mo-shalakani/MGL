@@ -24,6 +24,10 @@ from ..services.mcodes_resolver import (
     normalize_uploaded_any_tumour_type,
 )
 from ..services.sample_classification import is_technical_sample
+from ..services.samplesheet_hygiene import (
+    find_embedded_newline_columns,
+    sanitize_metadata_value,
+)
 from ..services.technical_transfer import (
     TechnicalTransferError,
     submit_pool_transfers,
@@ -3326,6 +3330,13 @@ async def upload_samplesheet_root(
     somatic_allowed_beds = {"RMH200Solid", "Haemonc"}
     # Line numbers start at 2 (header is line 1)
     for i, rr in enumerate(rows, start=2):
+        newline_cols = find_embedded_newline_columns(rr)
+        if newline_cols:
+            cols = ", ".join(newline_cols)
+            error_lines.append(
+                f"Line {i}: embedded line break detected in column(s): {cols}. "
+                "Remove line breaks from the cell before upload."
+            )
         try:
             errs = validator.validate_row(rr)
         except Exception as e:
@@ -3881,7 +3892,7 @@ async def upload_samplesheet_root(
                 if k == "__orig_headers" or k in used_keys:
                     continue
                 md[k] = {
-                    "value": (v if v is not None else ""),
+                    "value": sanitize_metadata_value(v),
                     "source": orig_map.get(k, k),
                     "source_norm": k,
                 }
