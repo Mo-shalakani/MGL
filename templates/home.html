@@ -43,7 +43,10 @@
         }
         .trend-page-top .trend-status-row {
           display: flex;
+          flex-direction: column;
+          align-items: center;
           justify-content: center;
+          gap: 8px;
           margin-bottom: 12px;
         }
         .trend-page-top .trend-control-grid {
@@ -115,6 +118,22 @@
           flex-direction: column;
           align-items: stretch;
           gap: 8px;
+        }
+        .trend-page-top .trenda-status-logo {
+          display: inline-flex;
+          align-items: baseline;
+          gap: 1px;
+          padding: 9px 16px;
+          border: 1px solid rgba(0, 158, 115, 0.28);
+          border-radius: 8px;
+          background: rgba(205, 239, 227, 0.42);
+          color: #0f172a;
+          font-size: 40px;
+          font-weight: 800;
+          line-height: 1;
+        }
+        .trend-page-top .trenda-status-logo__accent {
+          color: #009E73;
         }
         .trend-page-top .trend-sequencer-control {
           display: flex;
@@ -474,6 +493,7 @@
       </style>
       <div class="trend-page-top" aria-label="TrendA performance plot">
         <div class="trend-status-row">
+          <span class="trenda-status-logo" aria-label="TrendA">Trend<span class="trenda-status-logo__accent">A</span></span>
           <div id="home-status" class="pill">Ready</div>
         </div>
         <div class="trend-control-grid" aria-label="TrendA plot controls and legend">

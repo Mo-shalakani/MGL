@@ -83,6 +83,9 @@
       <div class="tabs__panel pool-overview-panel" id="pool-tab-overview" style="display:none;">
         {% set latest_trend = pool_trenda_rows[-1] if pool_trenda_rows else none %}
         {% if latest_trend %}
+          <div class="trend-overview-logo-row">
+            <span class="trenda-overview-logo" aria-label="TrendA">Trend<span class="trenda-overview-logo__accent">A</span></span>
+          </div>
           <div class="trend-overview-grid">
             <div class="trend-stat">
               <span class="trend-stat__label">Overall performance</span>
@@ -123,6 +126,27 @@
             .lj-high { background:#eff6ff; color:#1d4ed8; border-color:#bfdbfe; }
             .lj-mixed { background:#fff1f2; color:#9f1239; border-color:#fecdd3; }
             .lj-nd { background:#f8fafc; color:#475569; border-color:#cbd5e1; }
+            .trend-overview-logo-row {
+              display: flex;
+              justify-content: center;
+              margin-bottom: 12px;
+            }
+            .trenda-overview-logo {
+              display: inline-flex;
+              align-items: baseline;
+              gap: 1px;
+              padding: 9px 16px;
+              border: 1px solid rgba(0, 158, 115, 0.28);
+              border-radius: 8px;
+              background: rgba(205, 239, 227, 0.42);
+              color: #0f172a;
+              font-size: 40px;
+              font-weight: 800;
+              line-height: 1;
+            }
+            .trenda-overview-logo__accent {
+              color: #009E73;
+            }
             .pool-trend-selected-row td {
               background-color: rgba(14, 165, 233, 0.12);
             }
